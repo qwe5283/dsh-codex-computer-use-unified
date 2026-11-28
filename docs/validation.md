@@ -90,6 +90,17 @@ $cli = 'D:\Program Files\DeepSeek Harness\resources\runtime\cli\bin\dsh.cmd'
 - **低成本吸收项（并入 P4）**：① 授权与确认交互统一用 `userQuestions` 的 `intent.kind='approval'`（已与 S6b/D12 汇合）；② 应用/站点「始终允许」借鉴 profile-scoped `storageDomain` + `revoked/revision` 存储模型；③ 设置页权限状态借鉴 win32 语义（`sessionLocked`/`captureAvailable`/`elevated`）；④ `appearance === 'host'` 下可评估经 `renderFactorySlot('conversation.approval.card', ...)` 复用官方决策卡外观。
 - **PLAN 影响**：D5 定为路线 A，更新 PLAN §1 F7、§5 P4、§8 与 IPC 契约草案 §6/§8。
 
+## P0-U1（补齐 P0-S6 / P0-S6b 人工同意路径）
+
+**通过（用户本人验收完成）。** 在 `web` profile 测试会话 `session-e580a201-8d58-44df-9934-36358e036fae` 中由用户亲手点击自定义卡片的允许/确认按钮，解码 `session.v4.jsonl.zstd` 确认完整审计链：
+
+| 场景 | 权限模式 | 操作与结果 | 会话审计 seq |
+|---|---|---|---|
+| `cxu_probe_approval`（P0-S6） | 工作区内修改（`seq 243–246` 切换） | 用户亲手点击 `CXU 模拟授权` 卡「允许一次」→ `CXU_APPROVAL allowed-once (answer)` | `tool/call` 261 → `approval/asked` 262 → `approval/decided` 263（`allowed-once`）→ `tool/result` 264 → `turn/end` 270（`completed`） |
+| `cxu_probe_confirm`（P0-S6b） | 完全权限（`seq 271–274` 切换） | 用户亲手点击 `CXU 操作确认` 卡「确认执行」→ `CXU_CONFIRM confirmed (answer)` | `tool/call` 287 → `tool/result` 288（`CXU_CONFIRM confirmed (answer)`）→ `turn/end` 295（`completed`） |
+
+- 至此 P0-S6 与 P0-S6b 的拒绝、超时、取消、合成点击拦截及真实人工允许/确认路径全部闭环通过。
+
 ## P0-S6b
 
 **通过（「确认执行」那一步留待用户本人验收，并入 U1）。** 结论：`ctx.get('userQuestions').ask`（A 现用）在会话权限为「完全权限」（有效策略 `approval=never`）时仍会弹出确认卡并阻塞到答复/超时/取消，可作为 `confirm:true` 的强制人工确认入口；`ctx.approval.request` 不能用于该目的（P0-S6 已证 never 下 1 ms 自动拒绝）。Client 侧可用 `conversation.composer` chain 只接管本插件的 `cxu-` 问题并渲染 Codex 风格确认卡，答案经 `PendingQuestion.answer()` 回传。
@@ -128,3 +139,17 @@ $cli = 'D:\Program Files\DeepSeek Harness\resources\runtime\cli\bin\dsh.cmd'
   4. 「Host 派发前的 confirm」与 approval 策略解耦：显式写明 `approval=never` 不得自动放行 `confirm:true`。
 
 - **对 P4 的建议**：AppApprovalCard / SiteAccessCard 可继续走 `approval.request`（默认拒绝即 fail-closed），但敏感操作的「二次确认」应复用本次 `userQuestions` 入口，保证完全权限下也弹；若要与 Codex 固定确认卡 1:1，参照本探针的 composer chain 方案（`priority<0`、按 `question.id` 前缀选择、`PendingQuestion.answer` 回传、`cxu-` 类名），并保留官方问题卡作为兜底。
+
+## P0-S4
+
+**部分通过（运行时隔离与授权已通；原生蓝色状态条在只读路径未触发，待 S4b 补测）。** 完整实测报告见 [S4-overlay.md](spikes/S4-overlay.md)，复现脚本 [probe-s4.mjs](../spikes/p0-s4/probe-s4.mjs) 与 [native-evidence.ps1](../spikes/p0-s4/native-evidence.ps1)。
+
+- **已通过**：
+  1. 独立 Node 子进程设置私有 `CODEX_HOME`（`.tmp/s4-codex-home`）和 `CODEX_CLI_PATH` 动态发现 `@oai/sky 0.7.26` 与包内 `codex.exe` 成功。
+  2. 只读调用 `list_windows`（9 项，1408 ms）、`list_apps`（40 项，21 ms）与对自建空白临时记事本的 `get_window_state`（3130 ms）均无鉴权或 CLI 错误。
+  3. 完整捕获 `createElicitation` 请求（含 `persist: ["session","always"]`、`riskLevel: "low"`），**确认原生不要求 `approvals_reviewer`**，`{ action: "accept" }` 即可放行。
+  4. 顺带回答 S5 未验证项 #6：window2 `get_window_state` 截图为 `image/jpeg`（1 区域，1141×735），非 PNG；公共 `sky` 未暴露 `service_info`（#8 仍未验证）。
+  5. `sky.close()` 优雅关闭，所属 helper（PID 30392）与临时记事本全部退出，独立复查残留均为 0。
+- **未通过 / 待补测（S4b）**：
+  1. 仅调用只读 `get_window_state` 且 `requestMeta: {}` 时，6 秒保持窗口内（16:50:33–41）Win32/UIA 均未枚举到 `codex-computer-use-status-pill`（默认英文与中文均未出现），因此尚不能证明 helper 读取了私有 `computer-use/config.json`。源码核查显示 `helper_transport.js` 的 turn 作用域依赖 `requestMeta` 的 `session_id`/`turn_id`，且参考插件 B 的蓝条出现在 `activate_window`/`click`/`type_text` 路径；需在 S4b 中携带 `requestMeta` 并在自建空白记事本内执行一次受控操作（如 `activate_window`）以触发顶栏并核实中文化。
+  2. `~/.codex` 两层快照零新增、零删除，但机器上测试前已运行的 `codex.exe app-server` 导致 `logs_2.sqlite-wal` mtime 变化，不能声明严格零修改。

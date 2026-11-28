@@ -239,7 +239,7 @@ Host 和 worker 共用同一次调用的配置快照。`timeoutMs` 和 `approval
 > **lead 裁定（2026-11-28）**：
 > 1. 旧顶层 `timeoutMs`：不区分来源，回填到两个命名空间，各自按本命名空间范围夹紧（computer 上限 120000，browser 上限 300000），夹紧时记一条 warn 日志；非整数用 `Math.round` 后接受。显式新键永远优先。
 > 2. 强退释放：强退一律用 `taskkill /T /F /PID <worker pid>` 杀整棵进程树（含 sky helper 与 overlay），以 child `exit` 事件 + taskkill 返回成功作为释放判据；任一不成立则保持隔离并返回已有的 `IPC_STOP_FAILED`（诊断中注明 `native_cleanup_unproven`），用户可用 `/codex-computer-use stop` 重试。4500/5000/1000 ms 时限保持。
-> 3. S5（D5：继续路线 A，不改动 Host 工具入口）与 S6/S6b（D12：人工交互统一走 `userQuestions.ask`）已落地至 §4.1、§6；仅剩 **S4（私有 `CODEX_HOME` 接线与失败路径）** 及自动批准时原生 `approvals_reviewer` 字段的实机确认，待 S4 完成后在 P0-G 补入并冻结本契约。
+> 3. S5（D5：继续路线 A，不改动 Host 工具入口）、S6/S6b（D12：人工交互统一走 `userQuestions.ask`）与 S4 运行时部分（私有 `CODEX_HOME` 发现/只读/关闭可行；`createElicitation` 原生不要求 `approvals_reviewer`，返回 `{ action: 'accept' | 'decline' }` 即可）已确认；另须在 computer worker 的 `globalThis.nodeRepl.requestMeta` 中注入规范化的 `session_id`/`turn_id` 以便 `helper_transport` 维护 turn 作用域与 `end_turn` 语义。仅剩 **S4b（原生顶栏触发与 `computer-use/config.json` 本地化实测）** 待确认后于 P0-G 补入并冻结本契约。
 > 4. 执行预算：交互期间暂停，恢复时用剩余预算，但保底 10000 ms；重叠交互各自计审批时限；派发后审批等待超时一律停止 worker（fail-closed）。
 
 1. **旧超时键**。建议将合法的旧顶层 `timeoutMs` 回填至适用的命名空间，`120001–300000` 仅作用于 browser。确认是否按旧插件配置来源区分，以及是否要兼容历史接受的非整数毫秒值。
