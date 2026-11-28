@@ -1,4 +1,5 @@
 import { EventEmitter, once } from 'node:events'
+import { randomUUID } from 'node:crypto'
 import { setTimeout as delay } from 'node:timers/promises'
 
 export const inject = ['tools', 'connection', 'approval', 'webServer']
@@ -6,6 +7,9 @@ export const inject = ['tools', 'connection', 'approval', 'webServer']
 const POLL_PATH = '/cxu-p0/poll'
 const TOOL = 'cxu_probe'
 const APPROVAL = 'cxu_probe_approval'
+const CONFIRM = 'cxu_probe_confirm'
+const CONFIRM_APPROVE = '确认执行'
+const CONFIRM_REJECT = '取消'
 const RENDER_MARKER = 'CXU_RENDER_ONLY_7FD0'
 const VALUE_MARKER = 'CXU_RAW_VALUE_4B61'
 const META_MARKER = 'CXU_CARD_ONLY_9A23'
@@ -112,4 +116,54 @@ export function apply(ctx) {
       return `CXU_APPROVAL ${outcome} (${cause})`
     },
   }), 'cxu: approval probe tool')
+
+  // confirm:true 入口候选——走 ctx.userQuestions（与 approval 策略解耦），
+  // 用 intent:'approval' 声明一次阻塞式单问题，答案严格校验。
+  ctx.effect(() => ctx.tools.register({
+    name: CONFIRM,
+    description: 'Exercise the mandatory human confirmation path through ctx.userQuestions. Only the user can answer. No external side effects.',
+    parameters: { timeout_ms: { type: 'integer', minimum: 1000, maximum: 120000 } },
+    output: stringResult,
+    async execute({ timeout_ms = 30000 }, exec) {
+      if (!exec.agent) return 'CXU_CONFIRM declined (no-agent)'
+      const questions = ctx.get?.('userQuestions')
+      if (!questions?.ask) return 'CXU_CONFIRM declined (no-entry)'
+      const id = `cxu-confirm-${randomUUID()}`
+      const timeout = AbortSignal.timeout(timeout_ms)
+      const signal = AbortSignal.any([exec.signal, timeout])
+      let result
+      try {
+        result = await questions.ask({
+          agent: exec.agent,
+          signal,
+          questions: [{
+            id,
+            header: 'Codex 操作确认',
+            question: `允许执行本次敏感操作吗？`,
+            detail: '这是 cxu_probe_confirm 的一次性人工确认演练：确认只会回传给探针工具，不产生任何外部副作用。',
+            multiSelect: false,
+            intent: { kind: 'approval', approve: CONFIRM_APPROVE, reject: CONFIRM_REJECT },
+            options: [
+              { label: CONFIRM_APPROVE, description: '仅本次允许，结果回传给探针。' },
+              { label: CONFIRM_REJECT, description: '拒绝本次操作。' },
+            ],
+          }],
+        })
+      } catch (error) {
+        const cause = exec.signal.aborted ? 'turn-abort' : timeout.aborted ? 'deadline' : 'error'
+        ctx.logger.info(`[cxu confirm] ${exec.callId} declined ${cause} ${error?.code ?? error?.message ?? ''}`)
+        return `CXU_CONFIRM declined (${cause})`
+      }
+      const answers = Array.isArray(result?.answers) ? result.answers : []
+      const answer = answers.length === 1 ? answers[0] : null
+      if (!answer || answer.id !== id || answer.custom
+        || !Array.isArray(answer.selected) || answer.selected.length !== 1) {
+        ctx.logger.info(`[cxu confirm] ${exec.callId} declined invalid-answer`)
+        return 'CXU_CONFIRM declined (invalid-answer)'
+      }
+      const confirmed = answer.selected[0] === CONFIRM_APPROVE
+      ctx.logger.info(`[cxu confirm] ${exec.callId} ${confirmed ? 'confirmed' : 'declined'} ${JSON.stringify(answer.selected[0])}`)
+      return `CXU_CONFIRM ${confirmed ? 'confirmed' : 'declined'} (answer)`
+    },
+  }), 'cxu: confirmation probe tool')
 }

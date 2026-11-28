@@ -6,9 +6,9 @@
 
 | 项 | 值 |
 |---|---|
-| 当前阶段 | P0 · 技术验证（进行中：P0-01、S1、S2、S3 完成；S6 部分；C1–C3 草稿已交） |
-| 下一步 | 等待 spike-provider（S5）；随后派发 S6b；约用户在场做 S4、S7 与 U1（点「允许一次」）；S5 出结论后 P0-G 评审并冻结 C1–C3 |
-| 阻塞 | 无 |
+| 当前阶段 | P0 · 技术验证（无桌面操作项已全部完成：P0-00、P0-01、S1、S2、S3、S5、S6b 完成；S6 待 U1；C1–C3 草稿已同步 D5/D10/D11/D12） |
+| 下一步 | 征得用户同意并在场后执行：U1（点「允许一次」与「确认执行」）、U2（P0-S4 私有 `CODEX_HOME` 原生中文顶栏）、U3（P0-S7 采集 Codex golden）→ 冻结 C1–C3 → P0-G 评审进入 P1 |
+| 阻塞 | 等待用户确认何时进行涉及页面人工点击与桌面实际操作的 U1 / S4 / S7（探针 `dsh-cxu-p0-probe` 仍装在 web profile；子代理退出时 3080 web 进程已随退出，需要 U1 时重启 `dsh --profile web --no-open` 即可） |
 | 最后更新 | 2026-11-28 · lead |
 
 ## 更新规则
@@ -16,7 +16,7 @@
 1. **认领**：在条目末尾加 `（进行中：<agent 名或会话>，<日期>）`。一个条目同一时间只有一个负责人；认领前先确认没有别人在做。
 2. **完成**：把 `[ ]` 改成 `[x]`，并在条目后附**证据**：文件链接、测试命令及结果、截图路径或 `validation.md` 小节。**没有证据不得勾选。** 子代理交付后由 lead 审阅并勾选（D8）。
 3. **阻塞**：在条目后加 `（阻塞：<具体原因>）`，同时更新上方「当前状态 · 阻塞」。
-4. **决策**：新决策追加到下方决策日志（D9 起编号）；影响规格时同步修改 PLAN.md 对应章节，并在那里注明决策号。
+4. **决策**：新决策追加到下方决策日志（D13 起编号）；影响规格时同步修改 PLAN.md 对应章节，并在那里注明决策号。
 5. **范围变化**：条目只增不删。废弃的条目用 ~~删除线~~ 并写明原因；新增条目使用该阶段的下一个编号。
 6. **收工**：每次会话结束前更新「当前状态」，并在会话日志末尾追加一条记录。
 7. **看板**：会话内的 team task 看板只在当前会话有效。开工时把本阶段未完成项导入看板，收工时把结果写回本文件。
@@ -31,9 +31,9 @@
 - [x] **P0-S2** 卡片读取模型看不到的结构化结果 · 证据：[validation.md §P0-S2](validation.md#p0-s2)；`output.presentationMeta` → `block.meta.cxu`，解码会话日志确认模型请求只含 render 文本；草稿 [card-meta.md](contracts/card-meta.md)
 - [x] **P0-S3** 工具执行期间 Host→Client 推送 · 证据：[validation.md §P0-S3](validation.md#p0-s3)；result 前收到 9 帧，20 帧延迟 1–4 ms，运行中刷新可回放续收。`ctx.connection.rpc` 在安装版激活时报 `cannot get property "webServer" without inject`（DSH 内部问题，见 validation），改用 `ctx.webServer` 鉴权 long-poll（D10）；草稿 [livefeed.md](contracts/livefeed.md)
 - [ ] **P0-S4** computer worker 使用插件私有 `CODEX_HOME` 并写 `computer-use/config.json` · 通过：原生顶栏显示中文文案，`codex.exe` 定位与鉴权正常，未读写 `~/.codex`（⚠️ 会在桌面实际操作）
-- [ ] **P0-S5** 以 Windows provider 身份注册官方 `computerUse` 单槽并复用 `dsh-cua` 授权卡 · 结论决定 D5
+- [x] **P0-S5** 以 Windows provider 身份注册官方 `computerUse` 单槽并复用 `dsh-cua` 授权卡 · 证据：[S5-provider.md](spikes/S5-provider.md)、[validation.md §P0-S5](validation.md#p0-s5)；结论确定 **D5 = 路线 A（继续自有工具，不占单槽）**，吸收 `intent.kind='approval'`、win32 权限语义与 `storageDomain` consent 存储模式
 - [ ] **P0-S6** composer chain 接管自有 PendingApproval 并渲染自定义授权卡 · 通过：只有用户本人能授权，超时和取消路径正确 · 部分通过：[validation.md §P0-S6](validation.md#p0-s6)、[截图](validation-assets/p0-s6-approval.png)；自定义卡挂载、合成点击不授权、拒绝、45 s 超时、停止均实测通过。**剩余：用户本人点「允许一次」**（排入用户 E2E 清单 U1）。新发现：`ctx.approval.request` 在完全权限（`never`）下 1 ms 内自动拒绝，不能用于 `confirm:true` → 见 P0-S6b
-- [ ] **P0-S6b** `confirm:true` 在完全权限下的确认入口：验证 `ctx.get('userQuestions').ask`（A 现用）在 `never` 策略下仍弹出、能被 composer chain 渲染成 Codex 风格确认卡，且超时/取消 fail-closed；结论写入 validation.md 并补入 ipc.md §4.1
+- [x] **P0-S6b** `confirm:true` 在完全权限下的确认入口 · 证据：[validation.md §P0-S6b](validation.md#p0-s6b)、[完全权限下的确认卡](validation-assets/p0-s6b-full-access-card.png)、[三种结果](validation-assets/p0-s6b-results.png)；`userQuestions.ask` 在完全权限与工作区内修改下都弹出并阻塞，合成点击无效，超时/停止 fail-closed（审计 184→185、209→210、224→225+turn/end 227）。「确认执行」由用户在 U1 中一并验收 → 决策 D12。原文：验证 `ctx.get('userQuestions').ask`（A 现用）在 `never` 策略下仍弹出、能被 composer chain 渲染成 Codex 风格确认卡，且超时/取消 fail-closed；结论写入 validation.md 并补入 ipc.md §4.1
 - [ ] **P0-S7** 采集 Codex golden：固定剧本 × 100/125/150% DPI × 亮/暗主题；同时核实 02 §7 的 3 项 · 产出 `golden/`（gitignore，⚠️ 会在桌面实际操作）
 - [ ] **P0-C1** 冻结 `docs/contracts/ipc.md`
 - [ ] **P0-C2** 冻结 `docs/contracts/livefeed.md`（依赖 S3）
@@ -114,19 +114,20 @@
 | D2 | 2026-11-28 | 默认系统字体与自绘资源；`assets.useLocalCodexAssets` 默认关闭 | PLAN §8 |
 | D3 | 2026-11-28 | 统一插件取代 A、B；同时安装时 fail-closed | PLAN §8 |
 | D4 | 2026-11-28 | IAB（P5）延后到 v1.1 | PLAN §8 |
-| D5 | 待定 | 是否改用官方 `computerUse` provider 模式，等 P0-S5 | PLAN §8 |
+| D5 | 2026-11-28 | 继续路线 A（自有 `codex_computer_*` 工具），不注册官方 `computerUse` 单槽（官方 Windows 支持开发中且槽名硬编码互斥、权限页在 Windows 不可达、sky→CuaBackend 缺口大）；低成本吸收 `intent.kind='approval'`、win32 权限语义与 `storageDomain` consent 存储模式 | spikes/S5-provider.md；PLAN §8 |
 | D6 | 2026-11-28 | 产品名允许含「Codex」（复用 Codex CUA 运行时）；标明社区插件，不用 OpenAI/ChatGPT logo（解决 Q1） | PLAN §7、§8 |
 | D7 | 2026-11-28 | 开发期在 `dsh --profile web` 的带 token URL 上验证；最终面向 desktop profile（解决 Q2） | PLAN §0.3、P6 |
 | D8 | 2026-11-28 | 角色：用户负责产品决策、视觉验收、E2E；lead 负责架构选型、工程质量、进度追踪；子代理负责全部编码 | PLAN §6、AGENTS.md |
 | D9 | 2026-11-28 | 卡片元数据走 `output.presentationMeta` → `block.meta.cxu`（模型不可见），render 只放给模型的文本/图片；实时帧字节不进 meta（S2） | contracts/card-meta.md |
 | D10 | 2026-11-28 | LiveFeed v1 用 `ctx.webServer` 精确路由 + `requestRejection` 鉴权的 long-poll；不用 `ctx.connection.rpc`（安装版激活报错）。Desktop 协议下的鉴权在 P3 复核 | contracts/livefeed.md |
 | D11 | 2026-11-28 | IPC 草案 §8 四项裁定：旧 `timeoutMs` 两侧回填并按范围夹紧；强退用 `taskkill /T /F` 并以 exit+返回码为释放判据；交互后用剩余预算、保底 10 s；派发后审批超时一律停 worker | contracts/ipc.md §8 |
+| D12 | 2026-11-28 | 插件发起的所有人工交互（`confirm:true` 确认、应用授权、站点授权）统一走 `userQuestions.ask` + 自有 composer chain（`priority:-1`，按 `question.id` 前缀 `cxu-` 接管，官方问题卡兜底）。`ctx.approval.request` 只用于沙箱提权（它在 `approval=never` 下自动拒绝，S6）。`confirm:true` 永远询问；应用/站点授权在完全权限 + never 下沿用 A/B 的 autoApprove 策略 | validation.md §P0-S6/S6b；P4 |
 
 ## 用户 E2E 待验清单（D8：由用户执行）
 
 | # | 内容 | 前置 | 状态 |
 |---|---|---|---|
-| U1 | 在 web profile 探针中亲手点击自定义授权卡「允许一次」，确认结果为 `allowed-once` | spike 探针已装（`dsh-cxu-p0-probe`） | 待执行 |
+| U1 | 在 web profile 探针中亲手点击：①授权卡「允许一次」→ 结果 `allowed-once`；②确认卡「确认执行」→ 结果 `confirmed` | spike 探针已装（`dsh-cxu-p0-probe`） | 待执行 |
 | U2 | P0-S4：原生蓝色顶栏使用插件私有 `CODEX_HOME` 后显示中文 | S4 子代理就绪 | 待约时间 |
 | U3 | P0-S7：在 Codex 中跑固定剧本采集 golden 截图 | 剧本由 lead 提供 | 待约时间 |
 
@@ -145,3 +146,5 @@
 | 2026-11-28 | lead | PLAN.md 初稿；用户确认 D1–D4；补充交接须知、TRACKER、AGENTS.md | 下一步见「当前状态」 |
 | 2026-11-28 | lead | 用户确认 D6–D8（产品名、web profile 验证、角色分工）；完成 P0-00（git 初始化） | 下一步 P0-01，然后派发 S1/S2/S3/S5/S6 |
 | 2026-11-28 | lead + spike-ui / contract-ipc | P0-01、S1、S2、S3 通过；S6 部分；三份契约草稿；D9–D11 | web 任务 `pwsh-1342bf3e64fa416b`（端口 3080）仅在本会话有效，新会话需重启 web profile；spike-provider（S5）仍在进行 |
+| 2026-11-28 | lead + spike-confirm | S6b 通过；D12（人工交互统一走 userQuestions） | web 任务已换成 `pwsh-70cd50c02de54752`（属 spike-confirm 会话），旧 token 失效 |
+| 2026-11-28 | lead + spike-provider | S5 完成并确定 D5（继续路线 A，不占官方单槽）；同步 PLAN / IPC / LiveFeed 草案与 D5/D11/D12；核实 3080 web 进程已随子代理退出 | 无桌面操作的 P0 项已全部通过；下一步待用户确认 U1 / S4 / S7 安排 |

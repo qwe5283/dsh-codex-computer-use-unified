@@ -14,9 +14,7 @@
 
 ### 0.1 当前状态
 
-本文件是**规格**（架构、阶段、验收标准、决策），只在决策变化时修改。**进度、负责人、证据和下一步不在本文件维护**，统一放在 [TRACKER.md](TRACKER.md)。
-
-截至 2026-11-28：调研完成，计划和 D1–D4 决策已确认，**尚未编写任何插件代码**；项目目录还不是 git 仓库。
+本文件是**规格**（架构、阶段、验收标准、决策），只在决策变化时修改。**实时进度、负责人、证据和下一步不在本文件维护**，统一放在 [TRACKER.md](TRACKER.md)。
 
 ### 0.2 文档体系
 
@@ -98,7 +96,7 @@ i18n 文案（`.research/locales/*.keys.*.json`、`computer-i18n-zh.csv` 等）�
 | F4 | DSH **没有工具执行期的流式进度通道**，只有 `preparing` 和最终 `result` 两个阶段 | Codex 的 `browser_preview` 帧流和运行中状态需要插件自建 Host→Client 旁路通道（RPC/long-poll） | 04 §2.1 |
 | F5 | `@oai/browser-desktop` 与 `@oai/sky` 都会独占进程级全局 `globalThis.nodeRepl` | 必须保留**两个独立 worker 进程**：浏览器每个会话一个 worker（最多 8 个），桌面全局只有一个 owner | 03 §0-4/6 |
 | F6 | 浏览器链路硬依赖 `BrowserAccessBroker`（Ed25519 命名管道授权，默认拒绝） | 原样迁移，不重写 | 03 §0-5 |
-| F7 | DSH 已有官方 `computerUse` 独占单槽和 `dsh-cua`（授权卡、权限页、overlay），但只支持 darwin | Windows 上目前没有官方实现。可以评估以 Windows provider 身份接入（P0 Spike） | 03 附录 A |
+| F7 | DSH 已有官方 `computerUse` 独占单槽和 `dsh-cua`（授权卡、权限页），目前仅启用 darwin，Windows 支持在官方开发中 | **D5 已定：继续自有工具，不占单槽**（详见 [S5-provider.md](spikes/S5-provider.md)）；低成本吸收其 `intent.kind='approval'`、win32 权限语义与 `storageDomain` 授权存储模式 | 03 附录 A、S5 |
 | F8 | 插件 asset 路由只服务 svg/png/webp/jpg，woff2 会 404；页面没有 CSP，也没有 Shadow DOM | 字体只能用 base64/blob 加载；所有类名统一加 `cxu-` 前缀 | 04 §5 |
 | F9 | Codex 的字体（OpenAI Sans）、雪碧图、插画、图标 SVG 都是专有资源 | **不能随包分发**。Token、尺寸、动效和交互可以 1:1 还原，美术资源需要自绘 | 02 §5.2 |
 | F10 | 运行时路径带 Store 版本号，WindowsApps 目录受 ACL 保护，插件文件有签名清单 | 运行时只能动态发现、只读引用；升级时自动重新发现 | 01 §6 |
@@ -222,16 +220,17 @@ dsh-codex-computer-use-unified/
 - **验收**：与 golden 对比，布局盒偏差 ≤1px，颜色 ΔE<2（文字区域除外）。
 
 ### P3 · 浏览器使用卡片与 LiveFeed（7 天）
-- 在 browser worker 中对 `browser-cua` 的动作方法加 hook：每个动作完成后截取标签页 JPEG 帧（限流 ≤2fps、≤1280px 宽），并记录点击坐标，推送到 LiveFeed。
+- 在 browser worker 中对 `browser-cua` 的动作方法加 hook：每个动作完成后截取标签页 JPEG 帧（常规限流 ≤2fps、突发合并上限 4fps、长边 ≤960px、≤256 KiB），并记录点击坐标，推送到 LiveFeed（经 `ctx.webServer` 鉴权 long-poll，D10）。
 - BrowserUseCard：图标、标题（浏览器名或「正在操作浏览器」）、状态副标题、18/11 预览、首帧淡入、加载和无预览占位；代理光标浮层（46×48、弹簧动画、点击涟漪）。
 - handoff 态：识别登录、验证码和 OTP（fail-closed）场景，显示「需要你操作」和 CTA；完成后卡片收缩为 summary 形态（宽度自适应、54×36 缩略图）。
 - 「在侧栏打开」：注册 `sidebar.right.pane.tab`，显示所选会话的实时帧和标签页列表。
 - **验收**：一次 `codex_browser_js` 多步任务中卡片实时刷新；刷新页面后最终态完整；golden 对比通过。
 
 ### P4 · 授权与设置（4 天）
-- AppApprovalCard（「允许使用 {app} 吗？」允许此对话 / 始终允许此应用，Risks 折叠）和 SiteAccessCard（允许此站点 / 所有站点）。
-- 授权持久化：「始终允许」写入插件配置，会话级授权放在内存。
-- `settings.section`：电脑操控（已授权应用列表和撤销、overlay 强调色、Esc 中断说明）和浏览器（默认浏览器 backend、已授权站点、扩展诊断）。
+- AppApprovalCard（「允许使用 {app} 吗？」允许此对话 / 始终允许此应用，Risks 折叠）和 SiteAccessCard（允许此站点 / 所有站点）；`appearance === 'host'` 时可评估用 `renderFactorySlot('conversation.approval.card', …)` 复用官方决策卡外观（D5）。
+- 授权持久化：「始终允许」借鉴 `dsh-cua` 的 profile-scoped `storageDomain` + `revoked/revision` 模式，支持撤销即时失效，会话级授权放在内存（D5）。
+- 交互入口（D12）：确认卡和两类授权卡都经 `userQuestions.ask`（`intent.kind='approval'`）发起，由自有 composer chain 渲染；`ctx.approval.request` 只用于沙箱提权（它在 `approval=never` 下会自动拒绝）。
+- `settings.section`：电脑操控（win32 权限状态 `sessionLocked/captureAvailable/elevated`、已授权应用列表和撤销、overlay 强调色、`appearance` 切换、本机资源开关、Esc 中断说明）和浏览器（默认浏览器 backend、已授权站点、扩展诊断）。
 - **验收**：workspace-write 和 danger-full-access 两种模式的审批矩阵测试全部通过；授权卡在 golden 对比中通过。
 
 ### P5 · （v1.1，已决定延后）DSH 内置浏览器作为 IAB backend（7 天）
@@ -301,12 +300,16 @@ dsh-codex-computer-use-unified/
 | D2 | 字体和美术 | **默认只用系统字体和自绘资源**（可分发）；另设默认关闭的开关 `assets.useLocalCodexAssets`，开启后由 Host 从本机 Codex 安装目录读取字体和雪碧图，以 base64/blob 形式提供给页面，不随包分发 | P2 SpriteIcon/字体加载需支持两种来源；P7 文档写明风险 |
 | D3 | 与 A/B 插件的关系 | 统一插件**取代** `dsh-codex-browser-use` 和 `dsh-codex-computer-use`；检测到同时安装时 fail-closed，并提供迁移指南（旧配置键自动别名） | P1 冲突检测；P7 迁移文档 |
 | D4 | IAB（P5） | **延后到 v1.1**，v1 不包含 | v1 工期不计 P5 |
-| D5 | 是否改用官方 `computerUse` provider 模式 | 仍取决于 P0-S5 的结果，S5 通过后再定 | P0 |
+| D5 | 是否改用官方 `computerUse` provider 模式 | **继续路线 A（自有 `codex_computer_*` 工具），不注册官方单槽**；官方 Windows 支持开发中、槽名硬编码互斥、权限页在 Windows 不可达且 sky→CuaBackend 缺口大。低成本吸收 `intent.kind='approval'`、win32 权限语义与 `storageDomain` consent 存储模式（详见 [S5-provider.md](spikes/S5-provider.md)） | P0、P1、P4 |
 | D6 | 产品名 | 允许含「Codex」（插件复用 Codex 的 CUA 运行时）；须标明社区插件，不用 OpenAI/ChatGPT logo | P7 |
 | D7 | 验证环境 | 开发期用 `dsh --profile web` 的带 token URL 做渲染验证；最终面向 desktop profile，由用户验收 | P0、P6 |
 | D8 | 角色分工 | 用户：产品决策、视觉验收、E2E；lead：架构选型、工程质量、进度追踪；子代理：全部编码实现（见 §6） | 全部 |
+| D9 | 卡片元数据载体 | 走 `output.presentationMeta` → `block.meta.cxu`（模型不可见）；render 只放模型文本/图片，实时帧字节不进 meta | P1、P2、P3 |
+| D10 | LiveFeed 通道 | v1 用 `ctx.webServer` 精确路由 + `requestRejection` 鉴权的 long-poll；不用 `ctx.connection.rpc`（安装版激活报错） | P1、P3 |
+| D11 | IPC 细节裁定 | 旧 `timeoutMs` 两侧回填并按范围夹紧+warn；强退用 `taskkill /T /F` 并以 exit+返回码为判据；交互后用剩余预算且保底 10 s；派发后审批超时一律停 worker | P1 |
+| D12 | 人工交互入口 | `confirm:true`、应用授权、站点授权统一走 `userQuestions.ask`（`intent.kind='approval'`）+ 自有 composer chain（`priority:-1`，按 `cxu-` 前缀接管）；`ctx.approval.request` 仅用于沙箱提权 | P1、P4 |
 
-新决策先追加到 [TRACKER.md](TRACKER.md) 的决策日志（D9 起编号），影响规格时再同步修改本文件对应章节。
+新决策先追加到 [TRACKER.md](TRACKER.md) 的决策日志（D13 起编号），影响规格时再同步修改本文件对应章节。
 
 ---
 

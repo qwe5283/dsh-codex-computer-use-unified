@@ -142,9 +142,12 @@ Host 只把来自当前 child、与未结束调用完全匹配的 `feed` 提供�
 ### 4.1 调用和交互计时
 
 - Host 以单调时钟计量调用执行预算。排队、broker 与进程准备、Host 派发前的沙箱审批及 `confirm:true` 不计入执行预算。计时在 Host 登记 pending、尝试发送 `call` 前开始，涵盖 worker 内的首次运行时初始化。超时时间优先级见 §6。DSH 的 `exec.signal` 的独立上游取消始终生效。
-- 首个合法的 `approval` 或 `elicitation` 到达时，扣除已消耗时间并暂停。每条交互从 Host 收到并校验后启动独立的 `approvalTimeoutMs`。发送回复前再次检查当前 child、调用身份、信号和交互期限。同一调用有重叠交互时，全部回复提交给 IPC 后恢复剩余的执行预算。异步发送回调报告失败时仍须停止通道。重复请求不能重新打开交互或重置预算。相关预算已耗尽时优先走超时。
+- 首个合法的 `approval` 或 `elicitation` 到达时，扣除已消耗时间并暂停。每条交互从 Host 收到并校验后启动独立的 `approvalTimeoutMs`。发送回复前再次检查当前 child、调用身份、信号和交互期限。同一调用有重叠交互时，全部回复提交给 IPC 后恢复剩余的执行预算，恢复预算保底 `10000 ms`（D11）。异步发送回调报告失败时仍须停止通道。重复请求不能重新打开交互或重置预算。相关预算已耗尽时优先走超时。
 - Host 将工具调用和插件卸载的信号合并，并将调用结算、停止或交互超时传播给当次人工问答及其他回调。派发前取消只移除当前排队或准备的调用，清理它已新建且无人使用的资源，并撤销专为本次派发预留的 grant。派发后遇到调用超时、交互超时、外部 abort、交互回调异常、IPC 写入失败或连接中断，进入 §4.3 停止。任何一条并发完成路径只能结算一次。已提交到 IPC 的调用或允许回复可能已经生效，若无法证明副作用状态，按 `outcome: 'unknown'` 处理。
-- 沙箱提权和 `confirm:true` 在 Host 派发前检查。`confirm:true` 在所有权限模式下须由用户本人当次明确确认，包括 `workspace-write` 和 `danger-full-access`。应用授权、浏览器访问授权、站点授权与当次确认分别判定。用户跳过、答复无效或正常拒绝，分别回 `accepted: false` 或 `decline`/`cancel`。需要人工授权而无可用交互入口时使用 `APPROVAL_UNAVAILABLE`，已派发调用停止通道。`browser_auth`、`browser_email_otp`、带表单字段或其他不支持的请求回 `cancel` 和 `'openai/client_unsupported': true`，不得请求或转送凭据和验证码。来自网页或原生请求的文本用于展示，授权决定只来自 Host 验证过的用户答复或显式适用的常规访问策略。
+- 沙箱提权和 `confirm:true` 在 Host 派发前检查。交互入口按 **D12** 分流：
+  - `confirm:true` 确认、应用授权、站点授权统一走 `ctx.get('userQuestions').ask`（阻塞式、不带 `wait`、`intent: { kind: 'approval', approve, reject }`），Client 由自有 `conversation.composer` chain（`priority: -1`，按 `question.id` 前缀 `cxu-`）接管，官方问题卡兜底。`ctx.approval.request` 仅用于沙箱提权（它在 `approval=never` 策略下自动拒绝，P0-S6 已证）。
+  - `confirm:true` 与 DSH approval 策略解耦：`approval=never` 不得自动放行，在所有权限模式（含 `workspace-write`、`danger-full-access`）下均须由用户本人当次明确确认；仅精确选中批准选项标签、无 `custom` 且 `id` 匹配才算 `accepted: true`；不持久化。
+  - 应用授权、浏览器访问授权、站点授权与当次 `confirm:true` 分别判定；用户跳过、答复无效或正常拒绝，分别回 `accepted: false` 或 `decline`/`cancel`。需要人工授权而无可用交互入口时使用 `APPROVAL_UNAVAILABLE`，已派发调用停止通道。`browser_auth`、`browser_email_otp`、带表单字段或其他不支持的请求回 `cancel` 和 `'openai/client_unsupported': true`，不得请求或转送凭据和验证码。来自网页或原生请求的文本用于展示，授权决定只来自 Host 验证过的用户答复或显式适用的常规访问策略。
 
 A 与 B 的实现都在交互后重新启动全额计时，v1 改用剩余预算，连续交互仍共享同一执行上限。参考 [A/client.mjs](<D:/Projects/GitHubClone/dsh-codex-browser-use/src/client.mjs#L163-L205>)、[B/client.mjs](<D:/Projects/GitHubClone/dsh-codex-computer-use/src/client.mjs#L75-L92>)、[A/approval.mjs](<D:/Projects/GitHubClone/dsh-codex-browser-use/src/approval.mjs#L288-L395>)。DSH 的取消职责见 [已安装 dsh-tools 契约](<D:/Program Files/DeepSeek Harness/resources/app.asar/dsh/node_modules/@deepseek-ai/dsh-tools/src/contracts.ts#L26-L39>)。
 
@@ -219,7 +222,7 @@ Host 的 `src/config.mjs` 校验用户配置，优先级依次为工具允许的
 | `browser.browserDesktopDir`、`browser.availableBackends` | `browserDesktopDir`、`availableBackends` | 目录可缺省；backend 默认为 `chrome`，空字符串保留给探针 | 传给 browser worker。路径由 discovery 校验，backend 保留 A 的规范化与 IAB 排除。 |
 | `computer.skyDir`、`computer.codexPath`、`computer.allowedApps`、`computer.observationTtlMs` | `skyDir`、`codexPath`、`allowedApps`、`observationTtlMs` | 路径可缺省；应用标识字符串数组默认 `[]`；观察 TTL 默认 120000，1000–600000 | 传给 computer worker，controller 维持已有应用过滤与观察隔离。 |
 
-旧 `timeoutMs` 的有效范围按目标命名空间判断。`120001–300000` 只为 browser 回填，computer 使用自己的默认值，Host 提示设置 `computer.timeoutMs` 可显式修改。超出两边范围的旧值若被采用则报配置错误。顶层新旧键的具体迁移冲突见 §8。图片最终结果的大小与数量由共享图片校验负责，沿用调研 C9 的默认 24 MB/张、8 张/次。工具名、命令和 `output.schema: {}` 按 PLAN §4 保留。Host 按 D3 检测同名工具冲突，发现冲突时拒绝启动相关运行时并给出迁移提示。官方 `computerUse` 独占 provider 槽的使用由 S5 决定。IPC 两端保持相同协议，见调研 C4/C5/C6/C10/C11。
+旧顶层 `timeoutMs` 按 **D11** 处理：不区分原插件来源，同时回填到未显式配置的 `computer.timeoutMs` 和 `browser.timeoutMs`，各自按本命名空间范围夹紧（computer `1000–120000`、browser `1000–300000`），发生夹紧时记一条 warn 日志；非整数用 `Math.round` 后接受；显式新键永远优先。图片最终结果的大小与数量由共享图片校验负责，沿用调研 C9 的默认 24 MB/张、8 张/次。工具名、命令和 `output.schema: {}` 按 PLAN §4 保留。Host 按 D3 检测同名工具冲突，发现冲突时拒绝启动相关运行时并给出迁移提示。按 **D5** 不注册官方 `computerUse` 独占 provider 槽，Host 继续暴露自有 `codex_computer_*` 工具。IPC 两端保持相同协议，见调研 C4/C5/C6/C10/C11。
 
 `call.config` 是平铺的、已解析的目标命名空间快照。两类均要求 `timeoutMs`、`approvalTimeoutMs`。browser 另要求 `availableBackends: string`，可带 `browserDesktopDir?: string`。computer 另要求 `allowedApps: string[]`、`observationTtlMs: integer`，可带 `skyDir?: string`、`codexPath?: string`、`codexCliPathHint?: string`。`codexCliPathHint` 承接只读的继承环境提示，经 worker 校验后才可作为 B 的次级发现来源，优先级在配置显式路径和包内路径之后。启用 S4 方案后，可带 Host 生成的 `codexHome?: string`，由 computer worker 校验其位于插件数据目录内再设置环境。其他环境发现只接受对应 worker 允许的来源。审批策略、其他命名空间、全局插件配置、可写任意环境映射均留在各自的信任边界内。
 
@@ -236,7 +239,7 @@ Host 和 worker 共用同一次调用的配置快照。`timeoutMs` 和 `approval
 > **lead 裁定（2026-11-28）**：
 > 1. 旧顶层 `timeoutMs`：不区分来源，回填到两个命名空间，各自按本命名空间范围夹紧（computer 上限 120000，browser 上限 300000），夹紧时记一条 warn 日志；非整数用 `Math.round` 后接受。显式新键永远优先。
 > 2. 强退释放：强退一律用 `taskkill /T /F /PID <worker pid>` 杀整棵进程树（含 sky helper 与 overlay），以 child `exit` 事件 + taskkill 返回成功作为释放判据；任一不成立则保持隔离并返回已有的 `IPC_STOP_FAILED`（诊断中注明 `native_cleanup_unproven`），用户可用 `/codex-computer-use stop` 重试。4500/5000/1000 ms 时限保持。
-> 3. S4/S5/S6 相关接线待对应 spike 结论，P0-G 时补入本契约。
+> 3. S5（D5：继续路线 A，不改动 Host 工具入口）与 S6/S6b（D12：人工交互统一走 `userQuestions.ask`）已落地至 §4.1、§6；仅剩 **S4（私有 `CODEX_HOME` 接线与失败路径）** 及自动批准时原生 `approvals_reviewer` 字段的实机确认，待 S4 完成后在 P0-G 补入并冻结本契约。
 > 4. 执行预算：交互期间暂停，恢复时用剩余预算，但保底 10000 ms；重叠交互各自计审批时限；派发后审批等待超时一律停止 worker（fail-closed）。
 
 1. **旧超时键**。建议将合法的旧顶层 `timeoutMs` 回填至适用的命名空间，`120001–300000` 仅作用于 browser。确认是否按旧插件配置来源区分，以及是否要兼容历史接受的非整数毫秒值。

@@ -77,3 +77,54 @@ $cli = 'D:\Program Files\DeepSeek Harness\resources\runtime\cli\bin\dsh.cmd'
 - PLAN 影响：P4 可保留专属 chain，加入显式取消入口。标准 Host 审批在本机完全权限的 `never` 策略下拒绝请求，直接调用它无法满足「任何权限模式下 `confirm:true` 仍弹人工确认」。生产需单独核实合适的授权入口并保持 fail-closed，开放授权完成前不放行。当前用户本人允许路径待验收。
 
 探针为一次性本地验证，包只提供中英标题与描述，省略库存图标和详情图。自验覆盖卡片登记、事件可见性、拒绝/停止反馈与浅色页面；未进行独立 UX 评审与深色截图。
+
+## P0-S5
+
+**通过（结论：继续路线 A 自有工具，不注册官方 `computerUse` 独占单槽 → 决策 D5）。** 完整只读源码核实与离线导出验证报告见 [S5-provider.md](spikes/S5-provider.md)。
+
+- **关键依据**：
+  1. `@deepseek-ai/dsh-computer-use` 只是品牌名独占单槽，真正契约在 `@deepseek-ai/dsh-cua` 的 `installCua(ctx, config, backend)`，且槽位名硬编码为 `'dsh-cua'`。
+  2. `dsh-cua` 已内置 `platform:'win32'` 权限分支与 8 语 Windows 文案，`dsh-cua-bundle/README.md` 明确写「Windows support is in development」；第三方占槽必与未来官方 Windows provider 互斥，且 `packages/experimental/*` 契约仍在 rc 间频繁破坏性演进。
+  3. 官方权限页与启用引导的 slot key 硬编码为 `'@deepseek-ai/dsh-cua-bundle'`，在 Windows 被平台门禁隐藏/拒绝，第三方拿不到官方权限页；`dsh-cua` 也无桌面 overlay。
+  4. `@oai/sky` → `CuaBackend` 语义缺口大：`listApps` 缺 `pid`、`listWindows` 缺 `bounds`、`screenshot` 仅收单图 PNG、`listActions`/`invoke`/`sendKeyEvent` 无对应、`click`/`scroll`/`modifiers` 坐标与单位体系不同，还会把模型工具面改写成单工具 `cua`，偏离 Codex 体验。
+- **低成本吸收项（并入 P4）**：① 授权与确认交互统一用 `userQuestions` 的 `intent.kind='approval'`（已与 S6b/D12 汇合）；② 应用/站点「始终允许」借鉴 profile-scoped `storageDomain` + `revoked/revision` 存储模型；③ 设置页权限状态借鉴 win32 语义（`sessionLocked`/`captureAvailable`/`elevated`）；④ `appearance === 'host'` 下可评估经 `renderFactorySlot('conversation.approval.card', ...)` 复用官方决策卡外观。
+- **PLAN 影响**：D5 定为路线 A，更新 PLAN §1 F7、§5 P4、§8 与 IPC 契约草案 §6/§8。
+
+## P0-S6b
+
+**通过（「确认执行」那一步留待用户本人验收，并入 U1）。** 结论：`ctx.get('userQuestions').ask`（A 现用）在会话权限为「完全权限」（有效策略 `approval=never`）时仍会弹出确认卡并阻塞到答复/超时/取消，可作为 `confirm:true` 的强制人工确认入口；`ctx.approval.request` 不能用于该目的（P0-S6 已证 never 下 1 ms 自动拒绝）。Client 侧可用 `conversation.composer` chain 只接管本插件的 `cxu-` 问题并渲染 Codex 风格确认卡，答案经 `PendingQuestion.answer()` 回传。
+
+### 步骤与环境
+
+- [探针 Host](../spikes/p0-probe/index.mjs) 新增 `cxu_probe_confirm`：`ctx.get('userQuestions').ask({ agent, signal, questions:[{ id:'cxu-confirm-<uuid>', header, question, detail, multiSelect:false, intent:{kind:'approval',approve:'确认执行',reject:'取消'}, options:[确认执行,取消] }] })`，`signal = AbortSignal.any([exec.signal, AbortSignal.timeout(timeout_ms)])`。返回后严格校验（同 A `approval.mjs`）：`answers.length===1 && answer.id===id && !answer.custom && selected.length===1`，仅 `selected[0]==='确认执行'` 记为 confirmed，其余一律 `declined`。
+- [探针 Client](../spikes/p0-probe/client.js) 新增 `cxu-confirm-card` 与第二条 `conversation.composer` chain（`priority:-1`，先于官方问题卡 default 与 approval 卡 1）。`select` 仅在 `pendingInteraction.kind==='question'` 且 `questions.some(q=>typeof q.id==='string' && q.id.startsWith('cxu-'))` 时接管，否则返回 `null` 交给下一候选。答案按钮与「停止生成」都先判 `event.nativeEvent.isTrusted`，合成事件直接忽略；提交走 `matched.answer({ answers:[{ id, selected:[label] }] })`。
+- 环境：web profile 受管后台任务 `pwsh-70cd50c02de54752`（原任务 `pwsh-1342bf3e64fa416b` 已退出，按要求重启），入口 `http://127.0.0.1:3080/?token=***`。探针以本地链接安装；修改 Host 后 `dsh plugin --profile web remove/add` 重载、Client 改动刷新页面即生效。测试会话为 web 独立测试会话 `session-e580a201-…`。`node --check spikes/p0-probe/index.mjs` 与 `node --check spikes/p0-probe/client.js` 均通过。
+
+### 证据
+
+| # | 模式 | 操作与观察 | 会话审计 seq |
+| --- | --- | --- | --- |
+| 1 | 工作区内修改 | 卡片挂载并阻塞约 39 s；JS `.click()` 合成点「确认执行」`isTrusted=false`，卡片仍在、按钮未禁用、状态 `open`（未确认）；CDP 真实点「取消」→ `CXU_CONFIRM declined (answer)` | `tool/call` 184 → `tool/result` 185（`declined (answer)`，isError=false），`turn/end` 192 completed |
+| 2 | 完全权限 | 卡片仍弹出并阻塞；`timeout_ms=8000` 无回答 → `CXU_CONFIRM declined (deadline)` | `tool/call` 209 → `tool/result` 210（`declined (deadline)`），`turn/end` 216 completed |
+| 3 | 完全权限 | 卡片挂载；CDP 真实点卡内「停止生成」→ 会话取消，卡撤下、对话显示「已停止」，工具未确认 | `tool/call` 224 → `tool/result` 225（`Error: tool call aborted`，isError=true），`turn/end` 227 `aborted/user` |
+| 4 | 完全权限 | 再次弹出卡片用于外观截图，点「取消」→ `declined (answer)` | `tool/call` 235 → `tool/result` 236 |
+
+截图：[工作区内修改下的确认卡](validation-assets/p0-s6b-workspace-write-card.png)、[完全权限下的确认卡](validation-assets/p0-s6b-full-access-card.png)、[完全权限下三种结果（answer/deadline/已停止）](validation-assets/p0-s6b-results.png)。
+
+### userQuestions 的 pending 对象与回传路径
+
+- 卡片内「待处理交互字段」实测（阻塞式 `ask`，未带 `wait`）：`{ kind:'question', key:'question:<随机前缀>:<n>', sessionId, channel:'waterfall', state:'open', questions:[{ id:'cxu-confirm-…', header, question, detail, multiSelect:false, intent:{kind:'approval',approve:'确认执行',reject:'取消'}, options }] }`。因阻塞式 `ask` 不携带 `wait.callId`，`PendingQuestion.callId` 为 `undefined`，`key` 用无名卡随机前缀（`dismissal:'hide'`）。
+- 与 approval 的 `PendingApproval`（`kind:'approval'`、`toolName`、`callId`、`answer('allowed-once'|'rejected')` 字符串 API）形态不同：`PendingQuestion` 的 `answer()` 接受整批 `{answers:[{id,selected,custom?}]}`。因此 `select` 用 `kind==='question'` + `question.id` 前缀判定，无需 `instanceof`（官方 client 入口只 `export type` `PendingQuestion`，运行时类值不可导入）。
+- 回传路径：composer chain 选中 → 组件调用 `matched.answer(...)` → `PendingQuestion` 内部 `waterfall.resolve(answer)`（`channel==='waterfall'`）→ Host `userQuestions` 的 `user-questions/request` Remote waterfall（`dsh-client-ui-user-questions` 的 `answerQuestion` 已 `attachWaterfall`）→ `ask()` 返回该 answer。若问题已进入 `continued` 态则改走 `ctx.remote.userQuestions.answer` Remote 路径（本次阻塞式未触发）。
+
+### 结论与建议
+
+- **结论：通过。** 除「确认执行」由用户本人点按（并入 U1）外，完全权限与工作区内修改下行为一致：卡片均弹出、阻塞到答复；合成点击不能确认；超时、取消（停止生成）都 fail-closed（工具结果为未确认）。本次未结算任何 `confirmed`。
+
+- **对 [ipc.md §4.1](contracts/ipc.md) 的建议**：
+  1. `confirm:true` 的 Host 派发前确认应改用 `ctx.userQuestions.ask`（blocking、不带 `wait`），**不**使用 `ctx.approval.request`；后者在 `approval=never` 下被 Host 自动拒绝，无法满足「任何权限模式下都必须人工确认」。`approval.request` 仅保留给沙箱提权与应用/站点授权等非 confirm 场景（在 never 下自然失败关闭）。
+  2. 确认结果只有精确选中「确认执行」标签才算 `accepted:true`；用户跳过、超时、取消、abort、答复非法（`custom`/多选/错误 id）一律未确认，映射 `USER_DENIED`（无效/拒绝）或 `aborted_or_timeout`（超时/取消）。确认不持久化，且与浏览器访问授权、应用授权、站点授权分别判定。
+  3. 沿用 S6 的安全边界：`isTrusted` 只挡 DOM 合成事件，不构成人类身份认证；发布时须限制可答复的 Peer，并守住模型工具与 UI 权限边界。
+  4. 「Host 派发前的 confirm」与 approval 策略解耦：显式写明 `approval=never` 不得自动放行 `confirm:true`。
+
+- **对 P4 的建议**：AppApprovalCard / SiteAccessCard 可继续走 `approval.request`（默认拒绝即 fail-closed），但敏感操作的「二次确认」应复用本次 `userQuestions` 入口，保证完全权限下也弹；若要与 Codex 固定确认卡 1:1，参照本探针的 composer chain 方案（`priority<0`、按 `question.id` 前缀选择、`PendingQuestion.answer` 回传、`cxu-` 类名），并保留官方问题卡作为兜底。

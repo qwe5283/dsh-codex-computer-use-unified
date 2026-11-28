@@ -23,7 +23,7 @@
 | `handoff` | `{ stage: 'waiting' \| 'resumed' \| 'cancelled', reason? }` |
 | `status` | `{ status: 'running' \| 'waiting' \| 'cancelled' \| 'unavailable' }` |
 
-`frame` 首版建议 JPEG/WebP，必要时用 PNG。`data` 是 Base64 字节，`width/height` 为编码内容真实像素。建议预览长边 ≤960 px、压缩后 ≤256 KiB、每调用最高 4 帧/秒，响应总量 ≤512 KiB（含 Base64 和其他事件）。Host 以最新预览替换积压帧和游标，优先保留动作边界和 handoff。建议初始缓冲上限每调用 64 条事件或 2 MiB，分别记录丢帧、批量大小和重连。实测为合成 `status`，并未压测带图帧。短生命周期的帧保存在 Host 内存，正式持久预览另按[卡片元数据契约](card-meta.md)处理。
+`frame` 首版建议 JPEG/WebP，必要时用 PNG。`data` 是 Base64 字节，`width/height` 为编码内容真实像素。建议预览长边 ≤960 px、压缩后 ≤256 KiB、每调用常规限流 ≤2 帧/秒（突发合并到最新帧，上限 4 帧/秒），响应总量 ≤512 KiB（含 Base64 和其他事件）。Host 以最新预览替换积压帧和游标，优先保留动作边界和 handoff。建议初始缓冲上限每调用 64 条事件或 2 MiB，分别记录丢帧、批量大小和重连。实测为合成 `status`，并未压测带图帧。短生命周期的帧保存在 Host 内存，正式持久预览另按[卡片元数据契约](card-meta.md)处理。
 
 ## 断线、刷新与最终态
 
