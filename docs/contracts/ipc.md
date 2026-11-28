@@ -1,6 +1,6 @@
 # P0-C1 · Host ↔ worker IPC 契约
 
-**状态 `draft` · 协议版本 `1`（拟定）**
+**状态 `frozen`（P0-G 冻结，2026-11-28）· 协议版本 `1`**
 
 本契约供 `src/shared/ipc.mjs`、`src/shared/pools.mjs`、`src/browser/worker.mjs` 和 `src/computer/worker.mjs` 共同实现。工具参数、工具结果和旁路事件各自沿用其契约。架构与外部兼容边界见 [PLAN §0、§1、§2、§3、§4、§9](../PLAN.md) 和 [既有插件调研 §1.3、§2、§3、§5](../research/03-existing-plugins.md#L128)。下文用 A 表示原 browser-use，B 表示原 computer-use。
 
@@ -224,7 +224,7 @@ Host 的 `src/config.mjs` 校验用户配置，优先级依次为工具允许的
 
 旧顶层 `timeoutMs` 按 **D11** 处理：不区分原插件来源，同时回填到未显式配置的 `computer.timeoutMs` 和 `browser.timeoutMs`，各自按本命名空间范围夹紧（computer `1000–120000`、browser `1000–300000`），发生夹紧时记一条 warn 日志；非整数用 `Math.round` 后接受；显式新键永远优先。图片最终结果的大小与数量由共享图片校验负责，沿用调研 C9 的默认 24 MB/张、8 张/次。工具名、命令和 `output.schema: {}` 按 PLAN §4 保留。Host 按 D3 检测同名工具冲突，发现冲突时拒绝启动相关运行时并给出迁移提示。按 **D5** 不注册官方 `computerUse` 独占 provider 槽，Host 继续暴露自有 `codex_computer_*` 工具。IPC 两端保持相同协议，见调研 C4/C5/C6/C10/C11。
 
-`call.config` 是平铺的、已解析的目标命名空间快照。两类均要求 `timeoutMs`、`approvalTimeoutMs`。browser 另要求 `availableBackends: string`，可带 `browserDesktopDir?: string`。computer 另要求 `allowedApps: string[]`、`observationTtlMs: integer`，可带 `skyDir?: string`、`codexPath?: string`、`codexCliPathHint?: string`。`codexCliPathHint` 承接只读的继承环境提示，经 worker 校验后才可作为 B 的次级发现来源，优先级在配置显式路径和包内路径之后。启用 S4 方案后，可带 Host 生成的 `codexHome?: string`，由 computer worker 校验其位于插件数据目录内再设置环境。其他环境发现只接受对应 worker 允许的来源。审批策略、其他命名空间、全局插件配置、可写任意环境映射均留在各自的信任边界内。
+`call.config` 是平铺的、已解析的目标命名空间快照。两类均要求 `timeoutMs`、`approvalTimeoutMs`。browser 另要求 `availableBackends: string`，可带 `browserDesktopDir?: string`。computer 另要求 `allowedApps: string[]`、`observationTtlMs: integer`，可带 `skyDir?: string`、`codexPath?: string`、`codexCliPathHint?: string`、`codexHome?: string`。`codexCliPathHint` 承接只读的继承环境提示，经 worker 校验后才可作为 B 的次级发现来源，优先级在配置显式路径和包内路径之后。`codexHome` 按 S4/S4b 实测方案启用：由 Host 指向插件数据目录内的专用目录并在 fork 前原子写入 `computer-use/config.json`（`accentColor`/`direction`/`locale`/`strings`），computer worker 校验其位于插件数据目录内（绝不指向 `~/.codex`）再设置 `process.env.CODEX_HOME`；overlay 配置变更通过封闭旧通道并重新 fork 生效（不假设热重读），文件缺失或损坏时原生自动退回默认英文，Host 仍应先校验配置并在损坏时记 warn。此外，computer worker 在每次原生调用前须将可信 `sessionId`/`turnId` 经规范化映射写入 `globalThis.nodeRepl.requestMeta`（`session_id`/`turn_id`），供 `helper_transport` 维护 turn 作用域与 `end_turn` 语义。其他环境发现只接受对应 worker 允许的来源。审批策略、其他命名空间、全局插件配置、可写任意环境映射均留在各自的信任边界内。
 
 Host 和 worker 共用同一次调用的配置快照。`timeoutMs` 和 `approvalTimeoutMs` 每次生效，由 Host 计时。影响运行时初始化、观察或应用过滤的配置在同一 child 内固定。更新这些配置时封闭旧通道，按需重新 fork 再使用新快照，旧观察不能迁移。审批策略由 Host 按该次有效上下文判定，并在回复前检查调用仍有效。
 
@@ -234,12 +234,12 @@ Host 和 worker 共用同一次调用的配置快照。`timeoutMs` 和 `approval
 - 同一 `v` 只允许添加可忽略的可选字段。未知普通可选字段可忽略，审批决策和 `accessEnv` 等影响权限的字段依本契约明确校验。未知控制类型或无法解释的必填枚举触发协议错误。新增必填字段、改变现有字段含义或新增控制类型须提升主版本。feed 内容按自身契约演进，解析失败可以降级丢弃。
 - A/B 旧 wire 消息不作双栈兼容。外部工具调用保持 PLAN §4 的形状，旧配置只在 Host 解析。插件替换、升级或重新加载先停掉旧进程和 broker，再启动新进程。冻结后按 PLAN §9 登记决策并通知受影响工作包。
 
-## 8. 待 lead 拍板
+## 8. 冻结裁定记录（P0-G 已全部定案）
 
-> **lead 裁定（2026-11-28）**：
+> **lead 最终裁定（2026-11-28，已合入正文并随 P0-G 冻结）**：
 > 1. 旧顶层 `timeoutMs`：不区分来源，回填到两个命名空间，各自按本命名空间范围夹紧（computer 上限 120000，browser 上限 300000），夹紧时记一条 warn 日志；非整数用 `Math.round` 后接受。显式新键永远优先。
 > 2. 强退释放：强退一律用 `taskkill /T /F /PID <worker pid>` 杀整棵进程树（含 sky helper 与 overlay），以 child `exit` 事件 + taskkill 返回成功作为释放判据；任一不成立则保持隔离并返回已有的 `IPC_STOP_FAILED`（诊断中注明 `native_cleanup_unproven`），用户可用 `/codex-computer-use stop` 重试。4500/5000/1000 ms 时限保持。
-> 3. S5（D5：继续路线 A，不改动 Host 工具入口）、S6/S6b（D12：人工交互统一走 `userQuestions.ask`）与 S4 运行时部分（私有 `CODEX_HOME` 发现/只读/关闭可行；`createElicitation` 原生不要求 `approvals_reviewer`，返回 `{ action: 'accept' | 'decline' }` 即可）已确认；另须在 computer worker 的 `globalThis.nodeRepl.requestMeta` 中注入规范化的 `session_id`/`turn_id` 以便 `helper_transport` 维护 turn 作用域与 `end_turn` 语义。仅剩 **S4b（原生顶栏触发与 `computer-use/config.json` 本地化实测）** 待确认后于 P0-G 补入并冻结本契约。
+> 3. S4/S4b（私有 `CODEX_HOME` + `computer-use/config.json` 中文化/改配/退化、`requestMeta` 注入规范化 `session_id`/`turn_id`、电脑侧 `createElicitation` 不要求 `approvals_reviewer`；浏览器侧保留 A 的 `approvals_reviewer: 'user'`）、S5（D5：路线 A 自有工具）与 S6/S6b/S6c（D12/D13：`userQuestions.ask` + 原生 `conversation.approval.card`）已全部实测闭环并写入 §4.1、§6；本契约正式冻结。
 > 4. 执行预算：交互期间暂停，恢复时用剩余预算，但保底 10000 ms；重叠交互各自计审批时限；派发后审批等待超时一律停止 worker（fail-closed）。
 
 1. **旧超时键**。建议将合法的旧顶层 `timeoutMs` 回填至适用的命名空间，`120001–300000` 仅作用于 browser。确认是否按旧插件配置来源区分，以及是否要兼容历史接受的非整数毫秒值。

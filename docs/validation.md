@@ -153,3 +153,41 @@ $cli = 'D:\Program Files\DeepSeek Harness\resources\runtime\cli\bin\dsh.cmd'
 - **未通过 / 待补测（S4b）**：
   1. 仅调用只读 `get_window_state` 且 `requestMeta: {}` 时，6 秒保持窗口内（16:50:33–41）Win32/UIA 均未枚举到 `codex-computer-use-status-pill`（默认英文与中文均未出现），因此尚不能证明 helper 读取了私有 `computer-use/config.json`。源码核查显示 `helper_transport.js` 的 turn 作用域依赖 `requestMeta` 的 `session_id`/`turn_id`，且参考插件 B 的蓝条出现在 `activate_window`/`click`/`type_text` 路径；需在 S4b 中携带 `requestMeta` 并在自建空白记事本内执行一次受控操作（如 `activate_window`）以触发顶栏并核实中文化。
   2. `~/.codex` 两层快照零新增、零删除，但机器上测试前已运行的 `codex.exe app-server` 导致 `logs_2.sqlite-wal` mtime 变化，不能声明严格零修改。
+
+## P0-S6c
+
+**通过（验证 D13：第三方插件复用 DSH 原生提权卡片 `conversation.approval.card`）。** 完整实测记录见 [S6c-native-approval.md](spikes/S6c-native-approval.md)，截图 [原生审批卡](validation-assets/p0-s6c-native-card.png)、[风险浮层](validation-assets/p0-s6c-warning.png)。
+
+- 在 `web` profile 完全权限会话 `session-2b4933a8-65a1-48a9-a6b1-c3bede51c433` 中，`cxu_probe_native_approval` 通过 `userQuestions.ask`（`intent.kind='approval'`）+ 第三方 `conversation.composer` chain（`priority:-2`）调用 `props.renderFactorySlot('conversation.approval.card', …)`，成功渲染 DSH 原生卡片：`subject` 40×40 SVG 图标与名称、标题、说明、`warning`「风险」浮层（点击展开 `role="dialog"` 且不误结算请求）及「拒绝 / 允许此对话 / 始终允许」三按钮全部正常。
+- 拒绝回传（`tool/call` 21 → `tool/result` 22 `CXU_NATIVE_APPROVAL rejected`）与 6 秒超时取消（`tool/call` 36 → `tool/result` 37 `cancelled (deadline)`）全闭环通过，控制台零报错，3080 端口已清理。
+- 记录设计边界：原生 `ApprovalCard` 的回调签名为 `() => Promise<void>`、不透传 DOM 事件，自身未检查 `isTrusted`；正式发布仍依赖 DSH 宿主 Peer 与会话权限边界约束（且 P4-01 可视需要评估外层捕获级守卫）。
+
+## P0-S4b
+
+**通过（补齐 P0-S4：原生 overlay 触发条件、私有 `CODEX_HOME` 中文文案、强调色改配及缺失/损坏配置退化全链路实测通过）。** 完整报告见 [S4b-overlay.md](spikes/S4b-overlay.md)，复现脚本 [probe-s4b.mjs](../spikes/p0-s4/probe-s4b.mjs) 与 [native-evidence.ps1](../spikes/p0-s4/native-evidence.ps1)。
+
+- **触发条件**：在非空 `requestMeta`（`session_id` + `turn_id`）下，只读 `get_window_state` 仍不显示 overlay；对自建空白临时记事本执行 **`activate_window`** 后立即出现可见 overlay（阶梯即停，未执行 `type_text` 或点击）。
+- **类名与中文实证**：`@oai/sky 0.7.26` 实际窗口类名为 **`CodexComputerUseCursorOverlay`**（非静态字符串猜测的 `codex-computer-use-status-pill`）；Win32 `GetWindowText` 与 UIA 根 `Name` 双重证实显示 `正在使用你的电脑. 按 Esc 取消`。
+- **改配与退化**：
+  - 改为 `#7c3aed` + `正在使用你的电脑（紫色测试）` 启动新 worker → Win32/UIA 显示新中文文案，光标光晕由蓝变紫。
+  - 删除 `config.json` 或写入非法 JSON → helper 不崩溃，均稳定退回默认英文 `Codex is using your computer. Esc to cancel` 并优雅关闭。
+- **优雅关闭与清理**：`sky.close()` 同时关闭主 helper、`--system-cursor-manager` 子进程及全部本次 overlay；4 轮后本轮新增 helper / overlay / Notepad / 临时 txt 均为 0（保留并零触碰测试前已存在的用户 ChatGPT Swift helper）。
+- **接线结论**：保留私有 `CODEX_HOME`（插件数据目录内）+ 原子写入 `computer-use/config.json`；配置变更通过新 worker 生效（不假设热重读）；computer worker 每次调用须在 `globalThis.nodeRepl.requestMeta` 注入规范化的 `session_id`/`turn_id`；进程诊断按 owned PID 枚举，不硬编码旧类名。
+
+## P0-S7
+
+**通过（按 D14 完成基于 `.research/codex-asar/webview/` 的静态代码/CSS 规格推演）。** 完整开发规格与 37 条 WP-6 自动化断言清单见 [S7-static-spec.md](spikes/S7-static-spec.md)。
+
+- **关闭 02 §7 未核实项**：
+  1. **#1（Windows 电脑使用对话流形态）**：全部可达本地 thread-item 路径仅渲染 ActivityRow，截图仅进入展开详情，不存在条件式 `ComputerUseCard` 内嵌预览分支（PiP/侧栏属独立 surface）。
+  2. **#3（`BrowserUseCard` 分支）**：主对话流实际经 `260766 → n.e(311901) → jl7S → wyxm` 挂载；`111385` 为 Aeon 视图副本；`222374` 无可达调用点，并非 Statsig 新旧切换。
+  3. **#2（overlay 配置派生）**：Electron 默认 accent `#339cff`、ChatGPT 主题 `#3a83f7`，自定义 accent 仅接受小写 `#RRGGBB`；locale/direction/strings 派生与原子 rename 规则已明确。
+- **4 项关键细节校正（已同步至 PLAN §5 P2/P3 与冻结契约）**：
+  - ActivityRow 扫光为 **600ms 延迟 + 1s `steps(48,end)` / 4s 周期**（仅 BrowserUseCard 标题使用持续 `2s infinite`）。
+  - computer 雪碧图（90×2、1.5s/3s）含精确 hold 关键帧序列，非 180 帧匀速。
+  - BrowserUseCard 宽 360px、有效预览宽 334px、summary 54×36；光标源图 2×（46×48），**DOM 基准尺寸为 23×24 CSS px**，且当前实现**无独立点击涟漪 DOM**。
+  - 提供 15 条 ActivityRow（A-01..A-15）+ 22 条 BrowserUseCard（B-01..B-22）可直接编码的盒模型/RGBA/状态机断言。
+
+## P0-G（P0 评审与契约冻结）
+
+**通过（2026-11-28，lead 审阅）。** P0 全部 12 项（P0-00、P0-01、S1、S2、S3、S4/S4b、S5、S6/S6b/S6c+U1、S7）均有实证通过，无阻断性未决项；已形成并同步全部决策 **D1–D14**；三份接口契约 [ipc.md](contracts/ipc.md)、[livefeed.md](contracts/livefeed.md)、[card-meta.md](contracts/card-meta.md) 正式冻结为 **v1**，准予进入 **P1 · 骨架与运行时迁移**。

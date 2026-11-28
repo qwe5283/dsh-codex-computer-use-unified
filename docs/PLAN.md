@@ -203,7 +203,7 @@ dsh-codex-computer-use-unified/
 | S4 | computer worker 设置私有 `CODEX_HOME`（插件数据目录）并写入 `computer-use/config.json`，看 helper 能否使用自定义 locale/strings/accent，且不影响 `codex.exe` 定位与鉴权 | 原生顶栏显示中文「正在使用你的电脑 / 按 Esc 取消」；不读写 `~/.codex` |
 | S5 | 能否以 Windows provider 身份注册官方 `computerUse` 单槽，并复用 `dsh-cua` 的授权卡和权限页 | 能：评估改为 provider 模式；不能：继续使用自有工具（默认） |
 | S6 | composer chain 接管自有 PendingApproval，渲染自定义授权卡 | 只能由用户本人授权；超时和取消路径都正确 |
-| S7 | 采集 Codex 金标准：在真实 Codex 中跑固定剧本（记事本点击/输入、Edge 打开 example.com、触发 handoff、两类授权弹窗），按 100%/125%/150% DPI 和亮/暗主题截图 | 得到 `golden/` 截图集，并核实 02 §7 的三项未核实问题 |
+| S7 | **静态规格推演（D14）**：剖析 `.research/codex-asar/webview/` 的 JS bundle 与 CSS，关闭 02 §7 未核实项 #1/#3，抽出 ActivityRow 与 BrowserUseCard 全状态的逐元素 DOM/CSS 几何规格与状态机 | 产出 `docs/spikes/S7-static-spec.md`；最终实机视觉观感由用户在 P2/P3/P6 验收（D8） |
 
 ### P1 · 骨架与运行时迁移（4–5 天）
 - 编写 `package.json`、`cordis.patch.yml` 和 `index.mjs`；实现双 worker 和 `shared/*`。
@@ -213,18 +213,18 @@ dsh-codex-computer-use-unified/
 - **验收**：`npm run check`、`npm test` 通过；在 DSH 中真实调用两个只读工具成功。
 
 ### P2 · 设计系统与电脑使用活动行（5 天）
-- `tokens.css`：从 02 §2.1 1:1 摘录间距（4px 基数）、圆角（8/10/16/20）、强调色 `#0285ff`、light-dark 双主题和字号；用 `body[data-ds-dark-theme]` 切换。
-- 基础组件：Shimmer（2s `steps(48,end)`）、Reveal（clip-path 0.3s ease-out）、IconCrossfade（0.15s easeOut）、自绘 computer 雪碧图（90×2 帧、1.5s/3s 节奏）。
-- ActivityRow：active / completed / failed 三态，`WithApp`、`WithDirection`、`WithText` 文案，展开后显示参数、结果和截图（`tool.call.images`）。
-- 原生 overlay 配置：使用 S4 方案，accent 跟随设置，locale 跟随 DSH。
-- **验收**：与 golden 对比，布局盒偏差 ≤1px，颜色 ΔE<2（文字区域除外）。
+- `tokens.css`：按 [S7-static-spec.md](spikes/S7-static-spec.md) §1 精确定义间距（4px 基数）、圆角（8/10/12/16）、DOM 强调色 `#0285ff`（原生 overlay 默认 `#339cff`、ChatGPT 主题 `#3a83f7`）、light/dark 双主题（`appearance: codex | host`，D1）和字号；用 `body[data-ds-dark-theme]` 切换。
+- 基础组件：ActivityRow 节奏扫光（600ms 延迟 + 1s `steps(48,end)` / 4s 周期）、BrowserUseCard 标题持续扫光（2s `steps(48,end) infinite`）、Reveal（`0.3s cubic-bezier(.19,1,.22,1)`）、IconCrossfade（0.15s easeOut）、自绘 computer 雪碧图（90×2 帧、1.5s/3s 带 hold 关键帧序列，非匀速）。
+- ActivityRow：active / completed / failed / cancelled 形态，`WithDetailAndApp` / `WithDetail` / `WithApp` 退化链，展开后显示参数、结果和截图（`tool.call.images`；按 S7 #1 绝不新增条件式 `ComputerUseCard`）。
+- 原生 overlay 配置：使用 S4/S4b 实测方案（插件私有 `CODEX_HOME` + 原子写 `computer-use/config.json`，新 worker 生效，缺失/损坏自然退回英文；`requestMeta` 注入规范化 `session_id`/`turn_id`）。
+- **验收**：对照 [S7-static-spec.md](spikes/S7-static-spec.md) §4.2 断言表（A-01..A-15，盒模型 ±1px、RGBA 通道容差 ±0.01）全绿 + 用户 Desktop 实机视觉验收（D8/D14）。
 
 ### P3 · 浏览器使用卡片与 LiveFeed（7 天）
 - 在 browser worker 中对 `browser-cua` 的动作方法加 hook：每个动作完成后截取标签页 JPEG 帧（常规限流 ≤2fps、突发合并上限 4fps、长边 ≤960px、≤256 KiB），并记录点击坐标，推送到 LiveFeed（经 `ctx.webServer` 鉴权 long-poll，D10）。
-- BrowserUseCard：图标、标题（浏览器名或「正在操作浏览器」）、状态副标题、18/11 预览、首帧淡入、加载和无预览占位；代理光标浮层（46×48、弹簧动画、点击涟漪）。
-- handoff 态：识别登录、验证码和 OTP（fail-closed）场景，显示「需要你操作」和 CTA；完成后卡片收缩为 summary 形态（宽度自适应、54×36 缩略图）。
-- 「在侧栏打开」：注册 `sidebar.right.pane.tab`，显示所选会话的实时帧和标签页列表。
-- **验收**：一次 `codex_browser_js` 多步任务中卡片实时刷新；刷新页面后最终态完整；golden 对比通过。
+- BrowserUseCard（以实际挂载路径 `311901` 规格为准，见 [S7-static-spec.md](spikes/S7-static-spec.md) §3）：360px 宽展开卡、头部图标/标题（2s infinite shimmer）/副标题、有效宽 334px 的 18/11 预览（首帧 0.3s / 后续 0.15s 淡入）、加载与无预览占位；代理光标浮层（2× 自绘源图 46×48、DOM 基准 23×24 CSS px、24×24 运动盒、scoot/Bezier 弹簧与双层 accent 光晕；按 S7 §3.7 不额外加点击涟漪 DOM）。
+- handoff 态：识别登录（`authentication`）、验证码（`captcha`）和 OTP（fail-closed）场景，显示「Needs your input / 需要你操作」与 20% 黑遮罩 CTA；完成后收缩为 summary 形态（10px 圆角、50% alpha 底、54×36 缩略图）。
+- 「打开 / 在侧栏打开」：注册 `sidebar.right.pane.tab`，点击卡片/header 聚焦侧栏实时帧，已在侧栏时预览显示 `Browser open in side panel` 占位态。
+- **验收**：一次 `codex_browser_js` 多步任务中卡片实时刷新；刷新页面后最终态完整；对照 [S7-static-spec.md](spikes/S7-static-spec.md) §4.3 断言表（B-01..B-22）全绿 + 用户 Desktop 实机视觉验收（D8/D14）。
 
 ### P4 · 授权与设置（4 天）
 - 授权与确认 UI（**D13**）：所有应用授权、站点授权、浏览器访问授权与 `confirm:true` 确认卡**统一直接复用 DSH 原生公共工厂槽 `conversation.approval.card`**（经 `props.renderFactorySlot('conversation.approval.card', …)`，含主体图标、Risks 悬停提示、「始终允许」第 3 按钮与 Enter/Esc 快捷键），不再自绘 Codex 风格授权卡；视觉 1:1 聚焦于 ActivityRow 与 BrowserUseCard。
@@ -239,7 +239,7 @@ dsh-codex-computer-use-unified/
 - 限制：Web 构建中是跨域 iframe，只支持 tabs/focus；仅 Desktop 版完整可用。
 
 ### P6 · 视觉回归与 QA（贯穿各阶段，收尾 3 天）
-- `scripts/visual/harness.html`：在 DSH 主题变量环境中用 fixture props 挂载各组件；chrome-devtools 截图后与 golden 做 pixelmatch，文字区域加 mask。
+- `scripts/visual/harness.html`：在 DSH 主题变量环境中用 fixture props 挂载各组件；对照 `S7-static-spec.md` 做几何/配色/比例断言 + 自回归快照对比（D14）。
 - 开发期校验（子代理）：在 web profile 页面中刷新后截图（D7）；覆盖 zh/en、亮/暗。
 - 最终验收（用户）：在 desktop profile 中做视觉验收和 E2E，覆盖 3 档 DPI 和 Electron 专属路径（webview、原生 overlay）。
 - 生命周期回归：取消、超时、turn/end、会话切换、插件停用时，worker、管道和 overlay 都能清理干净。
@@ -309,8 +309,9 @@ dsh-codex-computer-use-unified/
 | D11 | IPC 细节裁定 | 旧 `timeoutMs` 两侧回填并按范围夹紧+warn；强退用 `taskkill /T /F` 并以 exit+返回码为判据；交互后用剩余预算且保底 10 s；派发后审批超时一律停 worker | P1 |
 | D12 | 人工交互入口 | `confirm:true`、应用授权、站点授权统一走 `userQuestions.ask`（`intent.kind='approval'`）+ 自有 composer chain（`priority:-1`，按 `cxu-` 前缀接管）；`ctx.approval.request` 仅用于沙箱提权 | P1、P4 |
 | D13 | 授权卡外观（用户拍板） | **所有授权卡与确认卡统一直接复用 DSH 原生提权卡片 `conversation.approval.card`**（`renderFactorySlot`，含主体图标、Risks 提示、「始终允许」与快捷键），不再自绘 Codex 风格授权卡；像素级 1:1 精力集中于对话流的 ActivityRow 与 BrowserUseCard | P0（S6c）、P4、S7 |
+| D14 | S7 金标准方式（用户拍板） | **P0-S7 改为基于 `.research/codex-asar/webview/` 的静态代码/CSS 推演**（产出 `S7-static-spec.md`），不提前手工在 Codex 采集截图集；自动化回归改为对照静态规格断言 + 自回归快照，最终观感由用户在 P2/P3/P6 实机视觉验收（D8） | P0（S7）、P2、P3、P6 |
 
-新决策先追加到 [TRACKER.md](TRACKER.md) 的决策日志（D14 起编号），影响规格时再同步修改本文件对应章节。
+新决策先追加到 [TRACKER.md](TRACKER.md) 的决策日志（D15 起编号），影响规格时再同步修改本文件对应章节。
 
 ---
 

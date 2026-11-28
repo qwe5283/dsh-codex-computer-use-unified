@@ -1,6 +1,8 @@
-# 卡片元数据契约（draft）
+# P0-C3 · 卡片元数据契约
 
-生产方为 WP-1 的 Host 工具适配层，消费方为 WP-4、WP-5 的 Client。基线为 DSH `0.2.2-rc.5` 的 [P0-S2](../validation.md#p0-s2)。下文为待评审的 v1 字段，探针只验证了载体和 Web 原生调用。
+**状态 `frozen`（P0-G 冻结，2026-11-28）· 协议版本 `1`**
+
+生产方为 WP-1 的 Host 工具适配层，消费方为 WP-4、WP-5 的 Client。基线为 DSH `0.2.2-rc.5` 的 [P0-S2](../validation.md#p0-s2)（D9）与 [S7-static-spec.md](../spikes/S7-static-spec.md)。冻结后的变更须在 TRACKER 决策日志登记。
 
 ## 载体与可见性
 
@@ -16,8 +18,13 @@ type CardMetaV1 = {
   surface: 'computer' | 'browser'
   action: string
   app?: string
+  detail?: string
   status: 'completed' | 'failed' | 'cancelled' | 'handoff'
-  handoff?: { kind: 'user-action-required'; reason?: string }
+  handoff?: {
+    kind: 'user-action-required'
+    reason?: 'authentication' | 'captcha' | 'other'
+    detail?: string
+  }
   frameRef?: {
     attachmentId: string
     mediaType: 'image/png' | 'image/jpeg' | 'image/webp'
@@ -30,8 +37,8 @@ type CardMetaV1 = {
 }
 ```
 
-- `surface` 选卡片族。`action` 使用工具参数中约定的机器可读动作名，UI 自行本地化。`app` 是可选、已清理的用户可读应用名。
-- `status` 描述当前工具已落盘的状态。`handoff` 表示该工具的已记录结果仍需要用户处理。`handoff.reason` 是短展示文本，可缺失。实际授权能力由 Host 单独控制。
+- `surface` 选卡片族：按 S7 结论 #1，`surface === 'computer'` 只渲染 `ActivityRow`（如有 `frameRef`，仅显示在展开后的详情区，绝不升级为内嵌预览卡）；`surface === 'browser'` 渲染 `BrowserUseCard`（完成态默认收缩为 54×36 缩略图 summary）。`action` 使用工具参数中约定的机器可读动作名，UI 自行本地化。`app` 是可选、已清理的用户可读应用名；`detail` 是可选的简短动作详情（如 `scroll` 方向或截断文本，未提供时 UI 可从 `block.args` 按 `S7-static-spec.md §2.7` 推导）。
+- `status` 描述当前工具已落盘的状态。`handoff` 表示该工具的已记录结果仍需要用户处理。`handoff.reason` 按 `S7-static-spec.md §3.5` 映射到 CTA 文案（`authentication` → Complete sign-in、`captcha` → Complete verification、`other`/缺失 → Take over），`handoff.detail` 为可选短说明。实际授权能力由 Host 单独控制。
 - `frameRef` 使用 DSH 持久 `ImageAttachmentRef` 的字段，引用必须在结果落盘前保存。Client 使用 `props.loadImage(ref)`。若模型也应看到这张图，Host 显式将 `image` 加到 render 内容。仅元数据引用能否在记录清理后维持附件留存，P0 未验证。完成该验证前，UI-only 帧引用可缺失。
 - `cursor` 为帧像素坐标，左上为原点。`width`、`height` 是坐标系大小，均须为有限正数，`x`、`y` 须在其范围。卡片按预览尺寸映射，不推断桌面或页面绝对坐标。
 

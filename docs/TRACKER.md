@@ -6,9 +6,9 @@
 
 | 项 | 值 |
 |---|---|
-| 当前阶段 | P0 · 技术验证（U1 完成、D13 已定；剩余 P0-S6c、P0-S4b、P0-S7） |
-| 下一步 | 1) 子代理可立即在 web profile 跑 P0-S6c（实测第三方调用 `renderFactorySlot('conversation.approval.card')`）；2) 用户在 Codex Desktop 跑 S7（已按 D13 精简至 12 张，[S7-golden-playbook.md](spikes/S7-golden-playbook.md)）；3) 征得用户同意后执行 P0-S4b → 冻结 C1–C3 → P0-G 评审进入 P1 |
-| 阻塞 | 等待用户确认 S6c / S4b 执行时机与 S7 采集完成 |
+| 当前阶段 | **P0 已全部完成（P0-G 通过，三份契约已冻结）→ 准备进入 P1 · 骨架与运行时迁移** |
+| 下一步 | 启动 P1 并行工作包：WP-1（`P1-01..05`、`P1-08..11`）、WP-2（`P1-06` 电脑运行时迁移）、WP-3（`P1-07` 浏览器运行时迁移）；先落地 WP-1 骨架与 `shared/*` 契约导出，再并行迁移 WP-2 / WP-3 |
+| 阻塞 | 无 |
 | 最后更新 | 2026-11-28 · lead |
 
 ## 更新规则
@@ -16,7 +16,7 @@
 1. **认领**：在条目末尾加 `（进行中：<agent 名或会话>，<日期>）`。一个条目同一时间只有一个负责人；认领前先确认没有别人在做。
 2. **完成**：把 `[ ]` 改成 `[x]`，并在条目后附**证据**：文件链接、测试命令及结果、截图路径或 `validation.md` 小节。**没有证据不得勾选。** 子代理交付后由 lead 审阅并勾选（D8）。
 3. **阻塞**：在条目后加 `（阻塞：<具体原因>）`，同时更新上方「当前状态 · 阻塞」。
-4. **决策**：新决策追加到下方决策日志（D14 起编号）；影响规格时同步修改 PLAN.md 对应章节，并在那里注明决策号。
+4. **决策**：新决策追加到下方决策日志（D15 起编号）；影响规格时同步修改 PLAN.md 对应章节，并在那里注明决策号。
 5. **范围变化**：条目只增不删。废弃的条目用 ~~删除线~~ 并写明原因；新增条目使用该阶段的下一个编号。
 6. **收工**：每次会话结束前更新「当前状态」，并在会话日志末尾追加一条记录。
 7. **看板**：会话内的 team task 看板只在当前会话有效。开工时把本阶段未完成项导入看板，收工时把结果写回本文件。
@@ -30,17 +30,17 @@
 - [x] **P0-S1** `tool.call.toolview` + `priority:-1` 替换卡片 · 证据：[validation.md §P0-S1](validation.md#p0-s1)、[运行态截图](validation-assets/p0-s3-live.png)、[刷新后历史卡](validation-assets/p0-s1-result.png)；探针 [client.js](../spikes/p0-probe/client.js)。注：验证的是自有 key `cxu_probe`；Desktop 与 PTC 嵌套调用待集成验证
 - [x] **P0-S2** 卡片读取模型看不到的结构化结果 · 证据：[validation.md §P0-S2](validation.md#p0-s2)；`output.presentationMeta` → `block.meta.cxu`，解码会话日志确认模型请求只含 render 文本；草稿 [card-meta.md](contracts/card-meta.md)
 - [x] **P0-S3** 工具执行期间 Host→Client 推送 · 证据：[validation.md §P0-S3](validation.md#p0-s3)；result 前收到 9 帧，20 帧延迟 1–4 ms，运行中刷新可回放续收。`ctx.connection.rpc` 在安装版激活时报 `cannot get property "webServer" without inject`（DSH 内部问题，见 validation），改用 `ctx.webServer` 鉴权 long-poll（D10）；草稿 [livefeed.md](contracts/livefeed.md)
-- [ ] **P0-S4** computer worker 使用插件私有 `CODEX_HOME` 并写 `computer-use/config.json` · 部分通过：[S4-overlay.md](spikes/S4-overlay.md)、[validation.md §P0-S4](validation.md#p0-s4)；私有 `CODEX_HOME` 下 `@oai/sky 0.7.26` 发现、`codex.exe`、`list_windows`/`list_apps`/`get_window_state`、`createElicitation`（确认无需 `approvals_reviewer`）、`sky.close()` 全部通过，桌面无残留。**未通过项**：只读路径（且 `requestMeta:{}`）未触发 `codex-computer-use-status-pill`，中文顶栏未证实 → 新增 P0-S4b
-- [ ] **P0-S4b** 在自建空白临时记事本上携带 `requestMeta`（`session_id`/`turn_id`）并执行一次受控动作（如 `activate_window` / 单次输入），核实原生蓝色状态条的触发条件、私有 `computer-use/config.json` 中文文案与强调色是否生效（需用户同意，待 S7 观察蓝条触发时机后执行）
+- [x] **P0-S4** computer worker 使用插件私有 `CODEX_HOME` 并写 `computer-use/config.json` · 证据：[S4-overlay.md](spikes/S4-overlay.md)、[S4b-overlay.md](spikes/S4b-overlay.md)、[validation.md §P0-S4](validation.md#p0-s4) / [§P0-S4b](validation.md#p0-s4b)；私有 `CODEX_HOME` 下 `@oai/sky 0.7.26` 发现、`codex.exe`、只读与动作调用、`createElicitation`（确认无需 `approvals_reviewer`）、中文顶栏与强调色改配、缺失/损坏退化及 `sky.close()` 全链路通过
+- [x] **P0-S4b** 在自建空白临时记事本上携带 `requestMeta`（`session_id`/`turn_id`）并执行受控动作，核实原生蓝色状态条触发条件与中文化 · 证据：[S4b-overlay.md](spikes/S4b-overlay.md)、[validation.md §P0-S4b](validation.md#p0-s4b)；`activate_window` 即触发（未输入文字），实际类名 `CodexComputerUseCursorOverlay`，Win32/UIA 证实 `正在使用你的电脑. 按 Esc 取消`、紫色改配生效、缺失/损坏退回默认英文，新增残留全 0
 - [x] **P0-S5** 以 Windows provider 身份注册官方 `computerUse` 单槽并复用 `dsh-cua` 授权卡 · 证据：[S5-provider.md](spikes/S5-provider.md)、[validation.md §P0-S5](validation.md#p0-s5)；结论确定 **D5 = 路线 A（继续自有工具，不占单槽）**，吸收 `intent.kind='approval'`、win32 权限语义与 `storageDomain` consent 存储模式
 - [x] **P0-S6** composer chain 接管自有 PendingApproval 并渲染自定义授权卡 · 证据：[validation.md §P0-S6](validation.md#p0-s6)、[§P0-U1](validation.md#p0-u1补齐-p0-s6--p0-s6b-人工同意路径)、[截图](validation-assets/p0-s6-approval.png)；合成点击拦截、拒绝、45 s 超时、停止与用户本人点击「允许一次」（审计 `261→262→263 allowed-once→264`）全路径通过。发现 `ctx.approval.request` 在完全权限（`never`）下 1 ms 内自动拒绝 → 经 P0-S6b 形成 D12
 - [x] **P0-S6b** `confirm:true` 在完全权限下的确认入口 · 证据：[validation.md §P0-S6b](validation.md#p0-s6b)、[§P0-U1](validation.md#p0-u1补齐-p0-s6--p0-s6b-人工同意路径)、[完全权限下的确认卡](validation-assets/p0-s6b-full-access-card.png)、[三种结果](validation-assets/p0-s6b-results.png)；`userQuestions.ask` 在完全权限与工作区内修改下都弹出并阻塞，合成点击无效，超时/停止 fail-closed（审计 184→185、209→210、224→225+turn/end 227），用户本人点击「确认执行」通过（审计 `287→288 confirmed→295`）→ 决策 D12
-- [ ] **P0-S6c** 第三方插件 composer chain 调用 `props.renderFactorySlot('conversation.approval.card', ...)` 复用 DSH 原生提权卡片（含 `subject`、`warning`、`onAlways`）的运行期实测（D13，仅需 web profile）
-- [ ] **P0-S7** 采集 Codex golden：固定剧本 × 100/125/150% DPI × 亮/暗主题；同时核实 02 §7 的 3 项 · 产出 `golden/`（gitignore，⚠️ 会在桌面实际操作）
-- [ ] **P0-C1** 冻结 `docs/contracts/ipc.md`
-- [ ] **P0-C2** 冻结 `docs/contracts/livefeed.md`（依赖 S3）
-- [ ] **P0-C3** 冻结 `docs/contracts/card-meta.md`（依赖 S2）
-- [ ] **P0-G** P0 评审：S1–S7 结果写入 `docs/validation.md`；确定 D5；不可行的项按 PLAN §7 启用退回方案并登记决策
+- [x] **P0-S6c** 第三方插件 composer chain 调用 `props.renderFactorySlot('conversation.approval.card', ...)` 复用 DSH 原生提权卡片（含 `subject`、`warning`、`onAlways`）的运行期实测（D13，仅需 web profile） · 证据：[S6c-native-approval.md](spikes/S6c-native-approval.md)、[validation.md §P0-S6c](validation.md#p0-s6c)、[原生卡截图](validation-assets/p0-s6c-native-card.png)、[风险浮层](validation-assets/p0-s6c-warning.png)；完全权限下渲染、风险浮层、拒绝（seq 21→22）与 6 s 超时取消（seq 36→37）全通过，3080 已清理
+- [x] **P0-S7** 静态代码/CSS 推演（D14） · 证据：[S7-static-spec.md](spikes/S7-static-spec.md)、[validation.md §P0-S7](validation.md#p0-s7)；关闭 02 §7 #1/#3 并核对 #2，校正 4 项像素/动画细节（1s/4s 扫光、23×24 DOM 光标、无涟漪 DOM、311901 实际挂载），产出 37 条 WP-6 自动化断言清单（A-01..A-15 / B-01..B-22）
+- [x] **P0-C1** 冻结 `docs/contracts/ipc.md` · 证据：[ipc.md](contracts/ipc.md)（状态 `frozen`，协议版本 `1`，合入 D5/D11/D12/D13 与 S4b 实测接线）
+- [x] **P0-C2** 冻结 `docs/contracts/livefeed.md` · 证据：[livefeed.md](contracts/livefeed.md)（状态 `frozen`，协议版本 `1`，对齐 D10 long-poll 与 S7 `handoff.reason`/光标坐标）
+- [x] **P0-C3** 冻结 `docs/contracts/card-meta.md` · 证据：[card-meta.md](contracts/card-meta.md)（状态 `frozen`，协议版本 `1`，对齐 D9 `presentationMeta` 与 S7 #1/`detail`/`handoff.reason`）
+- [x] **P0-G** P0 评审 · 证据：[validation.md §P0-G](validation.md#p0-gp0-评审与契约冻结)；S1–S7 全量通过，D1–D14 全部定案，三份契约已冻结，准予进入 P1
 
 ## P1 · 骨架与运行时迁移（WP-1/2/3）
 
@@ -125,14 +125,15 @@
 | D11 | 2026-11-28 | IPC 草案 §8 四项裁定：旧 `timeoutMs` 两侧回填并按范围夹紧；强退用 `taskkill /T /F` 并以 exit+返回码为释放判据；交互后用剩余预算、保底 10 s；派发后审批超时一律停 worker | contracts/ipc.md §8 |
 | D12 | 2026-11-28 | 插件发起的所有人工交互（`confirm:true` 确认、应用授权、站点授权）统一走 `userQuestions.ask` + 自有 composer chain（`priority:-1`，按 `question.id` 前缀 `cxu-` 接管，官方问题卡兜底）。`ctx.approval.request` 只用于沙箱提权（它在 `approval=never` 下自动拒绝，S6）。`confirm:true` 永远询问；应用/站点授权在完全权限 + never 下沿用 A/B 的 autoApprove 策略 | validation.md §P0-S6/S6b；P4 |
 | D13 | 2026-11-28 | 用户拍板（选项 A）：所有授权卡与确认卡统一直接复用 DSH 原生 `conversation.approval.card` 工厂槽（`renderFactorySlot`），不再自绘 Codex 风格授权卡；像素级 1:1 聚焦 ActivityRow 与 BrowserUseCard | PLAN §5 P4、§8；P0-S6c |
+| D14 | 2026-11-28 | 用户拍板：P0-S7 改为基于 `.research/codex-asar/webview/` 的静态代码/CSS 推演（产出 `S7-static-spec.md`），不提前手工在 Codex 采集截图集；最终视觉观感由用户在 P2/P3/P6 验收（D8） | PLAN §5 P0/P6、§8 |
 
 ## 用户 E2E 待验清单（D8：由用户执行）
 
 | # | 内容 | 前置 | 状态 |
 |---|---|---|---|
 | U1 | 在 web profile 探针中亲手点击：①授权卡「允许一次」→ 结果 `allowed-once`；②确认卡「确认执行」→ 结果 `confirmed` | spike 探针已装（`dsh-cxu-p0-probe`） | ✅ 已完成（2026-11-28，审计 `261–264` / `287–288`） |
-| U2 | P0-S4 / S4b：原生蓝色顶栏使用插件私有 `CODEX_HOME` 后显示中文 | S4 只读已测（无蓝条），待用户确认 16:50:33–41 肉眼情况并授权 S4b | 进行中（待 S4b） |
-| U3 | P0-S7：在 Codex 中跑固定剧本采集 golden 截图 | 剧本已就绪（[S7-golden-playbook.md](spikes/S7-golden-playbook.md)），桌面 helper 已清空 | 可立即执行 |
+| U2 | P0-S4b：原生蓝色顶栏使用插件私有 `CODEX_HOME` 后显示中文（含用户肉眼核实） | `spike-s4b` 已通过（Win32/UIA 实证中文与蓝/紫光晕，顶栏像素观感并入 P2 Desktop 实机验收） | ✅ 已通过（2026-11-28） |
+| ~~U3~~ | ~~P0-S7：在 Codex 中跑固定剧本采集 golden 截图~~ → 已由 D14 改为静态代码推演，最终视觉验收并入 P2/P3/P6 | — | 已替代（D14） |
 
 ## 待定问题
 
@@ -153,3 +154,4 @@
 | 2026-11-28 | lead + spike-provider | S5 完成并确定 D5（继续路线 A，不占官方单槽）；同步 PLAN / IPC / LiveFeed 草案与 D5/D11/D12；核实 3080 web 进程已随子代理退出 | 无桌面操作的 P0 项已全部通过；下一步待用户确认 U1 / S4 / S7 安排 |
 | 2026-11-28 | lead + spike-overlay + 用户 | 用户完成 U1（P0-S6/S6b 全闭环，审计 `261–264`/`287–288`）；S4 部分通过（私有 `CODEX_HOME` 发现/只读/授权/优雅关闭通，只读路径未触发 status pill → 新增 P0-S4b）；编写 S7 采集剧本并建立 `golden/`；停止临时 3080 web 服务并确认桌面无残留 helper | 可立即在 Codex Desktop 执行 S7；随后视用户确认跑 S4b |
 | 2026-11-28 | lead + 用户 | 确认 D13（选项 A：所有授权/确认卡统一复用 DSH 原生 `conversation.approval.card`）；同步 PLAN P4/§8、TRACKER（新增 P0-S6c、合并 P4-02）与精简 S7 剧本 | 下一步：web-only 验证 P0-S6c；待用户 S7 与 S4b 授权 |
+| 2026-11-28 | lead + spike-s6c / spike-s4b / spike-s7-static | 确认 D14（S7 改静态推演）；S6c（原生提权卡复用）、S4b（`activate_window` 触发 `CodexComputerUseCursorOverlay` 中文化/改配/退化）、S7（449 行静态开发规格 + 37 条断言 + 4 项关键像素校正）全部通过；P0-G 评审通过并正式冻结 `ipc.md`、`livefeed.md`、`card-meta.md` v1 | **P0 全面收官**；下一步进入 P1 骨架与双运行时迁移 |

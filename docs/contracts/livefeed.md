@@ -1,6 +1,8 @@
-# LiveFeed 契约（draft）
+# P0-C2 · LiveFeed 契约
 
-生产链路为 WP-2、WP-3 的 worker，经 WP-1 的 Host 转给 WP-4 的 Client。基线为 DSH `0.2.2-rc.5` 的 [P0-S3](../validation.md#p0-s3)。字段和容量建议待 P3 负载验证。
+**状态 `frozen`（P0-G 冻结，2026-11-28）· 协议版本 `1`**
+
+生产链路为 WP-2、WP-3 的 worker，经 WP-1 的 Host 转给 WP-4 的 Client。基线为 DSH `0.2.2-rc.5` 的 [P0-S3](../validation.md#p0-s3)（D10）与 [S7-static-spec.md](../spikes/S7-static-spec.md)。冻结后的变更须在 TRACKER 决策日志登记。
 
 ## 传输和身份
 
@@ -14,13 +16,13 @@
 
 每个事件带 `version: 1`、`sessionId`、`callId`、递增正整数 `seq`、`type`、`sentAt`（Host 的 Unix 毫秒），以及下列该类型的数据。`seq` 在这一 Host 调用中递增，卡片应去重并忽略未知类型，允许因合并帧、游标丢失或断线而出现缺口。
 
-| `type` | payload 草案 |
+| `type` | payload |
 | --- | --- |
 | `action-start` | `{ actionId, action, app? }` |
 | `action-end` | `{ actionId, status: 'completed' \| 'failed' \| 'cancelled' }` |
 | `frame` | `{ frameId, mediaType, width, height, data }` |
-| `cursor` | `{ frameId?, x, y, width, height }`，帧像素坐标，左上为原点 |
-| `handoff` | `{ stage: 'waiting' \| 'resumed' \| 'cancelled', reason? }` |
+| `cursor` | `{ frameId?, x, y, width, height }`，帧像素坐标，左上为原点（与 `BrowserUseCard` contain 映射对齐） |
+| `handoff` | `{ stage: 'waiting' \| 'resumed' \| 'cancelled', reason?: 'authentication' \| 'captcha' \| 'other', detail? }` |
 | `status` | `{ status: 'running' \| 'waiting' \| 'cancelled' \| 'unavailable' }` |
 
 `frame` 首版建议 JPEG/WebP，必要时用 PNG。`data` 是 Base64 字节，`width/height` 为编码内容真实像素。建议预览长边 ≤960 px、压缩后 ≤256 KiB、每调用常规限流 ≤2 帧/秒（突发合并到最新帧，上限 4 帧/秒），响应总量 ≤512 KiB（含 Base64 和其他事件）。Host 以最新预览替换积压帧和游标，优先保留动作边界和 handoff。建议初始缓冲上限每调用 64 条事件或 2 MiB，分别记录丢帧、批量大小和重连。实测为合成 `status`，并未压测带图帧。短生命周期的帧保存在 Host 内存，正式持久预览另按[卡片元数据契约](card-meta.md)处理。

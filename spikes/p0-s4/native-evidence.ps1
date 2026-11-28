@@ -1,12 +1,22 @@
 param(
   [int]$TargetPid = 0,
   [switch]$IncludeNotepad,
-  [string]$TitleMarker = ''
+  [string]$TitleMarker = '',
+  [string]$ScreenshotDirectory = ''
 )
 
 $ErrorActionPreference = 'Stop'
+# Windows PowerShell 5.1 otherwise emits redirected stdout in the system OEM
+# code page. Node decodes it as UTF-8, corrupting both overlay and Notepad UIA.
+$utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+[Console]::OutputEncoding = $utf8NoBom
+$OutputEncoding = $utf8NoBom
 Add-Type -AssemblyName UIAutomationClient
 Add-Type -AssemblyName UIAutomationTypes
+if ($ScreenshotDirectory.Length -gt 0) {
+  Add-Type -AssemblyName System.Drawing
+  $null = New-Item -ItemType Directory -Force -Path $ScreenshotDirectory
+}
 Add-Type @"
 using System;
 using System.Collections.Generic;
@@ -59,7 +69,7 @@ function Get-UiaEvidence([IntPtr]$Handle) {
       [System.Windows.Automation.TreeScope]::Descendants,
       [System.Windows.Automation.Condition]::TrueCondition
     )
-    $limit = [Math]::Min($all.Count, 32)
+    $limit = [Math]::Min($all.Count, 64)
     for ($index = 0; $index -lt $limit; $index++) {
       $item = $all.Item($index).Current
       $bounds = $item.BoundingRectangle
@@ -67,6 +77,7 @@ function Get-UiaEvidence([IntPtr]$Handle) {
         name = $item.Name
         automationId = $item.AutomationId
         controlType = $item.ControlType.ProgrammaticName
+        className = $item.ClassName
         bounds = [ordered]@{
           x = (Get-FiniteNumber $bounds.X); y = (Get-FiniteNumber $bounds.Y)
           width = (Get-FiniteNumber $bounds.Width); height = (Get-FiniteNumber $bounds.Height)
@@ -83,6 +94,7 @@ function Get-UiaEvidence([IntPtr]$Handle) {
         x = (Get-FiniteNumber $rootBounds.X); y = (Get-FiniteNumber $rootBounds.Y)
         width = (Get-FiniteNumber $rootBounds.Width); height = (Get-FiniteNumber $rootBounds.Height)
       }
+      descendantCount = $all.Count
       descendants = $descendants
     }
   } catch {
@@ -109,33 +121,8 @@ if ($IncludeNotepad) {
   )
 }
 
-$windows = @()
-foreach ($nativeWindow in [S4Win32]::GetWindows()) {
-  $handle = $nativeWindow.Handle
-  $className = $nativeWindow.ClassName
-  [uint32]$processId = $nativeWindow.ProcessId
-  $windowTitle = $nativeWindow.Title
-  $isCodexOverlay = $className -like 'codex-computer-use*'
-  $isTarget = $TargetPid -gt 0 -and $processId -eq [uint32]$TargetPid
-  $isNotepad = $IncludeNotepad -and $notepadPidMap.ContainsKey([int]$processId)
-  $isMarkedTitle = $TitleMarker.Length -gt 0 -and $windowTitle.Contains($TitleMarker)
-  if (-not ($isCodexOverlay -or $isTarget -or $isNotepad -or $isMarkedTitle)) { continue }
-  $rect = $nativeWindow.Bounds
-  $windows += [ordered]@{
-    hwnd = ('0x{0:X}' -f $handle.ToInt64())
-    hwndDecimal = $handle.ToInt64().ToString()
-    className = $className
-    title = $windowTitle
-    pid = [int]$processId
-    visible = $nativeWindow.Visible
-    bounds = [ordered]@{
-      left = $rect.Left; top = $rect.Top; right = $rect.Right; bottom = $rect.Bottom
-      width = ($rect.Right - $rect.Left); height = ($rect.Bottom - $rect.Top)
-    }
-    uia = $(if ($isCodexOverlay -or $isTarget -or $isNotepad -or $isMarkedTitle) { Get-UiaEvidence $handle } else { $null })
-  }
-}
-
+# Enumerate helper processes before windows. Every top-level HWND owned by any
+# codex-computer-use*.exe PID is retained, regardless of its actual class name.
 $processes = @(
   Get-CimInstance Win32_Process |
     Where-Object { $_.Name -like 'codex-computer-use*.exe' } |
@@ -150,6 +137,58 @@ $processes = @(
       }
     }
 )
+$helperPidMap = @{}
+foreach ($helperProcess in $processes) { $helperPidMap[[int]$helperProcess.pid] = $true }
+
+$windows = @()
+foreach ($nativeWindow in [S4Win32]::GetWindows()) {
+  $handle = $nativeWindow.Handle
+  $className = $nativeWindow.ClassName
+  [uint32]$processId = $nativeWindow.ProcessId
+  $windowTitle = $nativeWindow.Title
+  $isCodexOverlay = $className -like 'codex-computer-use*'
+  $isHelperOwned = $helperPidMap.ContainsKey([int]$processId)
+  $isTarget = $TargetPid -gt 0 -and $processId -eq [uint32]$TargetPid
+  $isNotepad = $IncludeNotepad -and $notepadPidMap.ContainsKey([int]$processId)
+  $isMarkedTitle = $TitleMarker.Length -gt 0 -and $windowTitle.Contains($TitleMarker)
+  if (-not ($isCodexOverlay -or $isHelperOwned -or $isTarget -or $isNotepad -or $isMarkedTitle)) { continue }
+  $rect = $nativeWindow.Bounds
+  $windowEvidence = [ordered]@{
+    hwnd = ('0x{0:X}' -f $handle.ToInt64())
+    hwndDecimal = $handle.ToInt64().ToString()
+    className = $className
+    title = $windowTitle
+    pid = [int]$processId
+    isHelperOwned = $isHelperOwned
+    visible = $nativeWindow.Visible
+    bounds = [ordered]@{
+      left = $rect.Left; top = $rect.Top; right = $rect.Right; bottom = $rect.Bottom
+      width = ($rect.Right - $rect.Left); height = ($rect.Bottom - $rect.Top)
+    }
+    uia = Get-UiaEvidence $handle
+  }
+  if ($ScreenshotDirectory.Length -gt 0 -and ($isHelperOwned -or $isCodexOverlay) -and
+      $nativeWindow.Visible -and $rect.Right -gt $rect.Left -and $rect.Bottom -gt $rect.Top) {
+    $bitmap = $null
+    $graphics = $null
+    try {
+      $width = $rect.Right - $rect.Left
+      $height = $rect.Bottom - $rect.Top
+      $bitmap = New-Object System.Drawing.Bitmap $width, $height
+      $graphics = [System.Drawing.Graphics]::FromImage($bitmap)
+      $graphics.CopyFromScreen($rect.Left, $rect.Top, 0, 0, $bitmap.Size)
+      $screenshotPath = Join-Path $ScreenshotDirectory ("helper-{0}-{1}.png" -f $handle.ToInt64(), [DateTime]::UtcNow.Ticks)
+      $bitmap.Save($screenshotPath, [System.Drawing.Imaging.ImageFormat]::Png)
+      $windowEvidence.screenshot = $screenshotPath
+    } catch {
+      $windowEvidence.screenshotError = $_.Exception.Message
+    } finally {
+      if ($null -ne $graphics) { $graphics.Dispose() }
+      if ($null -ne $bitmap) { $bitmap.Dispose() }
+    }
+  }
+  $windows += $windowEvidence
+}
 
 $targetProcess = $null
 if ($TargetPid -gt 0) {
@@ -174,4 +213,4 @@ if ($null -ne $targetProcess) {
   helperProcesses = $processes
   notepadProcesses = $notepadProcesses
   targetProcess = $targetEvidence
-} | ConvertTo-Json -Depth 10 -Compress
+} | ConvertTo-Json -Depth 12 -Compress

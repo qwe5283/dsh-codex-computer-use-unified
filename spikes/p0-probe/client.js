@@ -19,12 +19,16 @@ window.__ModuleLoader__.load({
             reason: 'Return a one-time decision to the test tool.', allow: 'Allow once', reject: 'Reject',
             stop: 'Stop generation', failed: 'Decision no longer available',
             confirm: 'CXU action confirmation', confirmWaiting: 'Waiting for the confirmation channel…',
-            confirmSent: 'Confirmation submitted', confirmFields: 'pending interaction fields' },
+            confirmSent: 'Confirmation submitted', confirmFields: 'pending interaction fields',
+            nativeRisk: 'Risk', nativeRiskTitle: 'Application access risk',
+            nativeRiskDetail: 'Granting application access can expose content and allow changes.\n\nThis probe only returns your choice and does not access Notepad.' },
           zh: { probe: 'CXU 工具卡', frames: '实时事件', approval: 'CXU 模拟授权',
             reason: '将单次决定回传给测试工具。', allow: '允许一次', reject: '拒绝',
             stop: '停止生成', failed: '此请求已结束',
             confirm: 'CXU 操作确认', confirmWaiting: '正在等待确认通道…',
-            confirmSent: '已提交确认', confirmFields: '待处理交互字段' },
+            confirmSent: '已提交确认', confirmFields: '待处理交互字段',
+            nativeRisk: '风险', nativeRiskTitle: '应用访问风险',
+            nativeRiskDetail: '允许访问应用可能会向代理开放应用内容，并允许代理修改内容。\n\n此探针仅回传选项，不会访问记事本。' },
         }), 'cxu: probe UI copy')
 
         function ProbeCard({ phase, block, callId, sessionId, t }) {
@@ -164,6 +168,29 @@ window.__ModuleLoader__.load({
               }, null, 2))))
         }
 
+        function NativeApproval({ matched: { pending, item, intent }, renderFactorySlot, t }) {
+          if (typeof renderFactorySlot !== 'function') {
+            throw new Error('[cxu native approval] renderFactorySlot is unavailable in conversation.composer')
+          }
+          const resolveText = text => ctx.locale.resolveText(text)
+          const answer = label => pending.answer({ answers: [{ id: item.id, selected: [label] }] })
+          return renderFactorySlot('conversation.approval.card', {
+            requestKey: pending.key,
+            title: intent.display ? resolveText(intent.display.question) : item.question,
+            description: intent.display?.detail ? resolveText(intent.display.detail) : item.detail,
+            subject: intent.subject,
+            warning: { label: t('nativeRisk'), title: t('nativeRiskTitle'), detail: t('nativeRiskDetail') },
+            allowLabel: intent.display?.approve ? resolveText(intent.display.approve) : intent.approve,
+            canAnswer: () => {
+              const { channel, closed } = pending.snapshot()
+              return channel !== 'none' && !closed
+            },
+            onAllow: () => answer(intent.approve),
+            onReject: () => answer(intent.reject),
+            ...(intent.always === undefined ? {} : { onAlways: () => answer(intent.always) }),
+          })
+        }
+
         ctx.slots.inject('tool.call.toolview', () => ctx.slots.register({
           name: 'tool.call.toolview', key: 'cxu_probe', priority: -1, locale,
           inject: sessionId => ({ sessionId }),
@@ -184,10 +211,21 @@ window.__ModuleLoader__.load({
             if (!pendingInteraction || pendingInteraction.kind !== 'question') return null
             const questions = pendingInteraction.questions
             if (!Array.isArray(questions)) return null
-            return questions.some(question => typeof question?.id === 'string' && question.id.startsWith('cxu-'))
+            return questions.some(question => typeof question?.id === 'string'
+              && question.id.startsWith('cxu-') && !question.id.startsWith('cxu-native-approval-'))
               ? pendingInteraction : null
           },
         }, props => h(ConfirmCard, { ...props, key: props.matched.key })))
+
+        ctx.slots.inject('conversation.composer', () => ctx.slots.register({
+          name: 'conversation.composer', priority: -2, locale,
+          select: ({ pendingInteraction }) => {
+            if (pendingInteraction?.kind !== 'question') return null
+            const item = pendingInteraction.questions[0]
+            if (!item?.id?.startsWith('cxu-native-approval-') || item.intent?.kind !== 'approval') return null
+            return { pending: pendingInteraction, item, intent: item.intent }
+          },
+        }, NativeApproval))
       },
     }
   },

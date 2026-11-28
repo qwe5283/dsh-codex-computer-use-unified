@@ -10,6 +10,7 @@ const APPROVAL = 'cxu_probe_approval'
 const CONFIRM = 'cxu_probe_confirm'
 const CONFIRM_APPROVE = '确认执行'
 const CONFIRM_REJECT = '取消'
+const NATIVE_APPROVAL = 'cxu_probe_native_approval'
 const RENDER_MARKER = 'CXU_RENDER_ONLY_7FD0'
 const VALUE_MARKER = 'CXU_RAW_VALUE_4B61'
 const META_MARKER = 'CXU_CARD_ONLY_9A23'
@@ -166,4 +167,61 @@ export function apply(ctx) {
       return `CXU_CONFIRM ${confirmed ? 'confirmed' : 'declined'} (answer)`
     },
   }), 'cxu: confirmation probe tool')
+
+  ctx.effect(() => ctx.tools.register({
+    name: NATIVE_APPROVAL,
+    description: 'Show the native approval card for a simulated Notepad request and return the decision. No external side effects.',
+    parameters: { timeout_ms: { type: 'integer', minimum: 1000, maximum: 120000 } },
+    output: stringResult,
+    async execute({ timeout_ms = 30000 }, exec) {
+      const questions = ctx.get('userQuestions')
+      if (!exec.agent || !questions?.ask) return 'CXU_NATIVE_APPROVAL cancelled (unavailable)'
+
+      const id = `cxu-native-approval-${randomUUID()}`
+      const timeout = AbortSignal.timeout(timeout_ms)
+      const signal = AbortSignal.any([exec.signal, timeout])
+      const intent = {
+        kind: 'approval',
+        approve: '允许此对话',
+        reject: '拒绝',
+        always: '始终允许',
+        subject: {
+          name: '记事本 (探针)',
+          icon: `data:image/svg+xml,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 40"><rect x="8" y="5" width="24" height="30" rx="4" fill="#e2efff" stroke="#3569a9" stroke-width="2"/><path d="M14 15h12m-12 5h12m-12 5h8" fill="none" stroke="#3569a9" stroke-width="2" stroke-linecap="round"/></svg>')}`,
+        },
+        display: {
+          question: { zh: '允许本次对话使用「记事本 (探针)」吗？', en: 'Allow this conversation to use Notepad (probe)?' },
+          detail: { zh: '仅用于验证 DSH 原生提权卡片复用，无外部副作用。', en: 'Dry-run only.' },
+          approve: { zh: '允许此对话', en: 'Allow for conversation' },
+        },
+      }
+      let result
+      try {
+        result = await questions.ask({
+          agent: exec.agent,
+          signal,
+          questions: [{
+            id,
+            question: intent.display.question.zh,
+            detail: intent.display.detail.zh,
+            multiSelect: false,
+            intent,
+            options: [intent.approve, intent.always, intent.reject].map(label => ({ label })),
+          }],
+        })
+      } catch (error) {
+        const cause = exec.signal.aborted ? 'turn-abort' : timeout.aborted ? 'deadline' : 'error'
+        ctx.logger.info(`[cxu native approval] ${exec.callId} ${id} cancelled ${cause} ${error?.code ?? error?.message ?? ''}`)
+        return `CXU_NATIVE_APPROVAL cancelled (${cause})`
+      }
+
+      const answer = result?.answers?.length === 1 ? result.answers[0] : undefined
+      const label = answer?.id === id && !answer.custom && answer.selected?.length === 1
+        ? answer.selected[0] : undefined
+      const outcomes = new Map([[intent.approve, 'allowed-for-conversation'], [intent.always, 'allowed-always'], [intent.reject, 'rejected']])
+      const outcome = outcomes.get(label) ?? 'cancelled (invalid-answer)'
+      ctx.logger.info(`[cxu native approval] ${exec.callId} ${id} ${outcome}`)
+      return `CXU_NATIVE_APPROVAL ${outcome}`
+    },
+  }), 'cxu: native approval probe tool')
 }
