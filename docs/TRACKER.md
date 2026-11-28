@@ -25,7 +25,7 @@
 
 ## P0 · 技术验证 Spike（阻断后续阶段）
 
-- [ ] **P0-00** 初始化 git 仓库并首次提交；确认 `.research/`、`docs/research/assets/` 未被跟踪
+- [x] **P0-00** 初始化 git 仓库并首次提交；确认 `.research/`、`docs/research/assets/` 未被跟踪 · 证据：首个提交 `6d0b940`（8 个文件，仅文档）；`git check-ignore -v` 确认 `.research/`、`docs/research/assets/`、`golden/` 均被忽略；新增 `.gitattributes` 统一 LF
 - [ ] **P0-01** web profile 验证环境（D7）：以受管后台任务启动 `dsh --profile web`，取得带 token 的 URL，chrome-devtools 能打开并看到对话页；写明安装/卸载插件到 web profile 的命令，记入 `validation.md`
 - [ ] **P0-S1** `tool.call.toolview` + `priority:-1` 替换 `codex_computer_action` 卡片 · 通过：GUI 中显示自定义 DOM，刷新后仍生效
 - [ ] **P0-S2** 卡片能否从 `props.block` 读到不进入模型上下文的结构化结果 · 通过：确定承载方式，写入 `contracts/card-meta.md` 草稿
@@ -131,3 +131,4 @@
 |---|---|---|---|
 | 2026-11-27 | lead + oai-runtime / codex-ui / dsh-plugins / dsh-platform | 四份调研报告 `docs/research/01–04` | 调研均为静态分析，见 PLAN §0.6 |
 | 2026-11-28 | lead | PLAN.md 初稿；用户确认 D1–D4；补充交接须知、TRACKER、AGENTS.md | 下一步见「当前状态」 |
+| 2026-11-28 | lead | 用户确认 D6–D8（产品名、web profile 验证、角色分工）；完成 P0-00（git 初始化） | 下一步 P0-01，然后派发 S1/S2/S3/S5/S6 |
