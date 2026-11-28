@@ -1,0 +1,9 @@
+node_modules/
+lib/
+.tmp/
+.test-output/
+# Codex 解包与截图仅供本地研究，含 OpenAI 专有资源，禁止提交
+.research/
+docs/research/assets/
+golden/
+*.tgz

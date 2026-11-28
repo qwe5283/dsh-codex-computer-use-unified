@@ -1,0 +1,133 @@
+# 开发进度追踪（TRACKER）
+
+> 本文件是项目**唯一可变的状态来源**，跨 Agent、跨会话共享。规格（架构、验收标准、决策依据）见 [PLAN.md](PLAN.md)；条目编号与 PLAN 的阶段（P0–P7）、Spike（S1–S7）、工作包（WP-1…7）一致。
+
+## 当前状态
+
+| 项 | 值 |
+|---|---|
+| 当前阶段 | P0 · 技术验证（P0-00 已完成） |
+| 下一步 | P0-01 准备 web profile 验证环境；然后由子代理并行执行 S1、S2、S3、S5、S6（只读或只改本项目）。S4、S7 会在用户桌面上实际点击和输入，需用户在场确认后执行 |
+| 阻塞 | 无 |
+| 最后更新 | 2026-11-28 · lead |
+
+## 更新规则
+
+1. **认领**：在条目末尾加 `（进行中：<agent 名或会话>，<日期>）`。一个条目同一时间只有一个负责人；认领前先确认没有别人在做。
+2. **完成**：把 `[ ]` 改成 `[x]`，并在条目后附**证据**：文件链接、测试命令及结果、截图路径或 `validation.md` 小节。**没有证据不得勾选。** 子代理交付后由 lead 审阅并勾选（D8）。
+3. **阻塞**：在条目后加 `（阻塞：<具体原因>）`，同时更新上方「当前状态 · 阻塞」。
+4. **决策**：新决策追加到下方决策日志（D9 起编号）；影响规格时同步修改 PLAN.md 对应章节，并在那里注明决策号。
+5. **范围变化**：条目只增不删。废弃的条目用 ~~删除线~~ 并写明原因；新增条目使用该阶段的下一个编号。
+6. **收工**：每次会话结束前更新「当前状态」，并在会话日志末尾追加一条记录。
+7. **看板**：会话内的 team task 看板只在当前会话有效。开工时把本阶段未完成项导入看板，收工时把结果写回本文件。
+
+---
+
+## P0 · 技术验证 Spike（阻断后续阶段）
+
+- [ ] **P0-00** 初始化 git 仓库并首次提交；确认 `.research/`、`docs/research/assets/` 未被跟踪
+- [ ] **P0-01** web profile 验证环境（D7）：以受管后台任务启动 `dsh --profile web`，取得带 token 的 URL，chrome-devtools 能打开并看到对话页；写明安装/卸载插件到 web profile 的命令，记入 `validation.md`
+- [ ] **P0-S1** `tool.call.toolview` + `priority:-1` 替换 `codex_computer_action` 卡片 · 通过：GUI 中显示自定义 DOM，刷新后仍生效
+- [ ] **P0-S2** 卡片能否从 `props.block` 读到不进入模型上下文的结构化结果 · 通过：确定承载方式，写入 `contracts/card-meta.md` 草稿
+- [ ] **P0-S3** 工具执行期间 Host→Client 推送（`connection.rpc` 或 webServer long-poll），以 callId 关联 · 通过：result 返回前收到 ≥5 帧，延迟 <300ms
+- [ ] **P0-S4** computer worker 使用插件私有 `CODEX_HOME` 并写 `computer-use/config.json` · 通过：原生顶栏显示中文文案，`codex.exe` 定位与鉴权正常，未读写 `~/.codex`（⚠️ 会在桌面实际操作）
+- [ ] **P0-S5** 以 Windows provider 身份注册官方 `computerUse` 单槽并复用 `dsh-cua` 授权卡 · 结论决定 D5
+- [ ] **P0-S6** composer chain 接管自有 PendingApproval 并渲染自定义授权卡 · 通过：只有用户本人能授权，超时和取消路径正确
+- [ ] **P0-S7** 采集 Codex golden：固定剧本 × 100/125/150% DPI × 亮/暗主题；同时核实 02 §7 的 3 项 · 产出 `golden/`（gitignore，⚠️ 会在桌面实际操作）
+- [ ] **P0-C1** 冻结 `docs/contracts/ipc.md`
+- [ ] **P0-C2** 冻结 `docs/contracts/livefeed.md`（依赖 S3）
+- [ ] **P0-C3** 冻结 `docs/contracts/card-meta.md`（依赖 S2）
+- [ ] **P0-G** P0 评审：S1–S7 结果写入 `docs/validation.md`；确定 D5；不可行的项按 PLAN §7 启用退回方案并登记决策
+
+## P1 · 骨架与运行时迁移（WP-1/2/3）
+
+- [ ] **P1-01** `package.json`（`files` 含 `lib/`、`os:["win32"]`、engines、`dsh.bundle`、`dsh.client`）+ `cordis.patch.yml`（显式默认 config）
+- [ ] **P1-02** `src/config.mjs`：`computer.*`/`browser.*` 命名空间、旧键别名、范围校验、`appearance`、`assets.useLocalCodexAssets`
+- [ ] **P1-03** `shared/ipc.mjs` + `shared/pools.mjs`（PerSessionPool ≤8 / SingleOwnerPool），按 `contracts/ipc.md` 实现
+- [ ] **P1-04** `shared/discovery.mjs`：Codex 包、`cua_node`、`@oai/*`、`codex.exe` 发现与版本指纹
+- [ ] **P1-05** `shared/approval.mjs`（confirm 任何模式都确认）+ 迁移 images / errors / frame-codec，新增 logging
+- [ ] **P1-06** computer 运行时迁移（worker / controller / app-consent / sky-loader）+ B 的测试
+- [ ] **P1-07** browser 运行时迁移（worker / node-repl-adapter / repl-eval / browser-cua / access-broker / elicitation / config-store）+ A 的测试；补 `markDeliverable`/`markHandoff` 装饰
+- [ ] **P1-08** Host 层：6 个工具、`/codex-computer-use` 与 `/codex-browser-use` 命令、生命周期钩子
+- [ ] **P1-09** 与 A/B/C 同时安装的冲突检测（fail-closed + 迁移提示）
+- [ ] **P1-10** `scripts/check.mjs` + `bin/cli.mjs doctor`
+- [ ] **P1-11** Client 构建链路：`client/src` → esbuild → `lib/client.js`，空壳注册后在 GUI 中成功加载
+- [ ] **P1-G** 验收：`npm run check`、`npm test` 全绿（A 27 + B 36 个用例）；在 DSH 中真实调用两个只读工具成功
+
+## P2 · 设计系统与电脑使用活动行（WP-4）
+
+- [ ] **P2-01** `tokens.css`：Codex 与 host 两套映射（D1），亮/暗主题，`.cxu-root` 作用域
+- [ ] **P2-02** 基础组件：Shimmer、Reveal、Disclosure、IconCrossfade
+- [ ] **P2-03** 自绘 computer 雪碧图 + SpriteIcon；支持本机 Codex 资源开关（D2，默认关）
+- [ ] **P2-04** `activity-map.ts` + locale 文案（含 `launch_app`、`activate_window` 自写文案）
+- [ ] **P2-05** ActivityRow：active / completed / failed 三态，展开显示参数、结果和截图
+- [ ] **P2-06** overlay 配置：按 S4 结论实现 accent 与 locale 跟随
+- [ ] **P2-G** 验收：与 golden 对比，布局盒偏差 ≤1px，颜色 ΔE<2（文字区域除外）
+
+## P3 · 浏览器使用卡片与 LiveFeed（WP-1/3/4）
+
+- [ ] **P3-01** browser worker 动作 hook：截帧（≤2fps、≤1280px 宽）+ 点击坐标
+- [ ] **P3-02** LiveFeed Host 端 + Client 端 `feed.ts`，按 `contracts/livefeed.md` 实现
+- [ ] **P3-03** BrowserUseCard + Preview（18/11、首帧淡入、加载与无预览占位）
+- [ ] **P3-04** AgentCursor 光标浮层（弹簧动画、点击涟漪）
+- [ ] **P3-05** handoff 态与 CTA（登录、验证码、OTP fail-closed）
+- [ ] **P3-06** 完成后的 summary 形态（宽度自适应、54×36 缩略图）
+- [ ] **P3-07** `sidebar.right.pane.tab` 侧栏预览面板
+- [ ] **P3-G** 验收：多步任务中卡片实时刷新；刷新页面后最终态完整；golden 对比通过
+
+## P4 · 授权与设置（WP-5）
+
+- [ ] **P4-01** AppApprovalCard（允许此对话 / 始终允许此应用，Risks 折叠）
+- [ ] **P4-02** SiteAccessCard（允许此站点 / 所有站点）
+- [ ] **P4-03** 授权持久化：「始终允许」写入插件配置，会话级授权放内存
+- [ ] **P4-04** `settings.section` 电脑操控：已授权应用与撤销、overlay 强调色、`appearance` 切换、本机资源开关
+- [ ] **P4-05** `settings.section` 浏览器：默认 backend、已授权站点、扩展诊断
+- [ ] **P4-G** 验收：workspace-write 与 danger-full-access 两种模式的审批矩阵测试全绿；授权卡 golden 对比通过
+
+## P6 · 视觉回归与 QA（WP-6，贯穿各阶段）
+
+- [ ] **P6-01** `scripts/visual/harness.html` + fixture props
+- [ ] **P6-02** pixelmatch 与 golden 对比，文字区域 mask
+- [ ] **P6-03** 实机校验：zh/en × 亮/暗 × 3 档 DPI
+- [ ] **P6-04** 生命周期回归：取消、超时、turn/end、会话切换、插件停用后 worker、管道、overlay 都已清理
+
+## P7 · 文档与发布（WP-7）
+
+- [ ] **P7-01** README、DETAIL（单图）、自绘 icon
+- [ ] **P7-02** third-party-notices、`validation.md` 定稿
+- [ ] **P7-03** A/B 用户迁移指南（旧配置键对照）
+- [ ] **P7-04** 打 tgz，检查包内含 `lib/client.js` 且不含 `.research`；`dsh plugin add` 安装并重启验证
+
+## P5 · DSH 内置浏览器作为 IAB backend（v1.1，D4 已延后）
+
+- [ ] **P5-01** IAB adapter（兼容 `cua.getTab` 子集，lease / `capturePage` / `executeJavaScript` / `sendInputEvent`）
+- [ ] **P5-02** 侧栏 Codex 风格工具栏（32px 高）
+
+---
+
+## 决策日志
+
+| # | 日期 | 决策 | 详见 |
+|---|---|---|---|
+| D1 | 2026-11-28 | 配色 `appearance: codex \| host`，默认 codex | PLAN §8 |
+| D2 | 2026-11-28 | 默认系统字体与自绘资源；`assets.useLocalCodexAssets` 默认关闭 | PLAN §8 |
+| D3 | 2026-11-28 | 统一插件取代 A、B；同时安装时 fail-closed | PLAN §8 |
+| D4 | 2026-11-28 | IAB（P5）延后到 v1.1 | PLAN §8 |
+| D5 | 待定 | 是否改用官方 `computerUse` provider 模式，等 P0-S5 | PLAN §8 |
+| D6 | 2026-11-28 | 产品名允许含「Codex」（复用 Codex CUA 运行时）；标明社区插件，不用 OpenAI/ChatGPT logo（解决 Q1） | PLAN §7、§8 |
+| D7 | 2026-11-28 | 开发期在 `dsh --profile web` 的带 token URL 上验证；最终面向 desktop profile（解决 Q2） | PLAN §0.3、P6 |
+| D8 | 2026-11-28 | 角色：用户负责产品决策、视觉验收、E2E；lead 负责架构选型、工程质量、进度追踪；子代理负责全部编码 | PLAN §6、AGENTS.md |
+
+## 待定问题
+
+| # | 问题 | 何时解决 |
+|---|---|---|
+| ~~Q1~~ | ~~包名和显示名含「Codex」商标~~ → 已由 D6 解决 | — |
+| ~~Q2~~ | ~~如何在 Agent 会话中访问 DSH GUI~~ → 已由 D7 解决 | — |
+
+## 会话日志
+
+| 日期 | 会话 / Agent | 完成内容 | 交接备注 |
+|---|---|---|---|
+| 2026-11-27 | lead + oai-runtime / codex-ui / dsh-plugins / dsh-platform | 四份调研报告 `docs/research/01–04` | 调研均为静态分析，见 PLAN §0.6 |
+| 2026-11-28 | lead | PLAN.md 初稿；用户确认 D1–D4；补充交接须知、TRACKER、AGENTS.md | 下一步见「当前状态」 |
