@@ -1,0 +1,40 @@
+# 卡片元数据契约（draft）
+
+生产方为 WP-1 的 Host 工具适配层，消费方为 WP-4、WP-5 的 Client。基线为 DSH `0.2.2-rc.5` 的 [P0-S2](../validation.md#p0-s2)。下文为待评审的 v1 字段，探针只验证了载体和 Web 原生调用。
+
+## 载体与可见性
+
+Host 工具用 `output.render(args, value)` 输出模型所需的 `ContentBlock[]`，通过 `output.presentationMeta(args, value)` 投影 JSON `{ cxu: CardMetaV1 }`。DSH 将两部分分别写入 `tool/result.data.message.content` 与 `tool/result.data.meta`。Client 仅在 `props.phase === 'result'` 时读取 `props.block.meta?.cxu`。每张卡的身份沿用 DSH `props.callId` 与该槽的会话作用域。
+
+`meta.cxu` 会出现在授权会话记录、导出与 Client 中，普通模型请求只读取结果事件的 `data.message`。元数据应用于展示，勿携带凭据、授权判断、原始环境或实时帧字节。保持 canonical `output.schema` 中的 `value` 适合暴露给程序执行器，PTC 可将 canonical 值返回模型。若表述需要从执行中形成，先确认 Host 传递机制不会将展示专用字段混入 canonical 值。
+
+## `CardMetaV1`
+
+```ts
+type CardMetaV1 = {
+  version: 1
+  surface: 'computer' | 'browser'
+  action: string
+  app?: string
+  status: 'completed' | 'failed' | 'cancelled' | 'handoff'
+  handoff?: { kind: 'user-action-required'; reason?: string }
+  frameRef?: {
+    attachmentId: string
+    mediaType: 'image/png' | 'image/jpeg' | 'image/webp'
+    bytes: number
+    width: number
+    height: number
+    name?: string
+  }
+  cursor?: { x: number; y: number; width: number; height: number }
+}
+```
+
+- `surface` 选卡片族。`action` 使用工具参数中约定的机器可读动作名，UI 自行本地化。`app` 是可选、已清理的用户可读应用名。
+- `status` 描述当前工具已落盘的状态。`handoff` 表示该工具的已记录结果仍需要用户处理。`handoff.reason` 是短展示文本，可缺失。实际授权能力由 Host 单独控制。
+- `frameRef` 使用 DSH 持久 `ImageAttachmentRef` 的字段，引用必须在结果落盘前保存。Client 使用 `props.loadImage(ref)`。若模型也应看到这张图，Host 显式将 `image` 加到 render 内容。仅元数据引用能否在记录清理后维持附件留存，P0 未验证。完成该验证前，UI-only 帧引用可缺失。
+- `cursor` 为帧像素坐标，左上为原点。`width`、`height` 是坐标系大小，均须为有限正数，`x`、`y` 须在其范围。卡片按预览尺寸映射，不推断桌面或页面绝对坐标。
+
+## 兼容与降级
+
+读端先验证对象和 `version`，再校验字段类型，忽略无法解释的可选字段和新字段。缺失、损坏、未知版本与无元数据错误均用 `block.content`、`block.isError`、`block.error`、`block.call` 及已有工具参数渲染通用结果。`output.presentationMeta` 在成功结果构建时运行，前置拒绝、取消与工具抛错可没有它。`preparing`、`start` 使用 DSH 参数和 [LiveFeed](livefeed.md) 渲染。刷新或历史重放直接使用已落盘的 `meta`，不等待 LiveFeed。

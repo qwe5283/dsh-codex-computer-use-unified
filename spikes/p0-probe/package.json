@@ -1,0 +1,21 @@
+{
+  "name": "dsh-cxu-p0-probe",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Disposable DSH probe for tool cards, live events, and approvals.",
+  "exports": {
+    ".": "./index.mjs",
+    "./client": "./client.js",
+    "./locale/*.json": "./locale/*.json"
+  },
+  "files": ["index.mjs", "client.js", "cordis.patch.yml", "locale/*.json"],
+  "dsh": {
+    "bundle": { "patch": "./cordis.patch.yml" },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": ["@deepseek-ai/dsh-client-ui-tool", "@deepseek-ai/dsh-client-ui-approval"]
+    }
+  }
+}
