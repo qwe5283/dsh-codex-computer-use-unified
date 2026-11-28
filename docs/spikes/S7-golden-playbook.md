@@ -17,20 +17,20 @@
 
 ## 2. 固定剧本（建议在一个干净的 Codex 对话中执行）
 
-### 场景 A · 电脑使用（应用授权 + 活动行）
-1. 在 Codex 中发送（确保记事本未预先「始终允许」，或先在 Codex 设置 › 电脑操控 中撤销记事本授权）：
+### 场景 A · 电脑使用（活动行）
+1. 在 Codex 中发送：
    > 打开记事本，输入 `CXU golden test`，然后读取窗口状态确认文本已输入。
-2. **截取 A1（应用授权弹窗）**：弹出「允许使用 记事本 吗？」时截图（含展开「风险/Risks」后的截图 A1b）。
-3. 点击「允许此对话」，观察操作过程：
+2. *（可选，已按 D13 改用 DSH 原生提权卡，不必专门触发或截图）* 若弹出「允许使用 记事本 吗？」，点「允许此对话」继续。
+3. 观察操作过程（重点留意蓝色状态条在哪一步出现）：
    - **截取 A2（运行态活动行）**：正在点击/输入时（带 shimmer 扫光 + computer 动画图标）。
    - **截取 A3（完成态活动行 — 折叠与展开）**：完成后截取默认折叠行（A3a），再点开折叠箭头截取展开态（A3b）。
 
-### 场景 B · 浏览器使用（站点授权 + BrowserUseCard + Handoff + 完成态）
-1. 确保 Edge（或 Chrome）已启用 ChatGPT 扩展，且 `example.com` 未预先授权。
+### 场景 B · 浏览器使用（BrowserUseCard + Handoff + 完成态）
+1. 确保 Edge（或 Chrome）已启用 ChatGPT 扩展。
 2. 在 Codex 中发送：
    > 用浏览器打开 https://example.com，读取页面主标题并汇报。
-3. **截取 B1（站点授权弹窗）**：弹出「允许访问 example.com？」时截图。
-4. 点击「允许此站点」，观察卡片变化：
+3. *（可选，D13 已改用 DSH 原生提权卡）* 若弹出站点授权，点允许继续。
+4. 观察卡片变化：
    - **截取 B2（运行态 `BrowserUseCard`）**：卡片宽度 360px、头部图标+shimmer 标题+状态、下方 18/11 截图预览（如抓到代理光标更好）。
    - **截取 B3（完成态 summary 卡片）**：任务完成后收缩为自适应宽 + 54×36 缩略图。
 5. **截取 B4（Handoff 态，尽量触发）**：发送一条会跳到登录页的指令（如打开任意未登录网站的登录页，如 `https://github.com/login` 并要求「停在登录页等我登录，不要代填密码」），触发卡片「等待你操作 / Complete sign-in / Take over」状态时截图。
@@ -44,22 +44,19 @@
 
 把截图放到 `D:\Projects\GitHubClone\dsh-codex-computer-use-unified\golden\`（已 gitignore）：
 
-### 必备基线（当前默认 DPI + 亮/暗两套主题，共 ~16 张）
+### 必备基线（当前默认 DPI + 亮/暗两套主题，共 12 张；D13 已取消授权弹窗采集）
 文件名格式：`<theme>-<dpi>-<scene>.png`（`theme` = `light` | `dark`，`dpi` = `100` | `125` | `150`）：
 
-- `light-<dpi>-a1-app-approval.png`（及可选 `-risks.png`）
 - `light-<dpi>-a2-cu-active.png`
 - `light-<dpi>-a3a-cu-completed.png` / `light-<dpi>-a3b-cu-expanded.png`
-- `light-<dpi>-b1-site-access.png`
 - `light-<dpi>-b2-bu-active.png`
 - `light-<dpi>-b3-bu-completed.png`
 - `light-<dpi>-b4-bu-handoff.png`
 - 暗色主题同上（前缀改 `dark-<dpi>-...`）
 
-### 多 DPI 抽样（减少切换缩放次数，其余 2 档 DPI 只截核心 3 张即可）
-切到另外两档 Windows 显示缩放（从 100% / 125% / 150% 中补齐其余两档）时，只需各截 3 张代表图（任选亮或暗主题）：
+### 多 DPI 抽样（减少切换缩放次数，其余 2 档 DPI 只截核心 2 张即可）
+切到另外两档 Windows 显示缩放（从 100% / 125% / 150% 中补齐其余两档）时，只需各截 2 张代表图（任选亮或暗主题）：
 - `<theme>-<dpi>-a3a-cu-completed.png`
 - `<theme>-<dpi>-b2-bu-active.png`
-- `<theme>-<dpi>-a1-app-approval.png`
 
 > 提示：如果暂时不想反复切系统 DPI，**先采完当前默认 DPI 的亮/暗全套**就足够通过 P0-S7 并启动 P1/P2，另外两档 DPI 可以在 P6 收尾验收时补齐。

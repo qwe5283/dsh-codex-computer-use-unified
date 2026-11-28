@@ -227,11 +227,11 @@ dsh-codex-computer-use-unified/
 - **验收**：一次 `codex_browser_js` 多步任务中卡片实时刷新；刷新页面后最终态完整；golden 对比通过。
 
 ### P4 · 授权与设置（4 天）
-- AppApprovalCard（「允许使用 {app} 吗？」允许此对话 / 始终允许此应用，Risks 折叠）和 SiteAccessCard（允许此站点 / 所有站点）；`appearance === 'host'` 时可评估用 `renderFactorySlot('conversation.approval.card', …)` 复用官方决策卡外观（D5）。
+- 授权与确认 UI（**D13**）：所有应用授权、站点授权、浏览器访问授权与 `confirm:true` 确认卡**统一直接复用 DSH 原生公共工厂槽 `conversation.approval.card`**（经 `props.renderFactorySlot('conversation.approval.card', …)`，含主体图标、Risks 悬停提示、「始终允许」第 3 按钮与 Enter/Esc 快捷键），不再自绘 Codex 风格授权卡；视觉 1:1 聚焦于 ActivityRow 与 BrowserUseCard。
 - 授权持久化：「始终允许」借鉴 `dsh-cua` 的 profile-scoped `storageDomain` + `revoked/revision` 模式，支持撤销即时失效，会话级授权放在内存（D5）。
-- 交互入口（D12）：确认卡和两类授权卡都经 `userQuestions.ask`（`intent.kind='approval'`）发起，由自有 composer chain 渲染；`ctx.approval.request` 只用于沙箱提权（它在 `approval=never` 下会自动拒绝）。
+- 交互入口（D12）：确认卡和授权卡经 `userQuestions.ask`（`intent.kind='approval'`，`id` 用 `cxu-` 前缀）发起，底层复用并合并 A/B 的 `approval.mjs` 与 `BrowserAccessBroker`，由轻薄的 `conversation.composer` chain 桥接到 `conversation.approval.card`；`ctx.approval.request` 只用于沙箱提权（它在 `approval=never` 下会自动拒绝）。
 - `settings.section`：电脑操控（win32 权限状态 `sessionLocked/captureAvailable/elevated`、已授权应用列表和撤销、overlay 强调色、`appearance` 切换、本机资源开关、Esc 中断说明）和浏览器（默认浏览器 backend、已授权站点、扩展诊断）。
-- **验收**：workspace-write 和 danger-full-access 两种模式的审批矩阵测试全部通过；授权卡在 golden 对比中通过。
+- **验收**：workspace-write 和 danger-full-access 两种模式的审批矩阵测试全部通过；原生 `conversation.approval.card` 渲染与交互（含 Risks 提示、「始终允许」与撤销）在 web/desktop 实测通过。
 
 ### P5 · （v1.1，已决定延后）DSH 内置浏览器作为 IAB backend（7 天）
 - 参考 C 的 webview 驱动（lease、`capturePage`、`executeJavaScript`、`sendInputEvent`），实现兼容 `cua.getTab` 子集的 IAB adapter，在同一个 REPL 中通过 backend 选择。
@@ -308,8 +308,9 @@ dsh-codex-computer-use-unified/
 | D10 | LiveFeed 通道 | v1 用 `ctx.webServer` 精确路由 + `requestRejection` 鉴权的 long-poll；不用 `ctx.connection.rpc`（安装版激活报错） | P1、P3 |
 | D11 | IPC 细节裁定 | 旧 `timeoutMs` 两侧回填并按范围夹紧+warn；强退用 `taskkill /T /F` 并以 exit+返回码为判据；交互后用剩余预算且保底 10 s；派发后审批超时一律停 worker | P1 |
 | D12 | 人工交互入口 | `confirm:true`、应用授权、站点授权统一走 `userQuestions.ask`（`intent.kind='approval'`）+ 自有 composer chain（`priority:-1`，按 `cxu-` 前缀接管）；`ctx.approval.request` 仅用于沙箱提权 | P1、P4 |
+| D13 | 授权卡外观（用户拍板） | **所有授权卡与确认卡统一直接复用 DSH 原生提权卡片 `conversation.approval.card`**（`renderFactorySlot`，含主体图标、Risks 提示、「始终允许」与快捷键），不再自绘 Codex 风格授权卡；像素级 1:1 精力集中于对话流的 ActivityRow 与 BrowserUseCard | P0（S6c）、P4、S7 |
 
-新决策先追加到 [TRACKER.md](TRACKER.md) 的决策日志（D13 起编号），影响规格时再同步修改本文件对应章节。
+新决策先追加到 [TRACKER.md](TRACKER.md) 的决策日志（D14 起编号），影响规格时再同步修改本文件对应章节。
 
 ---
 
