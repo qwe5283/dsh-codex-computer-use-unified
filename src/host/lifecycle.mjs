@@ -1,0 +1,114 @@
+import { ERROR_CODES, UnifiedError } from '../shared/errors.mjs';
+
+const eventTurn = event => `turn-${event?.data?.turn ?? 0}`;
+
+export function createLifecycle(ctx, {
+  computerPool, browserPool, approveApp, approveBrowserAccess, logger,
+}) {
+  const activeTurns = new Map();
+  const announcedTurns = new Map();
+  const stoppedTurns = new Map();
+  const disposal = new AbortController();
+  const pending = new Set();
+  let disposed = false;
+
+  const track = promise => {
+    const task = Promise.resolve(promise).catch(error => logger?.warn?.(`生命周期清理失败：${error.message}`));
+    pending.add(task);
+    task.finally(() => pending.delete(task));
+    return task;
+  };
+  const resolveTurnId = (sessionId, session) => {
+    if (activeTurns.has(sessionId)) return activeTurns.get(sessionId);
+    const turnId = typeof session?.turn === 'number' ? `turn-${session.turn}` : 'turn-0';
+    activeTurns.set(sessionId, turnId);
+    return turnId;
+  };
+  const isComputerStopped = (sessionId, turnId) => Boolean(sessionId && turnId && stoppedTurns.get(sessionId)?.has(turnId));
+  const nativeStopError = () => new UnifiedError('Codex 原生运行时已停止本轮 Computer Use。', { code: ERROR_CODES.CODEX_COMPUTER_USE_STOPPED });
+  const assertComputerTurnActive = (sessionId, turnId) => {
+    if (isComputerStopped(sessionId, turnId)) throw nativeStopError();
+  };
+  const lockComputerTurn = (sessionId, turnId) => {
+    const current = activeTurns.get(sessionId);
+    if (!sessionId || !turnId || (current && current !== turnId)) return false;
+    if (!stoppedTurns.has(sessionId)) stoppedTurns.set(sessionId, new Set());
+    stoppedTurns.get(sessionId).add(turnId);
+    return true;
+  };
+
+  const stopComputerSession = async (sessionId, reason = '用户已停止本会话的 Computer Use。') => {
+    if (!sessionId) return false;
+    return computerPool.stopSession(sessionId, reason);
+  };
+  const stopBrowserSession = async (sessionId, reason = '用户已停止本会话的 Browser Use。') => {
+    if (!sessionId) return false;
+    const stopped = await browserPool.stopSession(sessionId, reason);
+    approveBrowserAccess.clearSession(sessionId);
+    return stopped;
+  };
+
+  ctx.on('session/event', (session, event) => {
+    const sessionId = session?.id;
+    if (!sessionId) return;
+    if (event?.type === 'turn/start') {
+      const previous = activeTurns.get(sessionId);
+      const turnId = eventTurn(event);
+      if (previous && previous !== turnId) approveBrowserAccess.clearTurn(sessionId, previous);
+      activeTurns.set(sessionId, turnId);
+      announcedTurns.set(sessionId, turnId);
+      stoppedTurns.delete(sessionId);
+      return;
+    }
+    if (event?.type !== 'turn/end') return;
+    const announced = announcedTurns.get(sessionId);
+    const turnId = announced ? eventTurn(event) : activeTurns.get(sessionId) ?? eventTurn(event);
+    if (!announced || announced === turnId) {
+      activeTurns.delete(sessionId);
+      announcedTurns.delete(sessionId);
+    }
+    approveBrowserAccess.clearTurn(sessionId, turnId);
+    track(Promise.allSettled([
+      browserPool.endTurn(sessionId, turnId),
+      computerPool.endTurn(sessionId, turnId),
+    ]));
+  });
+
+  ctx.on('agent/status', ({ agent, status }) => {
+    const sessionId = agent?.session?.id;
+    const turnId = sessionId ? activeTurns.get(sessionId) : null;
+    if (status === 'idle' && sessionId && turnId) track(computerPool.release(sessionId, turnId));
+  });
+
+  const disposeSession = sessionId => {
+    if (!sessionId) return;
+    activeTurns.delete(sessionId);
+    announcedTurns.delete(sessionId);
+    stoppedTurns.delete(sessionId);
+    approveApp.clear(sessionId);
+    approveBrowserAccess.clearSession(sessionId);
+    track(Promise.allSettled([
+      computerPool.stopSession(sessionId, 'DSH 会话已释放，Computer Use 已停止。'),
+      browserPool.stopSession(sessionId, 'DSH 会话已释放，Browser Use 已停止。'),
+    ]));
+  };
+  ctx.on('agent/disposed', ({ agent }) => disposeSession(agent?.session?.id));
+  ctx.on('session/disposed', session => disposeSession(session?.id));
+
+  ctx.effect(() => async () => {
+    if (disposed) return;
+    disposed = true;
+    disposal.abort();
+    activeTurns.clear();
+    announcedTurns.clear();
+    stoppedTurns.clear();
+    const results = await Promise.allSettled([computerPool.dispose(), browserPool.dispose()]);
+    for (const result of results) if (result.status === 'rejected') logger?.warn?.(`卸载 worker 池失败：${result.reason?.message}`);
+  }, 'dsh-codex-computer-use-unified: dispose workers and brokers');
+
+  return {
+    activeTurns, stoppedTurns, disposal, resolveTurnId, isComputerStopped,
+    assertComputerTurnActive, lockComputerTurn, stopComputerSession, stopBrowserSession,
+    async flush() { while (pending.size) await Promise.all([...pending]); },
+  };
+}

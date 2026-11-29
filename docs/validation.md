@@ -191,3 +191,32 @@ $cli = 'D:\Program Files\DeepSeek Harness\resources\runtime\cli\bin\dsh.cmd'
 ## P0-G（P0 评审与契约冻结）
 
 **通过（2026-11-28，lead 审阅）。** P0 全部 12 项（P0-00、P0-01、S1、S2、S3、S4/S4b、S5、S6/S6b/S6c+U1、S7）均有实证通过，无阻断性未决项；已形成并同步全部决策 **D1–D14**；三份接口契约 [ipc.md](contracts/ipc.md)、[livefeed.md](contracts/livefeed.md)、[card-meta.md](contracts/card-meta.md) 正式冻结为 **v1**，准予进入 **P1 · 骨架与运行时迁移**。
+
+---
+
+## P1-11（Client 构建链路与 GUI 空壳加载）
+
+**通过（2026-11-29）。** [build-client.mjs](../scripts/build-client.mjs) 使用 `esbuild 0.25.12` 将 [index.tsx](../client/src/index.tsx) 编译为 [lib/client.js](../lib/client.js)（1188 bytes），产出 DSH `window.__ModuleLoader__.load` 懒注册格式并外部化 `react` / `react/jsx-runtime`。
+
+- 离线测试：[client-build.test.mjs](../test/client-build.test.mjs) **2/2 通过**，`node --check lib/client.js` 与 `npm run check` 均通过。
+- Web GUI 实机加载：将插件本地链接安装至 `web` profile（移除旧 `dsh-cxu-p0-probe`）并启动 `dsh --profile web --no-open`，在 Chrome DevTools 隔离上下文打开 `http://127.0.0.1:3080/` 后：
+  - 控制台出现 `msgid=1 [info] [cxu] client shell mounted`，零报错；
+  - `/api/commands/list` 确认 `/codex-computer-use` 与 `/codex-browser-use` 两条斜杠命令已注册。
+- 实机挂载排查：首次挂载捕获 Cordis 严格 Proxy 报错（`cannot get property "baseDir" without inject`），已修复 [src/index.mjs](../src/index.mjs) 改走 `ctx.get(...)` 与安全回退，并在 [host-tools.test.mjs](../test/host-tools.test.mjs) 补齐严格 Cordis Proxy 回归测试。
+
+## P1-G（P1 骨架与运行时迁移验收）
+
+**通过（2026-11-29，lead 审阅与实机验证）。**
+
+- **静态与清单校验**：`npm run check` exit 0（覆盖 `src/`、`bin/`、`scripts/`、`test/` 全量 `.mjs`、`lib/client.js`、`package.json` 零 `dependencies` 与 `files` 边界、`cordis.patch.yml`、`locale/{en,zh}.json`、`icon.svg`）。
+- **全量单元测试**：`npm test` **154/154 通过，0 失败，0 跳过**（耗时 9.26 s）：
+  - Wave 1 核心/配置/发现/审批/IPC（`P1-01..05`）：40/40（覆盖 `ipc.md §9.1–§9.12` 全清单）
+  - WP-2 电脑运行时（`P1-06`）：56/56（覆盖原插件 B 全部 controller / approval / runtime / worker 场景及真实 `fork` 离线集成）
+  - WP-3 浏览器运行时（`P1-07`）：34/34（覆盖原插件 A 全部非 Host 入口用例 + `markDeliverable`/`markHandoff` + 2 项本机 `@oai/browser-desktop 0.1.1` 空 backend 真实 Ed25519 直嵌测试；`approvals_reviewer: 'user'` 经原生 `browser-service-core.mjs` `RJ(e)` 核实，按 `ipc.md §3.1` 仅限真实人工决定）
+  - Client 构建空壳（`P1-11`）：2/2
+  - Wave 3 Host 层（`P1-08..10`）：22/22（含 A/B/C 冲突检测、6 工具/2 命令、生命周期、严格 Cordis Proxy 激活回归）
+- **CLI 双只读探针**：`node bin/cli.mjs doctor` exit 0 — Browser 空 backend 探针 `ok:true`（`brokerStats.approvedCount: 1`、`deniedCount: 0`）；Computer 临时私有 `CODEX_HOME` 只读 `status` + `list_windows` `ok:true`（`@oai/sky 0.7.26`、返回 4 窗口，无点击/输入/激活窗口，临时目录零残留）。
+- **DSH `web` profile 真实双只读工具调用**：在隔离会话 `session-b150ef2e-b057-4551-976f-345336a76f24` 中调用 `codex_computer_read({"action":"status"})` 与 `codex_browser_status({})` 均成功返回（截图见 [P1-G 双只读工具实测](validation-assets/p1-g-readonly-tools.png)），未访问桌面或连接真实标签页。解码 `session.v4.jsonl.zstd` 审计链确认 `CardMetaV1` 已正确落盘：
+  - `seq 23` `tool/call` `codex_computer_read` → `seq 24` `tool/result` `meta.cxu = {"version":1,"surface":"computer","action":"status","status":"completed"}`（`@oai/sky 0.7.26`，`runtime_found: true`）
+  - `seq 25` `tool/call` `codex_browser_status` → `seq 26` `tool/result` `meta.cxu = {"version":1,"surface":"browser","action":"status","status":"completed"}`（`@oai/browser-desktop 0.1.1`，`runtimeFound: true`，`readyBrowsers: ["edge"]`）
+- **清理**：验证完成后已关闭 Chrome DevTools 测试页、停止受管 web 后台任务并清理 3080 子进程（PID `27932`），零残留进程。

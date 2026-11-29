@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Codex 电脑与浏览器操控",
+    "description": "在 Windows 上复用本机已安装的 Codex 运行时，为 DeepSeek Harness 提供电脑与浏览器操控。这是社区插件，非 OpenAI 或 DeepSeek 官方产品。"
+  }
+}

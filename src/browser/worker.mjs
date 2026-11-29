@@ -1,0 +1,289 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
+import { pathToFileURL } from 'node:url';
+import { discoverBrowserDesktop } from '../shared/discovery.mjs';
+import { BrowserUseError, ERROR_CODES, FAILURE_STAGES, describeBrowserError } from '../shared/errors.mjs';
+import { createWorkerProtocol } from '../shared/ipc.mjs';
+import { createBrowserCua, decorateTab, listBrowserOpenTabs } from './browser-cua.mjs';
+import { DEFAULT_CODEX_APP_VERSION, NodeReplAdapter, truncateText } from './node-repl-adapter.mjs';
+import { ReplEvaluator, formatConsoleArgs, unwrapDisplayBridgeArg } from './repl-eval.mjs';
+
+async function loadBrowserModules(runtime) {
+  try {
+    const [browserService, browserClient] = await Promise.all([
+      import(pathToFileURL(runtime.serviceEntry).href),
+      import(pathToFileURL(runtime.clientEntry).href),
+    ]);
+    if (typeof browserService.handleRpc !== 'function' || typeof browserClient.setupBrowserRuntime !== 'function') {
+      throw new Error('@oai/browser-desktop 缺少所需的 service 或 client 导出。');
+    }
+    return { browserService, browserClient };
+  } catch (cause) {
+    throw new BrowserUseError('加载 @oai/browser-desktop 模块失败。', { code: ERROR_CODES.RUNTIME_DISCOVERY_FAILED, cause });
+  }
+}
+
+const clipDoc = text => (typeof text === 'string' ? truncateText(text, 120_000) : null);
+
+export function startBrowserWorker({
+  discover = discoverBrowserDesktop, load = loadBrowserModules, transport, exit, timers,
+  captureMainConsole = false,
+} = {}) {
+  const callContext = new AsyncLocalStorage();
+  let runtime, adapter, agent, evaluator, initializing, releasing;
+  let codexAppVersion;
+  let restoreConsole;
+
+  // Native displayBridge logs in the worker's main realm, not in the REPL context.
+  if (captureMainConsole) {
+    const original = { log: console.log, info: console.info, warn: console.warn, error: console.error };
+    for (const [method, prefix] of Object.entries({ log: '', info: '', warn: '[warn]', error: '[error]' })) {
+      console[method] = (...args) => {
+        if (!adapter?.activeCollector || callContext.getStore()?.collector !== adapter.activeCollector) {
+          if (method === 'error') original.error.apply(console, args);
+          return;
+        }
+        const text = (!prefix && args.length === 1 ? unwrapDisplayBridgeArg(args[0]) : null) ?? formatConsoleArgs(args);
+        if (!/ExperimentalWarning:\s*WASI is an experimental feature/i.test(text)) {
+          adapter.recordOutput(prefix ? `${prefix} ${text}` : text);
+        }
+      };
+    }
+    restoreConsole = () => Object.assign(console, original);
+  }
+
+  const recordMark = (mark, handoff = false) => {
+    const call = callContext.getStore();
+    if (!call?.collector || call.collector !== adapter?.activeCollector || call.signal.aborted) return;
+    if (handoff) {
+      call.handoff = mark;
+      const { reason, detail } = mark;
+      call.feed({ type: 'handoff', stage: 'waiting', reason, ...(detail ? { detail } : {}) });
+    } else {
+      call.deliverables.set(mark.tabId, mark);
+    }
+  };
+
+  async function initialize({ config, accessEnv, sessionId, turnId, callId }, signal) {
+    runtime = await discover(config);
+    signal.throwIfAborted();
+    const { browserService, browserClient } = await load(runtime);
+    signal.throwIfAborted();
+    codexAppVersion = runtime.codexAppVersion || DEFAULT_CODEX_APP_VERSION;
+    try {
+      adapter = new NodeReplAdapter({
+        browserService, accessEnv, availableBackends: config.availableBackends, codexAppVersion,
+        accessibilityWasmPath: runtime.accessibilityWasmPath,
+        onElicitation: request => callContext.getStore()?.elicit(request) ?? { action: 'cancel' },
+        assertCallActive: () => callContext.getStore()?.signal.throwIfAborted(),
+      });
+      await adapter.install();
+      signal.throwIfAborted();
+      adapter.setTurnMeta({ sessionId, turnId, callId });
+
+      const tabDeps = {
+        write: value => adapter.recordOutput(typeof value === 'string' ? value : JSON.stringify(value, null, 2)),
+        emitImage: image => adapter.recordImage(image),
+        onAutoEmit: value => adapter.markAutoEmitted(value),
+        onDeliverable: mark => recordMark(mark),
+        onHandoff: mark => recordMark(mark, true),
+      };
+      agent = await browserClient.setupBrowserRuntime({ environment: 'codex-app', decorateTab: tab => decorateTab(tab, tabDeps) });
+      signal.throwIfAborted();
+      evaluator = new ReplEvaluator({
+        agent, cua: createBrowserCua({ agent, ...tabDeps }), sandboxNodeRepl: adapter.createSandboxNodeRepl(),
+        onLog: text => adapter.recordOutput(text),
+        onImplicitImage: buf => adapter.recordImage(buf),
+        shouldSuppressResult: value => adapter.wasAutoEmitted(value),
+      });
+    } catch (error) {
+      signal.throwIfAborted();
+      throw describeBrowserError(error, FAILURE_STAGES.NODE_REPL_ADAPTER);
+    }
+  }
+
+  function releaseRuntime() {
+    return releasing ??= (async () => {
+      evaluator?.close();
+      await adapter?.dispose();
+      evaluator = adapter = agent = undefined;
+    })();
+  }
+
+  async function ensureInitialized(request, signal) {
+    const ready = initializing ??= initialize(request, signal);
+    try {
+      await ready;
+    } catch (error) {
+      if (!signal.aborted) {
+        try {
+          await releaseRuntime();
+          if (!signal.aborted) initializing = releasing = undefined;
+        } catch (cause) {
+          throw new BrowserUseError('无法清理初始化失败的浏览器运行时。', { code: ERROR_CODES.NODE_REPL_ADAPTER_FAILED, cause });
+        }
+      }
+      throw error;
+    }
+    signal.throwIfAborted();
+    adapter.setTurnMeta(request);
+  }
+
+  async function handleSetup(request) {
+    const args = request.args || {};
+    const rawBrowsers = await agent.browsers.list();
+    const handleCache = new Map();
+
+    const browsers = await Promise.all(rawBrowsers.map(async info => {
+      try {
+        const handle = await agent.browsers.get(info.id);
+        handleCache.set(String(info.id), handle);
+        const openTabs = await listBrowserOpenTabs(handle);
+        return { ...info, open_tabs: openTabs };
+      } catch {
+        return { ...info, open_tabs: [] };
+      }
+    }));
+
+    let documentation = null;
+    let documentationSource = null;
+    let documentationError = null;
+
+    if (typeof args.doc_name === 'string' && args.doc_name.trim()) {
+      try {
+        documentation = clipDoc(await agent.documentation.get(args.doc_name.trim()));
+        documentationSource = `agent.documentation.get(${JSON.stringify(args.doc_name.trim())})`;
+      } catch (error) {
+        documentationError = error.message;
+      }
+    } else if (args.include_docs === true) {
+      let targetBrowserId = typeof args.browser_id === 'string' && args.browser_id.trim()
+        ? args.browser_id.trim()
+        : null;
+      if (!targetBrowserId && browsers.length === 1) {
+        targetBrowserId = browsers[0].id;
+      }
+      if (targetBrowserId) {
+        try {
+          const browserHandle = handleCache.get(String(targetBrowserId)) ?? await agent.browsers.get(targetBrowserId);
+          documentation = clipDoc(await browserHandle.documentation());
+          documentationSource = `browser(${targetBrowserId}).documentation()`;
+        } catch (error) {
+          documentationError = error.message;
+        }
+      } else if (browsers.length === 0) {
+        try {
+          documentation = clipDoc(await agent.documentation.get('api-use-behavior'));
+          documentationSource = 'agent.documentation.get("api-use-behavior")';
+        } catch (error) {
+          documentationError = error.message;
+        }
+      }
+    }
+
+    const availableBackends = adapter.env.BROWSER_USE_AVAILABLE_BACKENDS;
+    return {
+      initialized: true,
+      runtime_version: runtime.version,
+      runtime_source: runtime.source,
+      codex_app_version: codexAppVersion,
+      available_backends: availableBackends,
+      ax_enabled: true,
+      browsers,
+      live_browser_verified: browsers.length > 0,
+      documentation_source: documentationSource,
+      documentation,
+      ...(documentationError ? { documentation_error: documentationError } : {}),
+      quick_start: [
+        '// === 速查（优先使用 cua + AX 树，单次调用尽量合并操作与状态读取）===',
+        '// 1. 接管用户已打开标签页（自动命名会话、claimTab 并输出带数字编号的初始 AX 树）：',
+        'const tab = await cua.getTab(tabId, { browser: "1", sessionName: "🔎 任务名" });',
+        '//    或新建标签页并导航（自动准备 AX 树并输出初始 AX 树）：',
+        'const tab = await cua.createBrowserTab("1", "https://example.com", { sessionName: "🔎 任务名" });',
+        '// 2. 合并动作 + 状态读取（内置稳定等待与增量 diff，无需 setTimeout，勿拆成两次工具调用）：',
+        'await tab.click(10);',
+        'await tab.getAXState(); // 自动输出增量 AX diff；需全量树传 { disableDiffing: true }；不发射传 { emit: false }',
+        '// 3. 输入与提交（AX 树末尾 `The focused UI element is <id> container` 可直接粘贴/输入）：',
+        'await tab.paste(185, "要输入的内容"); // 也可传 null 使用当前焦点；或 tab.typeText(idx, text) / tab.setValue(idx, val) / tab.pressKey(null, "Return")',
+        'await tab.click(196);',
+        'await tab.getAXState();',
+        '// 4. 任务完成需保留页面时标记交付物（需用户接手登录/验证时用 tab.markHandoff()）：',
+        'await tab.markDeliverable();',
+        '// === 常见易错点 ===',
+        '// - tab.getAXState() / tab.click() / tab.paste() 是 tab.ax 的直接封装，与 tab.ax.write() 等价；tab.ax.get("state"|"screenshot"|"both") 参数是模式名，不接受元素编号。',
+        '// - tab.playwright 是对象属性而非函数（如 tab.playwright.locator(...)、tab.playwright.evaluate(...)、tab.playwright.domSnapshot()），不要调用 tab.playwright()。',
+        '// - 仅在需要视觉核对或 AX 不可用时再调用 await tab.getScreenshot()（自动保存为 DSH 图片附件）或 tab.playwright。',
+        '// - REPL 支持跨调用重声明顶层 const/let；常规 AX 任务直接操作即可，无需再调 codex_browser_setup 查文档。',
+      ].join('\n'),
+      note: browsers.length > 0
+        ? `已初始化 Browser Runtime（已启用 Tab.ax 无障碍树模式）并发现 ${browsers.length} 个可用浏览器 backend（已附带各浏览器 open_tabs 摘要）。请在 codex_browser_js 中优先使用 cua.getTab / cua.createBrowserTab 与 AX 编号操作；切勿在未授权时接管用户既有标签页。`
+        : availableBackends === ''
+          ? '已使用空 backend（BROWSER_USE_AVAILABLE_BACKENDS=""）完成直嵌初始化与 Browser Access 校验；当前未连接真实浏览器。'
+          : '已初始化 Browser Runtime，但未发现可用外部浏览器 backend。请确认目标浏览器（如 Edge）已打开、ChatGPT 扩展已启用且 com.openai.codexextension 正常工作。',
+    };
+  }
+
+  async function handleJs({ args }, call) {
+    if (args.reset_repl === true) evaluator.reset();
+    call.collector = adapter.beginExecution();
+    let evalOutcome, hookSummary;
+    let evaluated = false;
+    let evalError;
+    try {
+      try {
+        evalOutcome = await evaluator.evaluate(args.code, { signal: call.signal });
+        evaluated = true;
+      } catch (error) {
+        evalError = error;
+      }
+      call.signal.throwIfAborted();
+      hookSummary = await adapter.runAfterSubmittedCodeHooks();
+    } finally {
+      adapter.endExecution();
+    }
+    if (!evaluated) throw describeBrowserError(evalError);
+    const collected = call.collector;
+    return {
+      ok: true,
+      has_result: evalOutcome.hasValue,
+      ...(evalOutcome.hasValue ? { result: evalOutcome.value } : {}),
+      ...(evalOutcome.truncated ? { result_truncated: true } : {}),
+      outputs: collected.outputs,
+      ...(collected.outputsTruncated ? { outputs_truncated: true } : {}),
+      notifications: collected.notifications,
+      ...(Object.keys(collected.responseMeta).length > 0 ? { response_meta: collected.responseMeta } : {}),
+      screenshots: collected.screenshots,
+      ...(collected.screenshotsDropped > 0 ? { screenshots_dropped: collected.screenshotsDropped } : {}),
+      ...(hookSummary.errors.length > 0 ? { hook_warnings: hookSummary.errors } : {}),
+      ...(call.handoff ? { handoff: call.handoff } : {}),
+      ...(call.deliverables.size ? { deliverables: [...call.deliverables.values()] } : {}),
+    };
+  }
+
+  return createWorkerProtocol('browser', {
+    transport, exit, timers,
+    onCall(request, hooks) {
+      return callContext.run({ ...hooks, deliverables: new Map() }, async () => {
+        if (request.action === 'js' && (typeof request.args.code !== 'string' || !request.args.code.trim())) {
+          throw new BrowserUseError('codex_browser_js 需要提供非空的 code 参数。', { code: ERROR_CODES.INVALID_ARGUMENT });
+        }
+        try {
+          await ensureInitialized(request, hooks.signal);
+          return await (request.action === 'setup' ? handleSetup(request) : handleJs(request, callContext.getStore()));
+        } catch (error) {
+          throw describeBrowserError(error);
+        }
+      });
+    },
+    onTurnEnded: request => adapter?.runTurnEnded(request) ?? { ran: 0, errors: [] },
+    async onShutdown() {
+      await initializing?.catch(() => {});
+      try {
+        await releaseRuntime();
+      } finally {
+        restoreConsole?.();
+      }
+    },
+  });
+}
+
+if (import.meta.main && process.send) startBrowserWorker({ captureMainConsole: true });

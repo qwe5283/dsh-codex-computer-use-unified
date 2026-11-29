@@ -1,0 +1,155 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { apply } from '../src/index.mjs';
+import { ERROR_CODES, UnifiedError } from '../src/shared/errors.mjs';
+
+const makeExec = (id = 'session-a') => ({
+  agent: { session: { id, turn: 1 } }, signal: new AbortController().signal, callId: 'call-1', name: 'codex_computer_read',
+});
+
+function fixture({ computerCall } = {}) {
+  const tools = new Map();
+  const events = new Map();
+  const effects = [];
+  const computerPool = {
+    calls: 0, stops: [], releases: [], ended: [], disposed: 0,
+    async call(...args) { this.calls += 1; if (computerCall) return computerCall(...args); return { windows: [] }; },
+    getStatus: () => ({ running: false, owner: null }),
+    async stopSession(id) { this.stops.push(id); return true; },
+    async endTurn(id, turn) { this.ended.push([id, turn]); return { ran: 0, errors: [] }; },
+    async release(id, turn) { this.releases.push([id, turn]); return true; },
+    async dispose() { this.disposed += 1; },
+  };
+  const browserPool = {
+    calls: [], stops: [], ended: [], disposed: 0,
+    async call(...args) { this.calls.push(args); return { ok: true, screenshots: [] }; },
+    getSessionStatus: id => ({ running: false, sessionId: id }),
+    async stopSession(id) { this.stops.push(id); return true; },
+    async endTurn(id, turn) { this.ended.push([id, turn]); return { ran: 0, errors: [] }; },
+    async dispose() { this.disposed += 1; },
+  };
+  const approveApp = async () => true;
+  approveApp.clear = () => {};
+  const approveBrowserAccess = async () => ({ allowed: true });
+  approveBrowserAccess.clearTurn = () => {};
+  approveBrowserAccess.clearSession = () => {};
+  const ctx = {
+    baseDir: 'D:\\cxu-lifecycle-test', tools: { get: name => tools.get(name), register: tool => tools.set(tool.name, tool) },
+    on: (event, callback) => events.set(event, callback), effect: callback => effects.push(callback),
+    get: () => undefined, sandboxPolicy: { resolve: () => ({ mode: 'danger-full-access' }) },
+    attachments: { saveImages: async () => [] },
+  };
+  const runtime = apply(ctx, { __test: { computerPool, browserPool, approveApp, approveBrowserAccess, handleElicitation: async () => ({ action: 'cancel' }) } });
+  return { runtime, tools, events, effects, computerPool, browserPool };
+}
+
+const turn = (events, id, type, number) => events.get('session/event')({ id }, { type, data: { turn: number } });
+
+test('native stop locks every computer call including status until the next turn, while stop stays available', async () => {
+  const nativeStop = () => { throw new UnifiedError('Computer Use has been stopped for this turn.', { code: ERROR_CODES.CODEX_COMPUTER_USE_STOPPED }); };
+  const { tools, events, runtime, computerPool } = fixture({ computerCall: nativeStop });
+  turn(events, 'session-a', 'turn/start', 1);
+  const read = tools.get('codex_computer_read');
+  await assert.rejects(() => read.execute({ action: 'list_windows' }, makeExec()), error => {
+    assert.equal(error.code, ERROR_CODES.CODEX_COMPUTER_USE_STOPPED);
+    assert.match(error.message, /勿在本轮重新观察/);
+    return true;
+  });
+  assert.equal(computerPool.calls, 1);
+  assert(computerPool.stops.includes('session-a'));
+  await assert.rejects(() => read.execute({ action: 'status' }, makeExec()), error => error.code === ERROR_CODES.CODEX_COMPUTER_USE_STOPPED);
+  await assert.rejects(() => read.execute({ action: 'list_windows' }, makeExec()), error => error.code === ERROR_CODES.CODEX_COMPUTER_USE_STOPPED);
+  assert.equal(computerPool.calls, 1);
+  assert.equal((await read.execute({ action: 'stop' }, makeExec())).stopped, true);
+
+  turn(events, 'session-a', 'turn/end', 1);
+  turn(events, 'session-a', 'turn/start', 2);
+  assert.equal(runtime.lifecycle.isComputerStopped('session-a', 'turn-1'), false);
+  await assert.rejects(() => read.execute({ action: 'list_windows' }, makeExec()), error => error.code === ERROR_CODES.CODEX_COMPUTER_USE_STOPPED);
+  assert.equal(computerPool.calls, 2);
+});
+
+test('late native stop from an old turn cannot lock the new turn', () => {
+  const { runtime, events } = fixture();
+  turn(events, 's', 'turn/start', 1);
+  turn(events, 's', 'turn/start', 2);
+  assert.equal(runtime.lifecycle.lockComputerTurn('s', 'turn-1'), false);
+  assert.equal(runtime.lifecycle.isComputerStopped('s', 'turn-2'), false);
+  assert.equal(runtime.lifecycle.lockComputerTurn('s', 'turn-2'), true);
+});
+
+test('turn/end cleans both pools and agent idle releases only the current session and turn', async () => {
+  const { events, runtime, computerPool, browserPool } = fixture();
+  turn(events, 'a', 'turn/start', 3);
+  turn(events, 'b', 'turn/start', 4);
+  events.get('agent/status')({ agent: { session: { id: 'missing' } }, status: 'idle' });
+  events.get('agent/status')({ agent: { session: { id: 'a' } }, status: 'idle' });
+  await runtime.lifecycle.flush();
+  assert.deepEqual(computerPool.releases, [['a', 'turn-3']]);
+
+  turn(events, 'a', 'turn/start', 5);
+  events.get('agent/status')({ agent: { session: { id: 'a' } }, status: 'idle' });
+  await runtime.lifecycle.flush();
+  assert.deepEqual(computerPool.releases.at(-1), ['a', 'turn-5']);
+  assert(!computerPool.releases.some(([id]) => id === 'b'));
+
+  turn(events, 'a', 'turn/end', 5);
+  await runtime.lifecycle.flush();
+  assert(computerPool.ended.some(entry => entry[0] === 'a' && entry[1] === 'turn-5'));
+  assert(browserPool.ended.some(entry => entry[0] === 'a' && entry[1] === 'turn-5'));
+  assert(!browserPool.ended.some(entry => entry[0] === 'b'));
+});
+
+test('late turn/end cannot release a newer announced turn; fallback turn still uses its tracked id', async () => {
+  const { events, runtime, computerPool, browserPool } = fixture();
+  turn(events, 'a', 'turn/start', 1);
+  turn(events, 'a', 'turn/start', 2);
+  turn(events, 'a', 'turn/end', 1);
+  await runtime.lifecycle.flush();
+  assert.equal(runtime.lifecycle.activeTurns.get('a'), 'turn-2');
+  assert(!computerPool.ended.some(entry => entry[0] === 'a' && entry[1] === 'turn-2'));
+  assert(browserPool.ended.some(entry => entry[0] === 'a' && entry[1] === 'turn-1'));
+
+  runtime.lifecycle.resolveTurnId('fallback', {});
+  turn(events, 'fallback', 'turn/end', 99);
+  await runtime.lifecycle.flush();
+  assert(browserPool.ended.some(entry => entry[0] === 'fallback' && entry[1] === 'turn-0'));
+});
+
+test('browser stop preserves the shared turn, permits same-turn setup, and leaves computer idle release intact', async () => {
+  const { runtime, tools, events, computerPool, browserPool } = fixture();
+  turn(events, 'a', 'turn/start', 4);
+  await runtime.lifecycle.stopBrowserSession('a', 'explicit stop');
+  assert.equal(runtime.lifecycle.activeTurns.get('a'), 'turn-4');
+  assert.equal(browserPool.ended.length, 0);
+  assert.deepEqual(browserPool.stops, ['a']);
+
+  await tools.get('codex_browser_setup').execute({}, makeExec('a'));
+  assert.equal(browserPool.calls.length, 1);
+  assert.equal(browserPool.calls[0][0], 'a');
+  assert.equal(browserPool.calls[0][1], 'setup');
+  assert.equal(browserPool.calls[0][3].turnId, 'turn-4');
+  events.get('agent/status')({ agent: { session: { id: 'a' } }, status: 'idle' });
+  await runtime.lifecycle.flush();
+  assert.deepEqual(computerPool.releases, [['a', 'turn-4']]);
+});
+
+test('agent and session disposal stop both runtimes without touching other sessions', async () => {
+  const { events, runtime, computerPool, browserPool } = fixture();
+  events.get('agent/disposed')({ agent: { session: { id: 'agent-gone' } } });
+  events.get('session/disposed')({ id: 'session-gone' });
+  await runtime.lifecycle.flush();
+  assert(computerPool.stops.includes('agent-gone') && computerPool.stops.includes('session-gone'));
+  assert(browserPool.stops.includes('agent-gone') && browserPool.stops.includes('session-gone'));
+  assert(!computerPool.stops.includes('other'));
+});
+
+test('ctx.effect aborts execution and disposes both pools exactly once', async () => {
+  const { effects, runtime, computerPool, browserPool } = fixture();
+  assert.equal(effects.length, 1);
+  await effects[0]()();
+  await effects[0]()();
+  assert.equal(runtime.lifecycle.disposal.signal.aborted, true);
+  assert.equal(computerPool.disposed, 1);
+  assert.equal(browserPool.disposed, 1);
+});

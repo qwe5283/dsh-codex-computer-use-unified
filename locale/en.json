@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Codex computer & browser use",
+    "description": "A community plugin that reuses the locally installed Codex runtime for desktop and browser control in DeepSeek Harness on Windows. This plugin is unofficial and unaffiliated with OpenAI or DeepSeek."
+  }
+}

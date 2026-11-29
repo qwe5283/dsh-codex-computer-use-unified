@@ -1,0 +1,93 @@
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { resolveConfig } from './config.mjs';
+import { BrowserAccessBroker } from './browser/access-broker.mjs';
+import { createBrowserAccessApprover, createElicitationHandler } from './browser/elicitation.mjs';
+import { createAppApprover } from './computer/app-consent.mjs';
+import { validateWorkerCodexHome } from './computer/overlay-config.mjs';
+import { PerSessionPool, SingleOwnerPool } from './shared/pools.mjs';
+import { createLogger } from './shared/logging.mjs';
+import { detectConflicts } from './host/conflicts.mjs';
+import { createLifecycle } from './host/lifecycle.mjs';
+import { registerComputerTools } from './host/tools.computer.mjs';
+import { registerBrowserTools } from './host/tools.browser.mjs';
+import { registerCommands } from './host/commands.mjs';
+
+export const name = 'dsh-codex-computer-use-unified';
+export const inject = ['tools', 'sandboxPolicy', 'attachments'];
+export { storeScreenshots } from './host/screenshots.mjs';
+export { renderComputerResult } from './host/tools.computer.mjs';
+export { renderBrowserResult } from './host/tools.browser.mjs';
+
+const pathValue = value => typeof value === 'string' && value.trim() ? value : null;
+function servicePath(ctx, key) {
+  try { return pathValue(ctx?.get?.(key)); } catch { return null; }
+}
+function ownPath(ctx, key) {
+  try { return Object.hasOwn(ctx, key) ? pathValue(ctx[key]) : null; } catch { return null; }
+}
+
+function pluginDataDirectory(ctx, rawConfig) {
+  const explicit = pathValue(rawConfig.__dataDir);
+  const dataDir = explicit ?? servicePath(ctx, 'dataDir');
+  const serviceBase = dataDir ? null : servicePath(ctx, 'baseDir');
+  const ownData = explicit || dataDir || serviceBase ? null : ownPath(ctx, 'dataDir');
+  const ownBase = explicit || dataDir || serviceBase || ownData ? null : ownPath(ctx, 'baseDir');
+  const candidate = dataDir
+    ?? (serviceBase ? join(serviceBase, 'data', name) : null)
+    ?? ownData
+    ?? (ownBase ? join(ownBase, 'data', name) : null)
+    ?? join(process.env.LOCALAPPDATA || tmpdir(), name);
+  const directory = resolve(candidate);
+  validateWorkerCodexHome(join(directory, 'computer-home-validation'), { allowedRoot: directory });
+  return directory;
+}
+
+export function createUnifiedPlugin(ctx, rawConfig = {}, injected = {}) {
+  const overrides = injected && typeof injected === 'object' ? injected : {};
+  const logger = overrides.logger ?? createLogger(ctx);
+  const config = resolveConfig(rawConfig, { logger });
+  const pluginDataDir = pluginDataDirectory(ctx, rawConfig);
+  const computerPool = overrides.computerPool ?? new SingleOwnerPool({
+    workerPath: fileURLToPath(new URL('./computer/worker.mjs', import.meta.url)),
+    baseEnv: { ...process.env, DSH_CXU_COMPUTER_DATA_ROOT: pluginDataDir },
+    logger,
+  });
+  const browserPool = overrides.browserPool ?? new PerSessionPool({
+    workerPath: fileURLToPath(new URL('./browser/worker.mjs', import.meta.url)),
+    baseEnv: { ...process.env },
+    createBroker: () => new BrowserAccessBroker(),
+    logger,
+  });
+  const approveApp = overrides.approveApp ?? createAppApprover(ctx, config);
+  const approveBrowserAccess = overrides.approveBrowserAccess ?? createBrowserAccessApprover(ctx, config);
+  const handleElicitation = overrides.handleElicitation ?? createElicitationHandler(ctx, config);
+  const conflicts = detectConflicts(ctx, { ownedTools: overrides.ownedTools });
+  const lifecycle = createLifecycle(ctx, { computerPool, browserPool, approveApp, approveBrowserAccess, logger });
+  const runtime = {
+    ctx, config, logger, pluginDataDir, computerPool, browserPool,
+    approveApp, approveBrowserAccess, handleElicitation, lifecycle, conflicts,
+    inspectBrowserEnvironment: overrides.inspectBrowserEnvironment,
+  };
+
+  const registered = [];
+  for (const side of ['computer', 'browser']) {
+    if (conflicts[side].blocked) logger.error(conflicts[side].message);
+  }
+  for (const note of conflicts.coexistenceNotes) logger.info(note);
+  if (!conflicts.computer.blocked) registered.push(...registerComputerTools(ctx, runtime));
+  if (!conflicts.browser.blocked) registered.push(...registerBrowserTools(ctx, runtime));
+  registerCommands(ctx, runtime);
+
+  ctx.on?.('tools/change', () => {
+    const late = detectConflicts(ctx, { ownedTools: new Set(registered.map(tool => tool.name)) });
+    if (late.computer.blocked && !conflicts.computer.blocked) logger.warn(`晚到电脑工具冲突：${late.computer.message}`);
+    if (late.browser.blocked && !conflicts.browser.blocked) logger.warn(`晚到浏览器工具冲突：${late.browser.message}`);
+  });
+  return { ...runtime, tools: registered };
+}
+
+export function apply(ctx, rawConfig = {}) {
+  return createUnifiedPlugin(ctx, rawConfig, rawConfig?.__test ?? {});
+}

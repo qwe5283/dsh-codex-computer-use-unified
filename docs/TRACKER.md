@@ -6,10 +6,10 @@
 
 | 项 | 值 |
 |---|---|
-| 当前阶段 | **P0 已全部完成（P0-G 通过，三份契约已冻结）→ 准备进入 P1 · 骨架与运行时迁移** |
-| 下一步 | 启动 P1 并行工作包：WP-1（`P1-01..05`、`P1-08..11`）、WP-2（`P1-06` 电脑运行时迁移）、WP-3（`P1-07` 浏览器运行时迁移）；先落地 WP-1 骨架与 `shared/*` 契约导出，再并行迁移 WP-2 / WP-3 |
+| 当前阶段 | **P1 已全部完成（P1-G 通过）→ 准备进入 P2 · 设计系统与电脑使用活动行（WP-4）** |
+| 下一步 | 启动 P2（`P2-01..06`：`tokens.css`、基础原语、自绘雪碧图与本机资源开关、`activity-map` + locale、`ActivityRow` 三态、overlay 跟随）及 `P2-G` 视觉核对；同时可结合 `S7-static-spec.md` 同步搭建 WP-6 视觉测试脚手架 |
 | 阻塞 | 无 |
-| 最后更新 | 2026-11-28 · lead |
+| 最后更新 | 2026-11-29 · lead |
 
 ## 更新规则
 
@@ -44,18 +44,18 @@
 
 ## P1 · 骨架与运行时迁移（WP-1/2/3）
 
-- [ ] **P1-01** `package.json`（`files` 含 `lib/`、`os:["win32"]`、engines、`dsh.bundle`、`dsh.client`）+ `cordis.patch.yml`（显式默认 config）
-- [ ] **P1-02** `src/config.mjs`：`computer.*`/`browser.*` 命名空间、旧键别名、范围校验、`appearance`、`assets.useLocalCodexAssets`
-- [ ] **P1-03** `shared/ipc.mjs` + `shared/pools.mjs`（PerSessionPool ≤8 / SingleOwnerPool），按 `contracts/ipc.md` 实现
-- [ ] **P1-04** `shared/discovery.mjs`：Codex 包、`cua_node`、`@oai/*`、`codex.exe` 发现与版本指纹
-- [ ] **P1-05** `shared/approval.mjs`（confirm 任何模式都确认）+ 迁移 images / errors / frame-codec，新增 logging
-- [ ] **P1-06** computer 运行时迁移（worker / controller / app-consent / sky-loader）+ B 的测试
-- [ ] **P1-07** browser 运行时迁移（worker / node-repl-adapter / repl-eval / browser-cua / access-broker / elicitation / config-store）+ A 的测试；补 `markDeliverable`/`markHandoff` 装饰
-- [ ] **P1-08** Host 层：6 个工具、`/codex-computer-use` 与 `/codex-browser-use` 命令、生命周期钩子
-- [ ] **P1-09** 与 A/B/C 同时安装的冲突检测（fail-closed + 迁移提示）
-- [ ] **P1-10** `scripts/check.mjs` + `bin/cli.mjs doctor`
-- [ ] **P1-11** Client 构建链路：`client/src` → esbuild → `lib/client.js`，空壳注册后在 GUI 中成功加载
-- [ ] **P1-G** 验收：`npm run check`、`npm test` 全绿（A 27 + B 36 个用例）；在 DSH 中真实调用两个只读工具成功
+- [x] **P1-01** `package.json`（`files` 含 `lib/`、`os:["win32"]`、engines、`dsh.bundle`、`dsh.client`）+ `cordis.patch.yml`（显式默认 config） · 证据：[package.json](../package.json)、[cordis.patch.yml](../cordis.patch.yml)、[icon.svg](../icon.svg)、`locale/{en,zh}.json`；零运行时 `dependencies`，`esbuild 0.25.12` 已安装
+- [x] **P1-02** `src/config.mjs`：`computer.*`/`browser.*` 命名空间、旧键别名、范围校验、`appearance`、`assets.useLocalCodexAssets` · 证据：[config.mjs](../src/config.mjs)、[config.test.mjs](../test/config.test.mjs)（6/6 通过，含 D11 回填夹紧 warn、显式新键校验与图像上限校验）
+- [x] **P1-03** `shared/ipc.mjs` + `shared/pools.mjs`（PerSessionPool ≤8 / SingleOwnerPool），按 `contracts/ipc.md` 实现 · 证据：[ipc.mjs](../src/shared/ipc.mjs)、[pools.mjs](../src/shared/pools.mjs)、[ipc.test.mjs](../test/ipc.test.mjs)（19/19 通过，覆盖 `ipc.md §9.1–§9.12` 全清单）
+- [x] **P1-04** `shared/discovery.mjs`：Codex 包、`cua_node`、`@oai/*`、`codex.exe` 发现与版本指纹 · 证据：[discovery.mjs](../src/shared/discovery.mjs)、[discovery.test.mjs](../test/discovery.test.mjs)（4/4 通过，动态发现四包与 CLI 优先级、不触碰 `~/.codex`）
+- [x] **P1-05** `shared/approval.mjs`（confirm 任何模式都确认）+ 迁移 images / errors / frame-codec，新增 logging · 证据：[approval.mjs](../src/shared/approval.mjs)、`src/shared/{images,errors,frame-codec,ids,logging}.mjs`、[shared-approval.test.mjs](../test/shared-approval.test.mjs)（7/7 通过）、[frame-codec.test.mjs](../test/frame-codec.test.mjs)（4/4 通过）；Wave 1 合计 40/40 通过且全量 `node --check` 通过
+- [x] **P1-06** computer 运行时迁移（worker / controller / app-consent / sky-loader）+ B 的测试 · 证据：`src/computer/{controller,app-consent,overlay-config,sky-loader,worker}.mjs`、`test/computer-*.test.mjs`（**56/56 通过**，覆盖原插件 B 全部 controller/approval/runtime/worker 场景，含真实 `fork` 离线集成测试与私有 `CODEX_HOME` 强制校验）
+- [x] **P1-07** browser 运行时迁移（worker / node-repl-adapter / repl-eval / browser-cua / access-broker / elicitation / config-store）+ A 的测试；补 `markDeliverable`/`markHandoff` 装饰 · 证据：`src/browser/{access-broker,browser-cua,config-store,elicitation,node-repl-adapter,repl-eval,worker}.mjs`、`test/browser-*.test.mjs`（**34/34 通过**，含 2 项 `@oai/browser-desktop 0.1.1` 空 backend 真实 Ed25519 直嵌测试；`approvals_reviewer: 'user'` 严格按 `ipc.md §3.1` 与原生 `RJ(e)` 核实结果仅限真实人工决定）
+- [x] **P1-08** Host 层：6 个工具、`/codex-computer-use` 与 `/codex-browser-use` 命令、生命周期钩子 · 证据：[src/index.mjs](../src/index.mjs)、`src/host/{tools.computer,tools.browser,commands,lifecycle,screenshots,status}.mjs`、[host-tools.test.mjs](../test/host-tools.test.mjs)、[host-lifecycle.test.mjs](../test/host-lifecycle.test.mjs)（`test/host-*.test.mjs` **21/21 通过**，含 `CardMetaV1` 投影、截图保存剥离、`confirm:true` 强确认、`stopBrowserSession` 保留共享轮次与原生停止锁）
+- [x] **P1-09** 与 A/B/C 同时安装的冲突检测（fail-closed + 迁移提示） · 证据：[conflicts.mjs](../src/host/conflicts.mjs)、[host-conflicts.test.mjs](../test/host-conflicts.test.mjs)（A/B 工具或旧 bundle 冲突 fail-closed + 迁移命令提示、单侧隔离、`dsh-sidebar-control`/`builtin_browser` 安全共存）
+- [x] **P1-10** `scripts/check.mjs` + `bin/cli.mjs doctor` · 证据：[check.mjs](../scripts/check.mjs)（`npm run check` exit 0）、[cli.mjs](../bin/cli.mjs)（`node bin/cli.mjs doctor` exit 0，Browser 空 backend 探针 `ok:true`/`approvedCount:1`、Computer 临时私有 `CODEX_HOME` 只读 `status`+`list_windows` `ok:true`/4 窗口、临时目录零残留）
+- [x] **P1-11** Client 构建链路：`client/src` → esbuild → `lib/client.js`，空壳注册后在 GUI 中成功加载 · 证据：[build-client.mjs](../scripts/build-client.mjs)、[client/src/index.tsx](../client/src/index.tsx)、[lib/client.js](../lib/client.js)（1188 B）、[client-build.test.mjs](../test/client-build.test.mjs)（2/2 通过）；`web` profile GUI 控制台实证 `[cxu] client shell mounted` 零报错，见 [validation.md §P1-11](validation.md#p1-11client-构建链路与-gui-空壳加载)
+- [x] **P1-G** 验收：`npm run check`、`npm test` 全绿（A 27 + B 36 个用例）；在 DSH 中真实调用两个只读工具成功 · 证据：`npm run check` exit 0、`npm test` **154/154 通过**、`node bin/cli.mjs doctor` 双只读探针 exit 0；DSH `web` profile 会话 `session-b150ef2e-b057-4551-976f-345336a76f24` 实测 `codex_computer_read(status)`（seq 23→24）与 `codex_browser_status({})`（seq 25→26）成功并落盘 `meta.cxu`，截图 [p1-g-readonly-tools.png](validation-assets/p1-g-readonly-tools.png)，详见 [validation.md §P1-G](validation.md#p1-gp1-骨架与运行时迁移验收)
 
 ## P2 · 设计系统与电脑使用活动行（WP-4）
 
@@ -155,3 +155,4 @@
 | 2026-11-28 | lead + spike-overlay + 用户 | 用户完成 U1（P0-S6/S6b 全闭环，审计 `261–264`/`287–288`）；S4 部分通过（私有 `CODEX_HOME` 发现/只读/授权/优雅关闭通，只读路径未触发 status pill → 新增 P0-S4b）；编写 S7 采集剧本并建立 `golden/`；停止临时 3080 web 服务并确认桌面无残留 helper | 可立即在 Codex Desktop 执行 S7；随后视用户确认跑 S4b |
 | 2026-11-28 | lead + 用户 | 确认 D13（选项 A：所有授权/确认卡统一复用 DSH 原生 `conversation.approval.card`）；同步 PLAN P4/§8、TRACKER（新增 P0-S6c、合并 P4-02）与精简 S7 剧本 | 下一步：web-only 验证 P0-S6c；待用户 S7 与 S4b 授权 |
 | 2026-11-28 | lead + spike-s6c / spike-s4b / spike-s7-static | 确认 D14（S7 改静态推演）；S6c（原生提权卡复用）、S4b（`activate_window` 触发 `CodexComputerUseCursorOverlay` 中文化/改配/退化）、S7（449 行静态开发规格 + 37 条断言 + 4 项关键像素校正）全部通过；P0-G 评审通过并正式冻结 `ipc.md`、`livefeed.md`、`card-meta.md` v1 | **P0 全面收官**；下一步进入 P1 骨架与双运行时迁移 |
+| 2026-11-29 | lead + wp1-core / wp1-client-shell / wp2-computer-finish / wp3-browser-verify / wp1-host-impl | 完成 P1 全部 12 项（`P1-01..11` + `P1-G`）：骨架/配置/共享 IPC 与池/发现/审批、双运行时迁移（补齐 `markDeliverable`/`markHandoff` 与 `approvals_reviewer` 原生 `RJ(e)` 核实裁定）、Host 6 工具+2 命令+A/B/C 冲突检测+`check`/`doctor`、esbuild Client 空壳；修复审阅 5 项细节及 `web` profile 实机挂载暴露的 Cordis 严格 Proxy `baseDir` 问题；`npm run check` exit 0、`npm test` **154/154 通过**、`doctor` 双探针通过、`web` profile 实测 `[cxu] client shell mounted` 与 `codex_computer_read(status)` + `codex_browser_status({})` 成功并落盘 `meta.cxu` | **P1 全面收官**（`web` profile 已链接统一插件并清理 3080 进程）；下一步进入 **P2 · 设计系统与电脑使用活动行（WP-4）** |

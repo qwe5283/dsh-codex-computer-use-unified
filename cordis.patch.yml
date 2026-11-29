@@ -1,0 +1,26 @@
+- insert:
+    - id: dsh-codex-computer-use-unified
+      name: dsh-codex-computer-use-unified
+      config:
+        computer:
+          timeoutMs: 30000
+          approvalTimeoutMs: 120000
+          skyDir: null
+          codexPath: null
+          allowedApps: []
+          observationTtlMs: 120000
+          overlay:
+            enabled: true
+            accentColor: null
+            locale: null
+        browser:
+          timeoutMs: 60000
+          approvalTimeoutMs: 120000
+          browserDesktopDir: null
+          availableBackends: chrome
+        autoApprove:
+          browserAccess: false
+          apps: false
+        appearance: codex
+        assets:
+          useLocalCodexAssets: false

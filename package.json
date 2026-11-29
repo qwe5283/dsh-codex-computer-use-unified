@@ -1,0 +1,36 @@
+{
+  "name": "dsh-codex-computer-use-unified",
+  "version": "0.1.0",
+  "type": "module",
+  "main": "src/index.mjs",
+  "icon": "./icon.svg",
+  "license": "MIT",
+  "bin": {
+    "dsh-codex-computer-use-unified": "bin/cli.mjs"
+  },
+  "exports": {
+    ".": "./src/index.mjs",
+    "./client": "./lib/client.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg",
+    "./package.json": "./package.json"
+  },
+  "files": ["src", "lib", "bin", "locale/*.json", "assets", "cordis.patch.yml", "icon.svg", "README.md", "LICENSE", "docs/DETAIL.md", "docs/third-party-notices.md"],
+  "scripts": {
+    "build:client": "node scripts/build-client.mjs",
+    "check": "node scripts/check.mjs",
+    "test": "node --test test/*.test.mjs",
+    "doctor": "node bin/cli.mjs doctor"
+  },
+  "engines": { "node": ">=24.9.0", "dsh": ">=0.2.2-rc.5 <0.3.0" },
+  "os": ["win32"],
+  "dsh": {
+    "bundle": { "patch": "./cordis.patch.yml" },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": ["@deepseek-ai/dsh-client-ui-tool", "@deepseek-ai/dsh-client-ui-approval"]
+    }
+  },
+  "devDependencies": { "esbuild": "^0.25.0" }
+}

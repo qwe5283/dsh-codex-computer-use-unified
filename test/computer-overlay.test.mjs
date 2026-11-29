@@ -1,0 +1,129 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtemp, mkdir, open, readFile, readdir, symlink, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { buildOverlayConfig, isForbiddenCodexHome, validateWorkerCodexHome, writeOverlayConfig } from '../src/computer/overlay-config.mjs';
+import { ERROR_CODES } from '../src/shared/errors.mjs';
+
+async function setup(t) {
+  const root = await mkdtemp(join(tmpdir(), 'cxu-overlay-'), { disposable: true });
+  return root;
+}
+
+async function fixture(t) {
+  const { mkdtempDisposable } = await import('node:fs/promises');
+  const temporary = await mkdtempDisposable(join(tmpdir(), 'cxu-overlay-'));
+  t.after(() => temporary.remove());
+  const homeDir = join(temporary.path, 'user');
+  const allowedRoot = join(temporary.path, 'plugin-data');
+  const codexHome = join(allowedRoot, 'codex-home');
+  const directory = join(codexHome, 'computer-use');
+  return { temporary, homeDir, allowedRoot, codexHome, directory, path: join(directory, 'config.json') };
+}
+
+const invalid = { code: ERROR_CODES.INVALID_ARGUMENT };
+
+test('用户默认目录按规范化路径和大小写禁止，保留同前缀的其他目录', async t => {
+  const { homeDir, allowedRoot, codexHome } = await fixture(t);
+  for (const forbidden of [join(homeDir, '.codex'), join(homeDir, '.CODEX', 'cache'),
+    `${homeDir}/temp/../.CoDeX`, '~/.codex', '~/.codex/cache']) {
+    assert(isForbiddenCodexHome(forbidden, { homeDir }));
+    assert.throws(() => validateWorkerCodexHome(forbidden, { homeDir }), invalid);
+  }
+  assert(!isForbiddenCodexHome(join(homeDir, '.codex-backup'), { homeDir }));
+  assert(!isForbiddenCodexHome(codexHome, { homeDir }));
+  assert.equal(validateWorkerCodexHome(codexHome, { allowedRoot, homeDir }), codexHome);
+  assert.equal(validateWorkerCodexHome(codexHome, { homeDir }), codexHome);
+  for (const path of ['', undefined, 'relative/path', allowedRoot, `${allowedRoot}-sibling/private`]) {
+    assert.throws(() => validateWorkerCodexHome(path, { allowedRoot, homeDir }), invalid);
+  }
+});
+
+test('拒绝转向根目录外的 junction、symlink 和不可用 Windows 路径别名', async t => {
+  const { temporary, allowedRoot, homeDir, codexHome } = await fixture(t);
+  const outside = join(temporary.path, 'outside');
+  await mkdir(allowedRoot);
+  await mkdir(outside);
+  await symlink(outside, codexHome, 'junction');
+  assert.throws(() => validateWorkerCodexHome(codexHome, { allowedRoot, homeDir }), invalid);
+  const warnings = [];
+  assert.equal(await writeOverlayConfig(codexHome, undefined, { allowedRoot, homeDir, logger: { warn: text => warnings.push(text) } }), null);
+  assert.equal(warnings.length, 1);
+  assert.deepEqual(await readdir(outside), []);
+  if (process.platform === 'win32') {
+    for (const path of [`${homeDir}\\.codex.`, `${codexHome}:stream`, `\\\\?\\${codexHome}`]) {
+      assert.throws(() => validateWorkerCodexHome(path, { homeDir }), invalid);
+    }
+  }
+});
+
+test('默认中文与英文配置遵循原生分段文案及强调色契约', () => {
+  const defaults = buildOverlayConfig();
+  assert.deepEqual(defaults, { accentColor: '#339cff', direction: 'ltr', locale: 'zh-CN',
+    strings: { usingComputer: '正在使用你的电脑', escToCancel: '按 Esc 取消' } });
+  assert.equal(`${defaults.strings.usingComputer}. ${defaults.strings.escToCancel}`, '正在使用你的电脑. 按 Esc 取消');
+  assert.deepEqual(buildOverlayConfig({ locale: 'en-US', accentColor: '#7c3aed', direction: 'rtl' }), {
+    accentColor: '#7c3aed', direction: 'rtl', locale: 'en-US',
+    strings: { usingComputer: 'Codex is using your computer', escToCancel: 'Esc to cancel' },
+  });
+  assert.deepEqual(buildOverlayConfig({ locale: 'ZH-tw', strings: { usingComputer: '正在使用你的電腦' } }).strings,
+    { usingComputer: '正在使用你的電腦', escToCancel: '按 Esc 取消' });
+  for (const options of [{ locale: 'bad_locale' }, { locale: ['zh-CN'] }, { accentColor: 'blue' }, { direction: 'up' },
+    { strings: [] }, { strings: { usingComputer: '' } }]) assert.throws(() => buildOverlayConfig(options), invalid);
+});
+
+test('同目录 rename 原子覆盖配置；Windows 占用时保留旧文件并清理临时文件', async t => {
+  const f = await fixture(t);
+  const warnings = [];
+  const options = { ...f, logger: { warn: text => warnings.push(text) } };
+  assert.equal(await writeOverlayConfig(f.codexHome, {}, options), f.path);
+  assert.deepEqual(JSON.parse(await readFile(f.path, 'utf8')), buildOverlayConfig());
+  const replacement = { locale: 'en-US', accentColor: '#7c3aed' };
+  assert.equal(await writeOverlayConfig(f.codexHome, replacement, options), f.path);
+  const previous = await readFile(f.path, 'utf8');
+  assert.deepEqual(JSON.parse(previous), buildOverlayConfig(replacement));
+  assert.deepEqual(await readdir(f.directory), ['config.json']);
+  assert.deepEqual(warnings, []);
+
+  if (process.platform === 'win32') {
+    const occupied = await open(f.path, 'r');
+    try {
+      assert.equal(await writeOverlayConfig(f.codexHome, { locale: 'zh-CN' }, options), null);
+      assert.equal(await readFile(f.path, 'utf8'), previous);
+      assert.deepEqual(await readdir(f.directory), ['config.json']);
+      assert.equal(warnings.length, 1);
+      assert.match(warnings[0], /无法写入/);
+    } finally { await occupied.close(); }
+  }
+});
+
+test('损坏或字段缺失的旧配置记 warn 并重写有效配置', async t => {
+  const f = await fixture(t);
+  const warnings = [];
+  const logger = { warn: text => warnings.push(text) };
+  await mkdir(f.directory, { recursive: true });
+  for (const damage of ['{bad', '{}', JSON.stringify({ ...buildOverlayConfig(), direction: 'up' })]) {
+    await writeFile(f.path, damage);
+    assert.equal(await writeOverlayConfig(f.codexHome, { locale: 'en' }, { ...f, logger }), f.path);
+    assert.deepEqual(JSON.parse(await readFile(f.path, 'utf8')), buildOverlayConfig({ locale: 'en' }));
+  }
+  assert.equal(warnings.length, 3);
+  assert(warnings.every(message => /损坏/.test(message)));
+});
+
+test('不安全的 CODEX_HOME 和写入失败都只记 warn，已有配置仍可使用', async t => {
+  const f = await fixture(t);
+  const warnings = [];
+  const options = { ...f, logger: { warn: text => warnings.push(text) } };
+  assert.equal(await writeOverlayConfig(join(f.homeDir, '.CODEX'), {}, options), null);
+  assert.deepEqual(await readdir(f.temporary.path), []);
+  assert.equal(await writeOverlayConfig(f.codexHome, {}, options), f.path);
+  assert.equal(await writeOverlayConfig(f.codexHome, { accentColor: 'invalid' }, options), null);
+  assert.deepEqual(JSON.parse(await readFile(f.path, 'utf8')), buildOverlayConfig());
+  const blocked = join(f.allowedRoot, 'blocked');
+  await mkdir(join(blocked, 'computer-use', 'config.json'), { recursive: true });
+  assert.equal(await writeOverlayConfig(blocked, {}, options), null);
+  assert.equal(warnings.length, 3);
+  assert.deepEqual(await readdir(join(blocked, 'computer-use')), ['config.json']);
+});
