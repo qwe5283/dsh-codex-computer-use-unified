@@ -14,11 +14,17 @@ function cursorMeta(cursor) {
   return { x: cursor.x, y: cursor.y, width: cursor.width, height: cursor.height };
 }
 
-function actionDetail(args = {}) {
-  if (args.action === 'scroll') {
+function actionDetail(action, args) {
+  if (action === 'scroll') {
+    const direction = typeof args.direction === 'string' ? args.direction.trim().toLowerCase() : undefined;
+    if (['up', 'down', 'left', 'right'].includes(direction)) return direction;
     const x = finite(args.scroll_x) ? args.scroll_x : 0;
     const y = finite(args.scroll_y) ? args.scroll_y : 0;
-    if (x || y) return `${x < 0 ? 'left' : x > 0 ? 'right' : ''}${x && y ? ' ' : ''}${y < 0 ? 'up' : y > 0 ? 'down' : ''}`;
+    if (x || y) {
+      if (Math.abs(y) >= Math.abs(x)) return y < 0 ? 'up' : 'down';
+      return x < 0 ? 'left' : 'right';
+    }
+    return undefined;
   }
   return short(args.text ?? args.key ?? args.secondary_action ?? args.value);
 }
@@ -27,7 +33,7 @@ export function buildCardMeta({ surface, action, args = {}, value = {} }) {
   if (!['computer', 'browser'].includes(surface)) throw new TypeError('Invalid card surface');
   const handoff = surface === 'browser' ? value?.handoff : null;
   const app = surface === 'computer' ? short(value?.window?.app ?? args?.app) : undefined;
-  const detail = short(handoff?.detail) ?? actionDetail(args);
+  const detail = short(handoff?.detail) ?? actionDetail(action || args.action, args);
   const frameRef = buildFrameRef(value?.screenshots);
   const cursor = cursorMeta(value?.cursor);
   const reason = ['authentication', 'captcha', 'other'].includes(handoff?.reason) ? handoff.reason : 'other';

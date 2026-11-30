@@ -3,7 +3,11 @@ import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, open, readFile, readdir, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { buildOverlayConfig, isForbiddenCodexHome, validateWorkerCodexHome, writeOverlayConfig } from '../src/computer/overlay-config.mjs';
+import {
+  buildOverlayConfig, deriveTextDirection, isForbiddenCodexHome, resolveEffectiveOverlay, validateWorkerCodexHome, writeOverlayConfig,
+} from '../src/computer/overlay-config.mjs';
+import { resolveConfig } from '../src/config.mjs';
+import { computerHomeFor } from '../src/host/tools.computer.mjs';
 import { ERROR_CODES } from '../src/shared/errors.mjs';
 
 async function setup(t) {
@@ -126,4 +130,63 @@ test('不安全的 CODEX_HOME 和写入失败都只记 warn，已有配置仍可
   assert.equal(await writeOverlayConfig(blocked, {}, options), null);
   assert.equal(warnings.length, 3);
   assert.deepEqual(await readdir(join(blocked, 'computer-use')), ['config.json']);
+});
+
+test('overlay 按完整语言推导中英与阿语和希伯来语方向，非法语言回退 ltr', () => {
+  for (const locale of ['zh-CN', 'en-US', '@invalid', 'ar-!', '', null]) assert.equal(deriveTextDirection(locale), 'ltr');
+  for (const locale of ['ar-SA', 'he-IL', 'ar_SA', 'he_IL']) assert.equal(deriveTextDirection(locale), 'rtl');
+  assert.equal(buildOverlayConfig({ locale: 'ar-SA' }).direction, 'rtl');
+  assert.equal(buildOverlayConfig({ locale: 'he-IL' }).direction, 'rtl');
+  assert.equal(buildOverlayConfig({ accentColor: ' #F1A2B3\n' }).accentColor, '#f1a2b3');
+});
+
+test('有效 overlay 跟随 Host UI，显式覆盖优先，保留完整 locale 并按基础语言选择文案', () => {
+  const codex = resolveConfig();
+  const host = resolveConfig({ appearance: 'host' });
+  const uiState = { locale: 'ZH-cn', hostAccentColor: '#A1B2C3' };
+  assert.deepEqual(resolveEffectiveOverlay(codex, uiState), { enabled: true, ...buildOverlayConfig() });
+  assert.deepEqual(resolveEffectiveOverlay(host, uiState), { enabled: true, ...buildOverlayConfig({ accentColor: '#a1b2c3' }) });
+  assert.deepEqual(resolveEffectiveOverlay(host, { locale: 'ar-sa', hostAccentColor: '#bad\n' }), {
+    enabled: true, ...buildOverlayConfig({ locale: 'ar-SA', direction: 'rtl' }),
+  });
+  for (const hostAccentColor of [null, ' #aabbcc', '#aabbcc\n', '#aabbccdd']) {
+    assert.equal(resolveEffectiveOverlay(host, { hostAccentColor }).accentColor, '#339cff');
+  }
+  const fallback = Intl.DateTimeFormat().resolvedOptions().locale || 'zh-CN';
+  assert.equal(resolveEffectiveOverlay(host, { locale: '@invalid' }).locale, Intl.getCanonicalLocales(fallback)[0]);
+  host.computer.overlay = { enabled: false, accentColor: ' #AB12CD ', locale: 'en-us', direction: 'rtl' };
+  assert.deepEqual(resolveEffectiveOverlay(host, uiState), {
+    enabled: false, ...buildOverlayConfig({ locale: 'en-US', accentColor: '#ab12cd', direction: 'rtl' }),
+  });
+});
+
+test('同目标写入按调用顺序串行，失败后继续，禁用跳过目录和配置写入', async t => {
+  const f = await fixture(t);
+  const warnings = [];
+  const options = { ...f, logger: { warn: text => warnings.push(text) } };
+  assert.equal(await writeOverlayConfig(f.codexHome, { enabled: false }, options), null);
+  assert.deepEqual(await readdir(f.temporary.path), []);
+  const completions = [];
+  const requests = [{ locale: 'zh-CN' }, { accentColor: 'invalid' }, { locale: 'he-IL' }];
+  const results = await Promise.all(requests.map((request, index) => {
+    const home = index === 2 && process.platform === 'win32' ? f.codexHome.toUpperCase() : f.codexHome;
+    return writeOverlayConfig(home, request, options).then(result => { completions.push(index); return result; });
+  }));
+  assert.deepEqual(completions, [0, 1, 2]);
+  assert.deepEqual(results.map(value => value?.toLowerCase() ?? null), [f.path.toLowerCase(), null, f.path.toLowerCase()]);
+  assert.equal(warnings.length, 1);
+  assert.deepEqual(JSON.parse(await readFile(f.path, 'utf8')), buildOverlayConfig({ locale: 'he-IL' }));
+  assert.deepEqual(await readdir(f.directory), ['config.json']);
+  assert.equal(await writeOverlayConfig(f.codexHome, { enabled: false, locale: 'zh' }, options), null);
+  assert.deepEqual(JSON.parse(await readFile(f.path, 'utf8')), buildOverlayConfig({ locale: 'he-IL' }));
+});
+
+test('私有 CODEX_HOME 指纹取有效的开关、强调色、完整 locale 和方向', () => {
+  const config = resolveConfig({ appearance: 'host' });
+  const initial = resolveEffectiveOverlay(config, { locale: 'en-US', hostAccentColor: '#a1b2c3' });
+  const home = overlay => computerHomeFor('plugin-data', overlay);
+  assert.equal(home(initial), home(resolveEffectiveOverlay(config, { locale: 'en-us', hostAccentColor: '#A1B2C3', colorScheme: 'dark' })));
+  for (const override of [{ enabled: false }, { accentColor: '#339cff' }, { locale: 'en-GB' }, { direction: 'rtl' }]) {
+    assert.notEqual(home(initial), home({ ...initial, ...override }));
+  }
 });

@@ -5,7 +5,7 @@ import { resolveConfig } from './config.mjs';
 import { BrowserAccessBroker } from './browser/access-broker.mjs';
 import { createBrowserAccessApprover, createElicitationHandler } from './browser/elicitation.mjs';
 import { createAppApprover } from './computer/app-consent.mjs';
-import { validateWorkerCodexHome } from './computer/overlay-config.mjs';
+import { buildOverlayConfig, validateWorkerCodexHome } from './computer/overlay-config.mjs';
 import { PerSessionPool, SingleOwnerPool } from './shared/pools.mjs';
 import { createLogger } from './shared/logging.mjs';
 import { detectConflicts } from './host/conflicts.mjs';
@@ -13,6 +13,7 @@ import { createLifecycle } from './host/lifecycle.mjs';
 import { registerComputerTools } from './host/tools.computer.mjs';
 import { registerBrowserTools } from './host/tools.browser.mjs';
 import { registerCommands } from './host/commands.mjs';
+import { createUiState, registerUiAssetRoutes } from './host/ui-assets.mjs';
 
 export const name = 'dsh-codex-computer-use-unified';
 export const inject = ['tools', 'sandboxPolicy', 'attachments'];
@@ -47,7 +48,12 @@ function pluginDataDirectory(ctx, rawConfig) {
 export function createUnifiedPlugin(ctx, rawConfig = {}, injected = {}) {
   const overrides = injected && typeof injected === 'object' ? injected : {};
   const logger = overrides.logger ?? createLogger(ctx);
-  const config = resolveConfig(rawConfig, { logger });
+  const rawOverlay = rawConfig?.computer?.overlay;
+  const normalizedConfig = !Array.isArray(rawOverlay) && typeof rawOverlay?.accentColor === 'string'
+    ? { ...rawConfig, computer: { ...rawConfig.computer, overlay: { ...rawOverlay, accentColor: rawOverlay.accentColor.trim() } } }
+    : rawConfig;
+  const config = resolveConfig(normalizedConfig, { logger });
+  if (rawOverlay?.direction != null) config.computer.overlay.direction = buildOverlayConfig({ direction: rawOverlay.direction }).direction;
   const pluginDataDir = pluginDataDirectory(ctx, rawConfig);
   const computerPool = overrides.computerPool ?? new SingleOwnerPool({
     workerPath: fileURLToPath(new URL('./computer/worker.mjs', import.meta.url)),
@@ -68,7 +74,7 @@ export function createUnifiedPlugin(ctx, rawConfig = {}, injected = {}) {
   const runtime = {
     ctx, config, logger, pluginDataDir, computerPool, browserPool,
     approveApp, approveBrowserAccess, handleElicitation, lifecycle, conflicts,
-    inspectBrowserEnvironment: overrides.inspectBrowserEnvironment,
+    uiState: createUiState(), inspectBrowserEnvironment: overrides.inspectBrowserEnvironment,
   };
 
   const registered = [];
@@ -79,6 +85,9 @@ export function createUnifiedPlugin(ctx, rawConfig = {}, injected = {}) {
   if (!conflicts.computer.blocked) registered.push(...registerComputerTools(ctx, runtime));
   if (!conflicts.browser.blocked) registered.push(...registerBrowserTools(ctx, runtime));
   registerCommands(ctx, runtime);
+  ctx.inject?.(['webServer', 'connection'], child => {
+    registerUiAssetRoutes(child, runtime);
+  });
 
   ctx.on?.('tools/change', () => {
     const late = detectConflicts(ctx, { ownedTools: new Set(registered.map(tool => tool.name)) });

@@ -1,10 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises';
+import { mkdtemp, mkdir, readFile, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { apply, storeScreenshots } from '../src/index.mjs';
+import { apply, inject, storeScreenshots } from '../src/index.mjs';
+import { getFixedConfigFingerprint } from '../src/config.mjs';
 
 const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 const JPEG = Buffer.from([0xff, 0xd8, 0xff, 0xd9]);
@@ -49,7 +50,7 @@ function mockPools() {
   return { calls, computerPool, browserPool };
 }
 
-async function fixture(t) {
+async function fixture(t, config = {}) {
   const dataDir = await mkdtemp(join(tmpdir(), 'cxu-host-tools-'));
   t.after(() => rm(dataDir, { recursive: true, force: true }));
   const skyDir = join(dataDir, 'sky');
@@ -98,8 +99,9 @@ async function fixture(t) {
     },
   };
   const runtime = apply(ctx, {
+    ...config,
     __dataDir: dataDir,
-    computer: { skyDir, codexPath },
+    computer: { skyDir, codexPath, ...config.computer },
     __test: {
       ...pools,
       inspectBrowserEnvironment: async () => ({
@@ -202,6 +204,61 @@ test('status tools are read-only and worker configuration is namespaced and priv
   assert.equal(browserCall.options.grantAccess, true);
 });
 
+test('computer calls use the synced UI overlay and rotate the worker fingerprint on locale or host accent changes', async t => {
+  const { tools, computerPool, runtime } = await fixture(t, { appearance: 'host' });
+  const exec = makeExec();
+  const call = async () => {
+    await tools.get('codex_computer_read').execute({ action: 'list_windows' }, exec);
+    const wire = computerPool.calls.at(-1).options.config;
+    const overlay = JSON.parse(await readFile(join(wire.codexHome, 'computer-use', 'config.json'), 'utf8'));
+    return { overlay, fingerprint: getFixedConfigFingerprint('computer', wire) };
+  };
+  runtime.uiState.update({ locale: 'en-US', hostAccentColor: '#F1A2B3' });
+  const first = await call();
+  assert.deepEqual(first.overlay, { locale: 'en-US', direction: 'ltr', accentColor: '#f1a2b3',
+    strings: { usingComputer: 'Codex is using your computer', escToCancel: 'Esc to cancel' } });
+  runtime.uiState.update({ colorScheme: 'dark' });
+  assert.deepEqual(await call(), first);
+  runtime.uiState.update({ locale: 'ar-SA' });
+  const second = await call();
+  assert.notEqual(first.fingerprint, second.fingerprint);
+  assert.deepEqual(second.overlay, { ...first.overlay, locale: 'ar-SA', direction: 'rtl' });
+  runtime.uiState.update({ hostAccentColor: '#A1B2C3' });
+  const third = await call();
+  assert.notEqual(second.fingerprint, third.fingerprint);
+  assert.deepEqual(third.overlay, { ...second.overlay, accentColor: '#a1b2c3' });
+});
+
+test('Host activation applies explicit overlay settings and skips writing disabled native configs', async t => {
+  const configured = await fixture(t, { appearance: 'host', computer: { overlay: {
+    locale: 'en-US', direction: 'rtl', accentColor: ' #AB12CD ',
+  } } });
+  const disabled = await fixture(t, { computer: { overlay: { enabled: false } } });
+  configured.runtime.uiState.update({ locale: 'zh-CN', hostAccentColor: '#aabbcc' });
+  for (const instance of [configured, disabled]) {
+    await instance.tools.get('codex_computer_read').execute({ action: 'list_windows' }, makeExec());
+  }
+  const pathFor = instance => join(instance.computerPool.calls.at(-1).options.config.codexHome, 'computer-use', 'config.json');
+  const config = JSON.parse(await readFile(pathFor(configured), 'utf8'));
+  assert.equal(config.locale, 'en-US');
+  assert.equal(config.direction, 'rtl');
+  assert.equal(config.accentColor, '#ab12cd');
+  await assert.rejects(readFile(pathFor(disabled)), { code: 'ENOENT' });
+});
+
+test('scroll card detail uses a valid explicit direction or a single dominant axis', async t => {
+  const { tools } = await fixture(t);
+  const output = tools.get('codex_computer_action').output;
+  for (const [args, expected] of [
+    [{ scroll_x: -4, scroll_y: -4 }, 'up'], [{ scroll_x: -6, scroll_y: 2 }, 'left'],
+    [{ scroll_x: 2, scroll_y: 1 }, 'right'], [{ scroll_x: 1, scroll_y: 2 }, 'down'],
+    [{ scroll_y: -3, direction: ' RIGHT ' }, 'right'], [{ scroll_y: 2, direction: 'left up' }, 'down'],
+    [{ scroll_x: 0, scroll_y: 0, direction: 'diagonal', text: 'ignored' }, undefined],
+  ]) {
+    assert.equal(output.presentationMeta({ action: 'scroll', ...args }, {}).cxu.detail, expected);
+  }
+});
+
 test('browser status honors an already aborted call before environment inspection', async t => {
   const { tools, runtime, browserPool } = await fixture(t);
   let inspections = 0;
@@ -275,6 +332,8 @@ test('strict Cordis proxy activates six tools and executes both read-only status
   const tools = new Map();
   const commands = new Map();
   const effects = [];
+  const routes = new Map();
+  let mountUiRoutes;
   const allowed = new Set(['tools', 'sandboxPolicy', 'attachments', 'logger', 'on', 'effect', 'get', 'inject']);
   const target = {
     tools: { get: name => tools.get(name), register: tool => tools.set(tool.name, tool) },
@@ -285,6 +344,10 @@ test('strict Cordis proxy activates six tools and executes both read-only status
     get: key => key === 'dataDir' ? dataDir : undefined,
     inject: (deps, callback) => {
       if (deps.includes('commands')) callback({ commands: { register: command => commands.set(command.name, command) } });
+      else {
+        assert.deepEqual(deps, ['webServer', 'connection']);
+        mountUiRoutes = callback;
+      }
     },
   };
   const strictCtx = new Proxy(target, {
@@ -294,6 +357,7 @@ test('strict Cordis proxy activates six tools and executes both read-only status
     },
   });
   assert.throws(() => strictCtx.baseDir, /cannot get property "baseDir" without inject/);
+  assert.deepEqual(inject, ['tools', 'sandboxPolicy', 'attachments']);
   const runtime = apply(strictCtx, {});
   t.after(async () => { for (const effect of effects) await effect()(); });
   assert.equal(runtime.pluginDataDir, dataDir);
@@ -305,6 +369,27 @@ test('strict Cordis proxy activates six tools and executes both read-only status
   assert.equal(computer.worker.running, false);
   assert.equal(browser.runtimeFound, true);
   assert.equal(browser.worker.running, false);
+  assert.equal(routes.size, 0);
+  const childEffects = [];
+  const uiServices = {
+    connection: { requestRejection: () => undefined },
+    webServer: { register(route) {
+      routes.set(route.path, route.handler);
+      return () => routes.delete(route.path);
+    } },
+    effect: callback => childEffects.push(callback()),
+  };
+  mountUiRoutes(new Proxy(uiServices, { get(object, key) {
+    if (!Object.hasOwn(object, key)) throw new Error(`unexpected child service ${String(key)}`);
+    return object[key];
+  } }));
+  assert.deepEqual([...routes.keys()], ['/cxu/ui-config/v1', '/cxu/ui-state/v1', '/cxu/local-asset/v1']);
+  for (const dispose of childEffects) dispose();
+  assert.equal(routes.size, 0);
+  const toolsOnly = new Map();
+  const noInject = { ...target, tools: { get: name => toolsOnly.get(name), register: tool => toolsOnly.set(tool.name, tool) } };
+  delete noInject.inject;
+  assert.equal(apply(noInject, {}).tools.length, 6);
 });
 
 test('doctor --no-probe returns exit 1 when required runtimes are missing', async t => {

@@ -65,17 +65,41 @@ export function validateWorkerCodexHome(codexHome, { allowedRoot, homeDir = home
   return directory;
 }
 
-export function buildOverlayConfig({ locale, accentColor, direction, strings } = {}) {
-  let language;
+export function deriveTextDirection(locale) {
   try {
-    if (locale != null && typeof locale !== 'string') throw new TypeError();
-    [language] = Intl.getCanonicalLocales(locale ?? 'zh-CN');
+    const loc = new Intl.Locale(locale.replaceAll('_', '-'));
+    return (loc.textInfo?.direction ?? loc.getTextInfo?.()?.direction) === 'rtl' ? 'rtl' : 'ltr';
   } catch {
-    throw invalid('Computer Use overlay 的语言无效。');
+    return 'ltr';
   }
-  const color = accentColor ?? '#339cff';
-  const layout = direction ?? 'ltr';
-  if (!language || typeof color !== 'string' || !/^#[\da-f]{6}$/i.test(color) || !['ltr', 'rtl'].includes(layout)) {
+}
+
+export function canonicalOverlayLocale(value) {
+  if (typeof value !== 'string') return undefined;
+  try { return Intl.getCanonicalLocales(value)[0]; } catch { return undefined; }
+}
+
+export function normalizeOverlayAccent(value) {
+  return typeof value === 'string' && value.length === 7 && /^#[\da-f]{6}$/i.test(value)
+    ? value.toLowerCase() : undefined;
+}
+
+export function resolveEffectiveOverlay(config, uiState = {}) {
+  const { enabled, locale, accentColor, direction } = config.computer.overlay;
+  const language = locale ?? canonicalOverlayLocale(uiState.locale)
+    ?? (Intl.DateTimeFormat().resolvedOptions().locale || 'zh-CN');
+  const hostAccent = config.appearance === 'host' ? normalizeOverlayAccent(uiState.hostAccentColor) : undefined;
+  return {
+    enabled: enabled === true,
+    ...buildOverlayConfig({ locale: language, accentColor: accentColor ?? hostAccent, direction }),
+  };
+}
+
+export function buildOverlayConfig({ locale, accentColor, direction, strings } = {}) {
+  const language = canonicalOverlayLocale(locale ?? 'zh-CN');
+  const color = accentColor == null ? '#339cff' : normalizeOverlayAccent(typeof accentColor === 'string' ? accentColor.trim() : accentColor);
+  const layout = direction ?? deriveTextDirection(language);
+  if (!language || !color || !['ltr', 'rtl'].includes(layout)) {
     throw invalid('Computer Use overlay 的语言、强调色或布局方向无效。');
   }
   if (strings != null && (typeof strings !== 'object' || Array.isArray(strings))) throw invalid('Computer Use overlay 的文案无效。');
@@ -88,7 +112,9 @@ export function buildOverlayConfig({ locale, accentColor, direction, strings } =
   return { accentColor: color, direction: layout, locale: language, strings: { usingComputer, escToCancel } };
 }
 
-export async function writeOverlayConfig(codexHome, overlayOptions, { allowedRoot, homeDir, logger } = {}) {
+const overlayWrites = new Map();
+
+async function writeOverlayFile(codexHome, overlayOptions, { allowedRoot, homeDir, logger }) {
   let temporaryPath;
   try {
     const directory = join(validateWorkerCodexHome(codexHome, { allowedRoot, homeDir }), 'computer-use');
@@ -115,10 +141,25 @@ export async function writeOverlayConfig(codexHome, overlayOptions, { allowedRoo
     await writeFile(temporaryPath, `${JSON.stringify(config, null, 2)}\n`, { flag: 'wx' });
     await rename(temporaryPath, path);
     return path;
-  } catch {
-    logger?.warn?.('无法写入 Computer Use overlay 配置，原生运行时将使用可用的配置或默认文案。');
-    return null;
   } finally {
     if (temporaryPath) await unlink(temporaryPath).catch(() => {});
+  }
+}
+
+export async function writeOverlayConfig(codexHome, overlayOptions, options = {}) {
+  if (overlayOptions?.enabled === false) return null;
+  let key, write;
+  try {
+    const directory = absoluteDirectory(codexHome, options.homeDir);
+    key = join(directory, 'computer-use', 'config.json').toLowerCase();
+    const previous = overlayWrites.get(key)?.catch(() => {});
+    write = Promise.resolve(previous).then(() => writeOverlayFile(directory, overlayOptions, options));
+    overlayWrites.set(key, write);
+    return await write;
+  } catch {
+    options.logger?.warn?.('无法写入 Computer Use overlay 配置，原生运行时将使用可用的配置或默认文案。');
+    return null;
+  } finally {
+    if (write && overlayWrites.get(key) === write) overlayWrites.delete(key);
   }
 }

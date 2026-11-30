@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { buildComputerWireConfig } from '../config.mjs';
 import { authorizeToolCall } from '../shared/approval.mjs';
 import { ERROR_CODES, OUTCOMES, UnifiedError, describeNativeError, formatModelHint, isNativeStop } from '../shared/errors.mjs';
-import { validateWorkerCodexHome, writeOverlayConfig } from '../computer/overlay-config.mjs';
+import { resolveEffectiveOverlay, validateWorkerCodexHome, writeOverlayConfig } from '../computer/overlay-config.mjs';
 import { INPUT_ACTIONS, READ_ACTIONS } from '../computer/controller.mjs';
 import { storeScreenshots } from './screenshots.mjs';
 import { buildCardMeta, getComputerStatus } from './status.mjs';
@@ -88,26 +88,28 @@ function inheritedCliHint(env = process.env) {
   return key ? env[key] : undefined;
 }
 
-export function computerHomeFor(pluginDataDir, overlay) {
+export function computerHomeFor(pluginDataDir, { enabled, accentColor, locale, direction }) {
   const fingerprint = createHash('sha256').update(JSON.stringify({
-    enabled: overlay.enabled === true, accentColor: overlay.accentColor, locale: overlay.locale,
+    enabled, accentColor, locale, direction,
   })).digest('hex').slice(0, 16);
   return join(pluginDataDir, `computer-home-${fingerprint}`);
 }
 
 async function wireConfig(runtime) {
   const { config, pluginDataDir, logger } = runtime;
-  const overlay = config.computer.overlay;
-  const codexHome = runtime.computerHome ?? computerHomeFor(pluginDataDir, overlay);
+  const overlay = resolveEffectiveOverlay(config, runtime.uiState?.get?.());
+  const codexHome = computerHomeFor(pluginDataDir, overlay);
   validateWorkerCodexHome(codexHome, { allowedRoot: pluginDataDir });
   await mkdir(codexHome, { recursive: true });
-  const fingerprint = JSON.stringify([codexHome, overlay]);
-  runtime.overlayFingerprints ??= new Map();
-  if (overlay.enabled === true && !runtime.overlayFingerprints.has(fingerprint)) {
-    const write = writeOverlayConfig(codexHome, overlay, { allowedRoot: pluginDataDir, logger });
-    runtime.overlayFingerprints.set(fingerprint, write);
+  if (overlay.enabled === true) {
+    runtime.overlayWrites ??= new Map();
+    let write = runtime.overlayWrites.get(codexHome);
+    if (!write) {
+      write = writeOverlayConfig(codexHome, overlay, { allowedRoot: pluginDataDir, logger });
+      runtime.overlayWrites.set(codexHome, write);
+    }
+    if (!await write && runtime.overlayWrites.get(codexHome) === write) runtime.overlayWrites.delete(codexHome);
   }
-  if (overlay.enabled === true) await runtime.overlayFingerprints.get(fingerprint);
   return buildComputerWireConfig(config, { codexHome, codexCliPathHint: inheritedCliHint() });
 }
 
