@@ -102,10 +102,20 @@ export function createUnifiedPlugin(ctx, rawConfig = {}, injected = {}) {
     registerSettingsRoutes(child, runtime);
   });
 
+  let warnedComputer = conflicts.computer.blocked;
+  let warnedBrowser = conflicts.browser.blocked;
+  const ownedTools = new Set(registered.map(tool => tool.name));
   ctx.on?.('tools/change', () => {
-    const late = detectConflicts(ctx, { ownedTools: new Set(registered.map(tool => tool.name)) });
-    if (late.computer.blocked && !conflicts.computer.blocked) logger.warn(`晚到电脑工具冲突：${late.computer.message}`);
-    if (late.browser.blocked && !conflicts.browser.blocked) logger.warn(`晚到浏览器工具冲突：${late.browser.message}`);
+    if (lifecycle.disposal.signal.aborted || (warnedComputer && warnedBrowser)) return;
+    const late = detectConflicts(ctx, { ownedTools });
+    if (late.computer.blocked && !warnedComputer) {
+      warnedComputer = true;
+      logger.warn(`晚到电脑工具冲突：${late.computer.message}`);
+    }
+    if (late.browser.blocked && !warnedBrowser) {
+      warnedBrowser = true;
+      logger.warn(`晚到浏览器工具冲突：${late.browser.message}`);
+    }
   });
   return { ...runtime, tools: registered };
 }

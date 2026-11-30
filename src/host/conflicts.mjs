@@ -4,55 +4,89 @@ export const LEGACY_CONFLICT_BUNDLES = Object.freeze({ computer: 'dsh-codex-comp
 export const COEXIST_BUNDLES = Object.freeze({ sidebarControl: 'dsh-sidebar-control', sidebarTool: 'builtin_browser' });
 
 const OWN = 'dsh-codex-computer-use-unified';
+const TRACKED_BUNDLES = new Set([
+  ...Object.values(LEGACY_CONFLICT_BUNDLES),
+  ...Object.values(COEXIST_BUNDLES),
+]);
 const get = (object, key) => {
   try { return object?.[key]; } catch { return undefined; }
 };
 
-function collectEnabledBundles(source, found, seen = new Set(), depth = 0) {
-  if (!source || depth > 5 || seen.has(source) || typeof source.then === 'function') return;
-  if (typeof source === 'string') {
-    if (Object.values(LEGACY_CONFLICT_BUNDLES).includes(source) || Object.values(COEXIST_BUNDLES).includes(source)) found.add(source);
+function recordBundle(value, found) {
+  if (typeof value === 'string' && value !== OWN && TRACKED_BUNDLES.has(value)) found.add(value);
+}
+
+function isExplicitlyDisabled(record) {
+  if (!record || typeof record !== 'object') return false;
+  if (get(record, 'disabled') === true || get(record, 'enabled') === false) return true;
+  const status = get(record, 'status');
+  return status === 'disabled' || status === 'uninstalled' || status === 'removed';
+}
+
+function inspectLoaderEntry(entry, found) {
+  const options = get(entry, 'options');
+  if (!options || typeof options !== 'object') return;
+  if (get(options, 'disabled') === true || get(options, 'enabled') === false) return;
+  const name = get(options, 'name');
+  const id = get(options, 'id');
+  if (name === OWN || id === OWN) return;
+  recordBundle(name, found);
+  recordBundle(id, found);
+}
+
+function inspectRecord(item, found) {
+  if (!item) return;
+  if (typeof item === 'string') {
+    recordBundle(item, found);
     return;
   }
-  if (typeof source !== 'object') return;
-  seen.add(source);
-  if (Array.isArray(source)) {
-    for (const item of source) collectEnabledBundles(item, found, seen, depth + 1);
+  if (typeof item !== 'object') return;
+  if (isExplicitlyDisabled(item)) return;
+  const name = get(item, 'name');
+  const id = get(item, 'id');
+  const packageName = get(item, 'packageName');
+  const pkg = get(item, 'pkg');
+  if (name === OWN || id === OWN || packageName === OWN || pkg === OWN) return;
+  recordBundle(name, found);
+  recordBundle(id, found);
+  recordBundle(packageName, found);
+  recordBundle(pkg, found);
+}
+
+function inspectCollection(collection, found) {
+  if (!collection || typeof collection !== 'object' || typeof collection.then === 'function') return;
+  if (Array.isArray(collection) || collection instanceof Set) {
+    for (const item of collection) inspectRecord(item, found);
     return;
   }
-  if (source instanceof Map) {
-    for (const [key, value] of source) {
-      if (value === false || get(value, 'enabled') === false || get(value, 'disabled') === true
-        || ['disabled', 'uninstalled', 'removed'].includes(get(value, 'status'))) continue;
-      collectEnabledBundles(key, found, seen, depth + 1);
-      collectEnabledBundles(value, found, seen, depth + 1);
+  if (collection instanceof Map) {
+    for (const [key, value] of collection) {
+      if (value === false || isExplicitlyDisabled(value)) continue;
+      inspectRecord(key, found);
+      inspectRecord(value, found);
     }
-    return;
-  }
-  const enabled = get(source, 'enabled') !== false && get(source, 'disabled') !== true
-    && !['disabled', 'uninstalled', 'removed'].includes(get(source, 'status'));
-  if (!enabled) return;
-  const identity = [get(source, 'name'), get(source, 'id'), get(source, 'packageName'), get(source, 'pkg')].find(value => typeof value === 'string');
-  if (identity && identity !== OWN) collectEnabledBundles(identity, found, seen, depth + 1);
-  for (const key of ['plugins', 'installed', 'installedPlugins', 'enabledPlugins', 'entries', 'bundles', 'packages', 'children', 'value', 'config']) {
-    const child = get(source, key);
-    if (child && child !== source) collectEnabledBundles(child, found, seen, depth + 1);
   }
 }
 
 function inspectBundles(ctx) {
   const found = new Set();
-  const roots = [get(ctx, 'loader'), get(ctx, 'registry'), get(ctx, 'plugins'), get(ctx, 'installedPlugins'), get(ctx, 'enabledPlugins')];
-  try { roots.push(ctx?.get?.('pluginManager')); } catch {}
-  for (const root of roots) {
-    collectEnabledBundles(root, found);
-    for (const method of ['listPlugins', 'getPlugins', 'list']) {
+  const loader = get(ctx, 'loader');
+  if (loader && typeof loader === 'object') {
+    const entriesMethod = get(loader, 'entries');
+    if (typeof entriesMethod === 'function') {
       try {
-        const result = root?.[method]?.();
-        collectEnabledBundles(result, found);
+        const iterable = entriesMethod.call(loader);
+        if (iterable && typeof iterable[Symbol.iterator] === 'function') {
+          for (const entry of iterable) inspectLoaderEntry(entry, found);
+        }
       } catch {}
     }
+    inspectCollection(get(loader, 'plugins'), found);
   }
+  inspectCollection(get(ctx, 'registry'), found);
+  inspectCollection(get(ctx, 'plugins'), found);
+  inspectCollection(get(ctx, 'installedPlugins'), found);
+  inspectCollection(get(ctx, 'enabledPlugins'), found);
   return found;
 }
 

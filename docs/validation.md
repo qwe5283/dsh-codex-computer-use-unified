@@ -365,5 +365,18 @@ Windows 安装版 DSH `0.2.2-rc.5` 通过 `dsh --profile web --patch <临时启�
 | **P3 · 浏览器卡片与 LiveFeed** | ✅ 通过 | 动作截帧、鉴权 long-poll、弹簧光标、Handoff/Summary、侧栏预览，B-01..22 + §4.4 全绿 |
 | **P4 · 授权与设置** | ✅ 通过 | 复用原生 `conversation.approval.card`、profile 持久授权与即时撤销、Win32 探针、双设置页，300/300 单测 |
 | **P6 · 视觉回归与 QA** | ✅ 通过 | 零依赖 pixelmatch + 文字 mask（4/4）、3 档 DPI（12/12 Web + 三档 Harness）、16 项实进程生命周期回归（根治 5 项缺陷），336/336 单测 |
-| **P7 · 文档与发布** | ✅ 通过 | README / DETAIL / preview.svg / icon.svg / third-party-notices / MIGRATION、53 文件 168.3 kB tgz、`dsh plugin add` 详情页与重启实测全绿 |
+| **P7 · 文档与发布** | ✅ 通过 | README / DETAIL / preview.svg / icon.svg / third-party-notices / MIGRATION、53 文件 168.4 kB tgz、`dsh plugin add` 详情页与重启实测全绿 |
 | **U4 · Desktop 实机终验** | ⏳ 待用户验收 | 在 `desktop` profile 下由用户目视核对 3 档物理 DPI、原生蓝色顶栏与真实外部浏览器扩展多步任务/人工接管 |
+
+## P7-hotfix（Desktop 启动期 `conflicts.mjs` 阻塞修复与重打包验证）
+
+**通过（2026-11-30）。** 定位并根治了用户首次在 `desktop` profile 安装 `.tgz` 重启 DSH 后「仅见托盘图标、主窗口迟迟不出现」的问题：
+
+- **根因**：[src/index.mjs](../src/index.mjs#L105-L119) 在 `tools/change` 事件中高频调用 [src/host/conflicts.mjs](../src/host/conflicts.mjs#L71-L91) 的 `detectConflicts(ctx)`（DSH 启动期空白 profile 即触发 100+ 次，真实多插件 + MCP profile 数百次），而原 `inspectBundles()` 对 `ctx.get('pluginManager')` 盲目调用异步方法 `listPlugins()`，每次都会同步读取并 YAML 解析全量 bundle 与 profile `cordis.patch.yml` 并触发 `readPluginInventory()`，却又丢弃返回值 Promise，导致 `dsh-desktop-host` 主线程阻塞，Electron 主窗口在等待 `ready` / `authenticateWebHost` / `readWelcomeState` 期间始终无法 `window.show()`。
+- **修复**：彻底移除 `pluginManager` 访问与 `listPlugins`/`getPlugins`/`list` 调用；改为纯内存 O(n) 读取 `ctx.loader.entries()` 的原始 `entry.options`（不触碰带 `eval` 的 `entry.disabled` getter），并在 `tools/change` 中增加 `lifecycle.disposal.signal.aborted` 守卫与每侧告警去重。
+- **回归与重打包**：
+  - `npm run check` exit 0、`npm test` **339/339 通过**（新增 3 项防回归单测覆盖 `pluginManager` 零访问、`ctx.loader.entries()` 原始 `options` 检查与卸载后短路）。
+  - `npm pack --pack-destination .tmp` 重打 `.tmp/dsh-codex-computer-use-unified-0.1.0.tgz`（53 文件，168.4 kB），`tar -tzf` 核实含 `package/lib/client.js` 且零禁入文件。
+- **隔离 `dsh-desktop-host` A/B 启动实测（`DSH_CLIENT_VERSION=0.2.2-rc.5`）**：
+  - 空白 `desktop` profile 3 轮交替实测：未安装基线均值 **2,080 ms**（`2005 / 2040 / 2195 ms`） vs 安装新 `.tgz` 均值 **2,101 ms**（`2137 / 2104 / 2062 ms`，修复前为 **10,569 ms**），每轮 `authenticateWebHost` `303`、`/cxu/ui-config/v1` `200`、`shutdown-complete` exit `0` 且 stderr 为空。
+  - 克隆用户真实 `desktop` profile（654 行 `cordis.patch.yml` + 4 个 MCP 服务 + 第三方插件，隔离 `DSH_HOME`）：`ready` 耗时从修复前的 **21,344 ms** 降至 **8,475 ms**（与无本插件基线 **7,990 ms** 持平），`authenticateWebHost=303`、`/cxu/ui-config/v1=200`、关闭耗时 **316 ms**（`shutdown-complete` exit `0`），零残留。

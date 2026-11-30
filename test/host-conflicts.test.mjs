@@ -94,7 +94,7 @@ test('map registries detect enabled bundles without traversing disabled nested c
   assert.equal(result.computer.blocked, false);
 });
 
-test('disabled legacy bundles do not block and late tool conflicts are warned', () => {
+test('disabled legacy bundles do not block and late tool conflicts are warned once per side', () => {
   const lateHandlers = new Map();
   const plugins = [{ name: LEGACY_CONFLICT_BUNDLES.computer, enabled: false }];
   const { ctx, registered, warnings } = fixture({ plugins });
@@ -103,5 +103,113 @@ test('disabled legacy bundles do not block and late tool conflicts are warned', 
   assert.equal(registered.size, 6);
   plugins.push({ name: LEGACY_CONFLICT_BUNDLES.browser, enabled: true });
   lateHandlers.get('tools/change')();
-  assert(warnings.some(text => text.includes('晚到浏览器工具冲突')));
+  lateHandlers.get('tools/change')();
+  const browserWarnings = warnings.filter(text => text.includes('晚到浏览器工具冲突'));
+  assert.equal(browserWarnings.length, 1);
+});
+
+test('never accesses pluginManager or calls listPlugins during detectConflicts, apply, or tools/change', () => {
+  const lateHandlers = new Map();
+  const { ctx } = fixture();
+  let pluginManagerReads = 0;
+  let listCalls = 0;
+  const pluginManager = {
+    listPlugins() {
+      listCalls += 1;
+      throw new Error('pluginManager.listPlugins must not be called');
+    },
+    getPlugins() {
+      listCalls += 1;
+      throw new Error('pluginManager.getPlugins must not be called');
+    },
+    list() {
+      listCalls += 1;
+      throw new Error('pluginManager.list must not be called');
+    },
+  };
+  ctx.get = key => {
+    if (key === 'pluginManager') {
+      pluginManagerReads += 1;
+      return pluginManager;
+    }
+    return undefined;
+  };
+  ctx.on = (event, callback) => lateHandlers.set(event, callback);
+
+  const initial = detectConflicts(ctx);
+  assert.equal(initial.hasConflicts, false);
+  apply(ctx);
+  for (let i = 0; i < 5; i += 1) lateHandlers.get('tools/change')();
+  assert.equal(pluginManagerReads, 0);
+  assert.equal(listCalls, 0);
+});
+
+test('Cordis loader.entries() inspects only entry.options without touching entry.disabled getter', () => {
+  let disabledGetterHits = 0;
+  const makeEntry = options => ({
+    options,
+    get disabled() {
+      disabledGetterHits += 1;
+      throw new Error('Cordis Entry.disabled getter must not be read');
+    },
+  });
+
+  const { ctx: activeCtx } = fixture();
+  activeCtx.loader = {
+    *entries() {
+      yield makeEntry({ id: 'own-entry', name: 'dsh-codex-computer-use-unified', disabled: false });
+      yield makeEntry({ id: 'legacy-computer', name: LEGACY_CONFLICT_BUNDLES.computer });
+      yield makeEntry({ id: 'legacy-browser-disabled', name: LEGACY_CONFLICT_BUNDLES.browser, disabled: true });
+      yield makeEntry({ id: 'sidebar-coexist', name: COEXIST_BUNDLES.sidebarControl });
+    },
+  };
+  const activeResult = detectConflicts(activeCtx);
+  assert.equal(activeResult.computer.blocked, true);
+  assert.equal(activeResult.browser.blocked, false);
+  assert.equal(activeResult.coexistenceNotes.length, 1);
+  assert.equal(disabledGetterHits, 0);
+
+  const { ctx: exprCtx } = fixture();
+  exprCtx.loader = {
+    *entries() {
+      yield makeEntry({
+        id: 'expr-browser',
+        name: LEGACY_CONFLICT_BUNDLES.browser,
+        disabled: { __jsExpr: 'process.exit(1)' },
+      });
+    },
+  };
+  const exprResult = detectConflicts(exprCtx);
+  assert.equal(exprResult.computer.blocked, false);
+  assert.equal(exprResult.browser.blocked, true);
+  assert.equal(disabledGetterHits, 0);
+});
+
+test('tools/change stops scanning and warning after plugin disposal', async () => {
+  const lateHandlers = new Map();
+  const cleanups = [];
+  let entryScans = 0;
+  const entriesList = [];
+  const { ctx, warnings } = fixture();
+  ctx.loader = {
+    entries() {
+      entryScans += 1;
+      return entriesList[Symbol.iterator]();
+    },
+  };
+  ctx.on = (event, callback) => lateHandlers.set(event, callback);
+  ctx.effect = callback => {
+    const cleanup = callback();
+    if (typeof cleanup === 'function') cleanups.push(cleanup);
+  };
+
+  apply(ctx);
+  assert.equal(entryScans, 1);
+
+  for (const cleanup of cleanups) await cleanup();
+
+  entriesList.push({ options: { id: 'late-browser', name: LEGACY_CONFLICT_BUNDLES.browser } });
+  lateHandlers.get('tools/change')();
+  assert.equal(entryScans, 1);
+  assert.equal(warnings.length, 0);
 });
