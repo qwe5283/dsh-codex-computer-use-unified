@@ -271,3 +271,25 @@ $cli = 'D:\Program Files\DeepSeek Harness\resources\runtime\cli\bin\dsh.cmd'
 | 进程清理 | `finally` 关闭 Chrome 和临时 Web 树，端口 `52930` 关闭，测试进程扫描 `dshRemainder=[]`、`chromeRemainder=[]`，Chrome 临时用户数据目录与临时补丁均已移除。 |
 
 首次实机发现两帧结果会从实时绿帧跳回首张蓝帧。复现条件为同一 `codex_browser_js` 调用按序发射两张合法 PNG，等待工具完成。定位为 [Host 附件引用选择](../src/host/screenshots.mjs:34) 从首张选取，及 [Client 无元数据时的附件回退](../client/src/browser/BrowserToolView.tsx:51) 同样优先首张。lead 派对应写域修为选择最后一张合法附件，上述最终结果已覆盖绿帧落盘、重放与右侧栏。Desktop 观感、真实扩展多步操作与人工接管留至 U4。
+
+## P4-G
+
+### 构建与测试（2026-11-30）
+
+依次运行 `npm run build:client`、`npm run check`、`npm test`，退出码均为 0。全量 **300/300 通过，0 失败，0 跳过**。[Client 产物](../lib/client.js) 大小 131,744 B，SHA-256 `a33c0d6c5b4c1ee2a532da1feca95e7145269734f5bd13578a40579ec8dd1bd5`。回归测试覆盖权限服务晚挂载、显式禁用、持久写入与撤销，以及 config 刷新遇到 404/网络抖动时的 3 次重试和本机资源双向切换。首轮实机发现已安装 DSH 的 `locale.subscribe` 依赖服务接收者，修正绑定后两个设置页均正常挂载。 [权限存储测试](../test/permission-store.test.mjs) · [Client 构建测试](../test/client-build.test.mjs)
+
+### 隔离 Web 实机验收（2026-11-30）
+
+Windows 安装版 DSH `0.2.2-rc.5` 通过 `dsh --profile web --patch <临时启动标记> --host 127.0.0.1 --port 0 --no-open` 启动。临时 `DSH_HOME` 使用本仓库的插件链接，独立无头 Chrome 使用全新资料目录和随机 CDP 端口。本地验收命令 `node .tmp/p4-web.mjs`（脚本位于忽略目录）使用本地 Messages 响应夹具，精确发出一次指定的电脑工具调用与两次浏览器 `setup` 调用。两种授权策略分别为默认完全权限 `danger-full-access` + `never`，以及隔离专用的 `P4 QA Ask`（`danger-full-access` + `ask`）。启动 token 仅在本次本机认证中使用。
+
+| 验收项 | 实测证据 |
+|---|---|
+| 电脑设置 | 左侧 `cxu-computer` 与 `cxu-browser` 同时显示，各带独立 SVG 图标。`GET /cxu/settings/computer/v1` 匿名 `401`，认证 `200`，`grants.persistentAvailable=true`、`configWritable=true`。Win32 探针 `sessionLocked=false`、`captureAvailable=true`、`elevated=false`，`@oai/sky 0.7.26` 已找到，`codex.exe` 就绪。亮色中文与暗色英文均完整渲染 Esc、已授权应用、外观、overlay 和本机资源控件。点击外观 `Codex → Host → Codex`，两次显示「设置已保存」，`GET /cxu/ui-config/v1` 依次返回 `host`、`codex`。 [中文亮色](validation-assets/p4-settings-computer-light.png) · [英文暗色](validation-assets/p4-settings-computer-dark.png) |
+| 浏览器设置 | backend 选择器、Edge/Chrome 扩展诊断、站点授权和外部浏览器访问区块完整显示。Edge 就绪并检测到一个已启用扩展，Chrome 已安装且当前未检测到扩展，双方原生消息宿主登记有效。三个常规设置画面横向溢出 0、裸露翻译键 0。取证时临时加高弹窗以容纳完整纵向内容。 [浏览器设置](validation-assets/p4-settings-browser-light.png) |
+| 强确认 | `codex_computer_action({ action: "activate_window", confirm: true, reason: … })` 在 `never` 下挂载 `.cxu-approval-guard[data-cxu-approval-kind="confirm"]` 内的原生 `data-approval-key` 卡片，决策按钮为「拒绝」「确认执行」。风险浮层含两段文案。合成 `button.click()` 记录 `isTrusted=false`，同一张卡仍可用。可信 CDP 点击「拒绝」后卡片撤下，审计记录错误「用户未批准本次操作」。Host 工具直接执行单测断言返回错误码 `USER_DENIED`，DSH `0.2.2-rc.5` 的会话日志为普通 `Error` 保留错误文案。电脑 worker 未启动，未执行物理桌面操作。 [强确认与风险](validation-assets/p4-approval-confirm-risk.png) · [Host 错误码断言](../test/host-tools.test.mjs:394) |
+| 浏览器持久授权 | 在设置中把 backend 改为空字符串并通过 GET 核实，随后在 `ask` 策略下调用 `codex_browser_setup`。原生卡显示 `External Browser`、已解码自绘 SVG（`complete=true`、`naturalWidth=150`）、风险浮层与「拒绝 / 允许本次会话 / 始终允许」。可信 CDP 点击「始终允许」后只完成空 backend 初始化。设置显示「已始终允许」且「撤销」可用，发现对应的 `storageDomain` 文件，全页刷新后同一授予时间和状态仍在。 [原生授权卡](validation-assets/p4-approval-native-always.png) · [已持久授权](validation-assets/p4-settings-browser-granted.png) |
+| 即时撤销与恢复 | 可信 CDP 点击「撤销」，页面随即显示「未设为始终允许」，`activeSessions=0`、`workerActiveSessions=0`（授权后为 1），撤销代际 `0 → 1`。下一次 `codex_browser_setup` 重新挂载审批卡并由可信点击拒绝。两份设置 GET 核实 `appearance=codex`、`availableBackends=chrome`、无授权和活跃 worker。 |
+
+最终一轮退出码 0，隔离会话 `session-6ba87a6d-3f82-48a2-a90f-bd71e5be94e3` 的审计：`never` seq 2，电脑工具 seq `19 → 22`；`ask` seq 31，首次浏览器 setup seq `44 → 45`（`initialized=true`、`available_backends=""`、`browsers=[]`、`live_browser_verified=false`）；撤销后 setup seq `59 → 60`（用户拒绝，未签发 Browser Access 令牌）。待确认时在宿主设置中实时切换 `中文 → English → 中文`，同一 `data-approval-key` 保留，风险标题同步切为 `One-time action confirmation` 再切回。电脑 worker 在拒绝前后均未运行，也未创建 `computer-home-*` 目录。授权落盘文件中的 `grantedAt` 与刷新前后 GET 一致。另见 [浏览器审批风险浮层](validation-assets/p4-approval-browser-risk.png)。
+
+浏览器控制台报错 0，隔离页面实测的 Client CXU 请求均返回 `200`，匿名探针由独立客户端验证。临时 Web `60492`、模型夹具 `51603` 端口均关闭，进程扫描残留为 `[]`，临时 Profile 与 Chrome 用户数据目录均已清理。未接管真实 Edge/Chrome 标签页，也未触碰 Desktop profile 或物理桌面。
