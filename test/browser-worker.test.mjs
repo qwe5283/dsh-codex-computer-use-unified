@@ -16,7 +16,7 @@ const accessEnv = {
 const handoffFeed = { type: 'handoff', stage: 'waiting', reason: 'captcha', detail: 'Complete verification' };
 const shutdown = { v: 1, type: 'shutdown' };
 
-function fixture(t, { onSetup, holdFeed = false, workerOptions } = {}) {
+function fixture(t, { onSetup, holdFeed = false, workerOptions, handleRpc } = {}) {
   const transport = new EventEmitter();
   const messages = [];
   const feedCallbacks = [];
@@ -33,7 +33,16 @@ function fixture(t, { onSetup, holdFeed = false, workerOptions } = {}) {
     return true;
   };
   const exited = Promise.withResolvers();
-  const tab = { id: 'test-tab', title: 'Fixture', url: 'https://example.test/' };
+  const browserRpc = (type, params) => rawNodeRepl.rpc('browser', {
+    method: 'execute', params: { type, browser_id: 'test-browser', tab_id: 'test-tab', ...params },
+  });
+  const tab = { id: 'test-tab', title: 'Fixture', url: 'https://example.test/', ax: {
+    click: target => browserRpc('tab_ax_action', { action: { kind: 'click', target } }),
+    get: async mode => {
+      const result = await browserRpc('tab_ax_get_state', { mode });
+      return mode === 'screenshot' ? Buffer.from(result.data, 'base64') : result.state;
+    },
+  } };
   const browser = { tabs: { list: async () => [tab], get: async () => tab }, documentation: async () => 'Browser docs' };
   const calls = [];
   const agent = {
@@ -56,7 +65,7 @@ function fixture(t, { onSetup, holdFeed = false, workerOptions } = {}) {
     transport, exit: exited.resolve,
     discover: async () => ({ version: 'test-version', source: 'test-double', codexAppVersion: 'test-app' }),
     load: async () => ({
-      browserService: { handleRpc() {} },
+      browserService: { handleRpc: request => handleRpc?.(request, rawNodeRepl) },
       browserClient: {
         setupBrowserRuntime(options) {
           assert.equal(options.environment, 'codex-app');
@@ -128,13 +137,149 @@ test('browser JS reports marks in the result while handoff feed is backpressured
     tabId: 'test-tab', url: 'https://example.test/', title: 'Fixture', kind: 'user-action-required', reason: 'authentication', detail: 'Sign in',
   });
   assert.deepEqual(f.messages.filter(msg => msg.type === 'feed'), [{
-    v: 1, type: 'feed', id: request.id, sessionId, callId: request.callId, event: handoffFeed,
+    v: 1, type: 'feed', id: request.id, sessionId, callId: request.callId, event: { type: 'status', status: 'running' },
   }]);
   assert.equal(f.feedCallbacks.length, 1);
   f.feedCallbacks[0]();
   const next = (await f.reply(f.call('js', { code: '1' }))).value;
   assert.equal(next.handoff, undefined);
   assert.equal(next.deliverables, undefined);
+});
+
+const previewBytes = Buffer.from('89504e470d0a1a0a0000000d4948445200000280000001e0', 'hex');
+const previewResponse = { data: previewBytes.toString('base64') };
+const feedEvents = (f, request) => f.messages.filter(msg => msg.type === 'feed' && msg.id === request.id).map(msg => msg.event);
+
+function trackedTimers() {
+  const handles = new Set();
+  return { handles, timers: {
+    setTimeout(fn, ms) {
+      const handle = setTimeout(() => { handles.delete(handle); fn(); }, ms);
+      handles.add(handle);
+      return handle;
+    },
+    clearTimeout(handle) { handles.delete(handle); clearTimeout(handle); },
+  } };
+}
+
+test('browser JS emits action boundaries, a viewport frame and click cursor; only explicit screenshot is returned to the model', { timeout: 5_000 }, async t => {
+  const commands = [];
+  const f = fixture(t, { async handleRpc({ params }, repl) {
+    commands.push(params.type);
+    if (params.type === 'tab_screenshot') {
+      assert.deepEqual(await repl.createElicitation({ message: 'automatic preview must never request authorization' }), { action: 'cancel' });
+      return previewResponse;
+    }
+    if (params.type === 'tab_ax_get_state') return { state: 'fixture', ...previewResponse };
+    return { ok: true };
+  } });
+  const request = f.call('js', { code: `
+    const tab = await cua.getTab('test-tab', { emit: false });
+    await tab.click([120, 240]);
+    await tab.getScreenshot();
+    await tab.markHandoff({ reason: 'captcha', detail: 'Complete verification' });
+    42
+  ` });
+  const { value } = await f.reply(request);
+  assert.equal(value.result, 42);
+  assert.deepEqual(commands, ['tab_ax_action', 'tab_screenshot', 'tab_ax_get_state']);
+  assert.equal(value.screenshots.length, 1);
+  assert.equal(value.screenshots[0].base64, previewResponse.data);
+  assert.deepEqual(feedEvents(f, request), [
+    { type: 'status', status: 'running' },
+    { type: 'action-start', actionId: 'action-1', action: 'click', app: 'fixture' },
+    { type: 'frame', frameId: 'frame-1', mediaType: 'image/png', data: previewResponse.data, width: 640, height: 480 },
+    { type: 'cursor', frameId: 'frame-1', x: 120, y: 240, width: 640, height: 480 },
+    { type: 'action-end', actionId: 'action-1', status: 'completed' },
+    { type: 'action-start', actionId: 'action-2', action: 'tab_ax_get_state', app: 'fixture' },
+    { type: 'action-end', actionId: 'action-2', status: 'completed' },
+    handoffFeed,
+  ]);
+  assert.deepEqual(value._cxu_preview, {
+    browserName: 'fixture', pageTitle: 'Fixture', pageUrl: 'https://example.test/', lastAction: 'tab_ax_get_state',
+    cursor: { x: 120, y: 240, width: 640, height: 480 },
+    frame: { base64: previewResponse.data, mediaType: 'image/png', bytes: previewBytes.length, width: 640, height: 480 },
+  });
+  assert.equal(f.messages.some(message => message.type === 'elicitation'), false);
+  assert.equal((await f.reply(f.call('js', { code: '1' }))).value._cxu_preview, undefined);
+});
+
+test('explicit handoff can supply its first screenshot without populating model screenshots', { timeout: 5_000 }, async t => {
+  const f = fixture(t, { handleRpc: ({ params }) => {
+    assert.equal(params.type, 'tab_screenshot');
+    return previewResponse;
+  } });
+  const request = f.call('js', { code: `
+    const tab = await cua.getTab('test-tab', { emit: false });
+    await tab.markHandoff({ reason: 'captcha', detail: 'Complete verification' });
+  ` });
+  const { value } = await f.reply(request);
+  assert.deepEqual(value.screenshots, []);
+  assert.equal(value._cxu_preview.frame.base64, previewResponse.data);
+  assert.deepEqual(feedEvents(f, request).map(e => e.type), ['status', 'handoff', 'frame']);
+});
+
+test('browser worker drains priority and a paired preview when the IPC feed slot opens', { timeout: 5_000 }, async t => {
+  // Model asynchronous IPC acknowledgements without depending on Windows timer granularity.
+  const timers = {
+    setTimeout: (callback, ms) => ms <= 4 ? setImmediate(callback) : setTimeout(callback, ms),
+    clearTimeout(handle) { clearTimeout(handle); clearImmediate(handle); },
+  };
+  const f = fixture(t, { holdFeed: true, workerOptions: { timers },
+    handleRpc: ({ params }) => params.type === 'tab_screenshot' ? previewResponse : { ok: true } });
+  const request = f.call('js', { code: `
+    const tab = await cua.getTab('test-tab', { emit: false });
+    await tab.click([120, 240]);
+    await tab.markHandoff({ reason: 'captcha', detail: 'Complete verification' });
+  ` });
+  const release = message => {
+    if (message.type === 'feed') setImmediate(() => f.feedCallbacks.shift()?.());
+  };
+  f.transport.on('sent', release);
+  t.after(() => f.transport.off('sent', release));
+  assert.equal((await f.reply(request)).value.screenshots.length, 0);
+  assert.deepEqual(feedEvents(f, request).map(e => e.type), ['status', 'action-start', 'action-end', 'handoff', 'frame', 'cursor']);
+});
+
+test('browser JS observes emitImage passively without an automatic screenshot RPC', { timeout: 5_000 }, async t => {
+  const f = fixture(t, { handleRpc: () => assert.fail('unexpected RPC') });
+  const request = f.call('js', { code: `await nodeRepl.emitImage('data:image/png;base64,${previewResponse.data}');` });
+  const { value } = await f.reply(request);
+  assert.equal(value.screenshots.length, 1);
+  assert.equal(value._cxu_preview.frame.base64, previewResponse.data);
+  assert.deepEqual(feedEvents(f, request).map(e => e.type), ['status', 'frame']);
+});
+
+test('worker releases preview retry/timeout handles on JS error and shutdown during active capture', { timeout: 5_000 }, async t => {
+  const { handles, timers } = trackedTimers();
+  const screenshot = Promise.withResolvers();
+  const started = Promise.withResolvers();
+  const f = fixture(t, { holdFeed: true, workerOptions: { timers }, handleRpc: ({ params }) => {
+    if (params.type === 'tab_screenshot') {
+      started.resolve();
+      return screenshot.promise;
+    }
+    return { ok: true };
+  } });
+  const failed = f.call('js', { code: `
+    const tab = await cua.getTab('test-tab', { emit: false });
+    await tab.getAXState();
+    throw new Error('fixture failure');
+  ` });
+  assert.match((await f.reply(failed)).error, /fixture failure/);
+  assert.equal(handles.size, 0);
+  f.feedCallbacks[0]();
+  const cancelled = f.call('js', { code: 'await tab.click(1)' });
+  await f.receive(cancelled);
+  await started.promise;
+  assert.ok(handles.size >= 1);
+  await f.receive(shutdown);
+  assert.equal(await f.exited, 0);
+  assert.equal(handles.size, 0);
+  screenshot.resolve(previewResponse);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(f.messages.some(msg => msg.id === cancelled.id && msg.type === 'result'), false);
+  assert.equal(feedEvents(f, cancelled).some(e => e.type === 'frame'), false);
 });
 
 test('turn-ended waits for in-flight hooks and shutdown does not repeat completed hooks', { timeout: 5_000 }, async t => {
@@ -204,6 +349,17 @@ test('browser worker correlates elicitations and cancels in-flight interaction o
   })` }));
   assert.deepEqual(localCancel.value.result, { action: 'cancel', meta: { 'openai/client_unsupported': true } });
   assert.equal(f.messages.some(message => message.id === localCancel.id && message.type === 'elicitation'), false);
+  assert.deepEqual(localCancel.value.handoff, { kind: 'user-action-required', reason: 'authentication', detail: '在浏览器中手动完成邮箱验证码验证。' });
+  assert.deepEqual(f.messages.filter(message => message.id === localCancel.id && message.type === 'feed').map(msg => msg.event), [
+    { type: 'status', status: 'running' }, { type: 'handoff', stage: 'waiting', reason: 'authentication', detail: localCancel.value.handoff.detail },
+  ]);
+  assert.ok(!JSON.stringify(f.messages).includes('otp_handle'));
+  const authentication = await f.reply(f.call('js', { code: `await agent.elicit({
+    message: 'must not echo native credential prompts', meta: { codex_approval_kind: 'browser_auth' },
+  })` }));
+  assert.deepEqual(authentication.value.result, localCancel.value.result);
+  assert.equal(authentication.value.handoff.reason, 'authentication');
+  assert.ok(!JSON.stringify(f.messages).includes('must not echo native credential prompts'));
 
   const request = f.call('js', { code: `await agent.elicit({ message: 'Allow?', meta: {
     tool_name: 'access_browser_origin', persist: ['session', 'always'], tool_title: undefined, internal: 'ignored',

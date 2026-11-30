@@ -29,13 +29,22 @@ function actionDetail(action, args) {
   return short(args.text ?? args.key ?? args.secondary_action ?? args.value);
 }
 
-export function buildCardMeta({ surface, action, args = {}, value = {} }) {
+function previewDetail(value) {
+  if (typeof value === 'string' && /^https?:\/\//i.test(value.trim())) {
+    const url = URL.parse(value);
+    if (url && url.origin.length <= 160) return url.origin;
+  }
+  return short(value);
+}
+
+export function buildCardMeta({ surface, action, args = {}, value = {}, extras = {} }) {
   if (!['computer', 'browser'].includes(surface)) throw new TypeError('Invalid card surface');
-  const handoff = surface === 'browser' ? value?.handoff : null;
-  const app = surface === 'computer' ? short(value?.window?.app ?? args?.app) : undefined;
-  const detail = short(handoff?.detail) ?? actionDetail(action || args.action, args);
-  const frameRef = buildFrameRef(value?.screenshots);
-  const cursor = cursorMeta(value?.cursor);
+  const browser = surface === 'browser';
+  const handoff = browser ? value?.handoff : null;
+  const app = browser ? short(extras.app) ?? short(value?.browser?.name) : short(value?.window?.app ?? args?.app);
+  const detail = (browser ? previewDetail(extras.detail) : undefined) ?? short(handoff?.detail) ?? actionDetail(action || args.action, args);
+  const frameRef = buildFrameRef(value?.screenshots) ?? (browser ? buildFrameRef([{ attachment: extras.frameRef }]) : undefined);
+  const cursor = cursorMeta(value?.cursor ?? (browser ? extras.cursor : undefined));
   const reason = ['authentication', 'captcha', 'other'].includes(handoff?.reason) ? handoff.reason : 'other';
   return {
     cxu: {

@@ -10,6 +10,7 @@ import { PerSessionPool, SingleOwnerPool } from './shared/pools.mjs';
 import { createLogger } from './shared/logging.mjs';
 import { detectConflicts } from './host/conflicts.mjs';
 import { createLifecycle } from './host/lifecycle.mjs';
+import { createLiveFeedHub, registerLiveFeedRoutes } from './host/livefeed.mjs';
 import { registerComputerTools } from './host/tools.computer.mjs';
 import { registerBrowserTools } from './host/tools.browser.mjs';
 import { registerCommands } from './host/commands.mjs';
@@ -70,9 +71,10 @@ export function createUnifiedPlugin(ctx, rawConfig = {}, injected = {}) {
   const approveBrowserAccess = overrides.approveBrowserAccess ?? createBrowserAccessApprover(ctx, config);
   const handleElicitation = overrides.handleElicitation ?? createElicitationHandler(ctx, config);
   const conflicts = detectConflicts(ctx, { ownedTools: overrides.ownedTools });
-  const lifecycle = createLifecycle(ctx, { computerPool, browserPool, approveApp, approveBrowserAccess, logger });
+  const liveFeed = overrides.liveFeed ?? createLiveFeedHub({ logger });
+  const lifecycle = createLifecycle(ctx, { computerPool, browserPool, approveApp, approveBrowserAccess, liveFeed, logger });
   const runtime = {
-    ctx, config, logger, pluginDataDir, computerPool, browserPool,
+    ctx, config, logger, pluginDataDir, computerPool, browserPool, liveFeed,
     approveApp, approveBrowserAccess, handleElicitation, lifecycle, conflicts,
     uiState: createUiState(), inspectBrowserEnvironment: overrides.inspectBrowserEnvironment,
   };
@@ -87,6 +89,7 @@ export function createUnifiedPlugin(ctx, rawConfig = {}, injected = {}) {
   registerCommands(ctx, runtime);
   ctx.inject?.(['webServer', 'connection'], child => {
     registerUiAssetRoutes(child, runtime);
+    registerLiveFeedRoutes(child, runtime);
   });
 
   ctx.on?.('tools/change', () => {

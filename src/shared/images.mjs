@@ -42,6 +42,73 @@ export function detectImageMediaType(buffer) {
   return null;
 }
 
+/** Read encoded dimensions without decoding pixels. */
+export function getImageDimensions(buffer) {
+  let width, height;
+  switch (detectImageMediaType(buffer)) {
+    case 'image/png':
+      if (buffer.length < 24 || buffer.readUInt32BE(8) !== 13 || buffer.toString('latin1', 12, 16) !== 'IHDR') return null;
+      width = buffer.readUInt32BE(16);
+      height = buffer.readUInt32BE(20);
+      break;
+    case 'image/jpeg': {
+      let offset = 2;
+      while (buffer[offset] === 0xff) {
+        while (buffer[offset] === 0xff) offset++;
+        const marker = buffer[offset++];
+        if (!marker || marker === 0xd9 || marker === 0xda) break;
+        if (marker === 0x01 || (marker >= 0xd0 && marker <= 0xd7)) continue;
+        if (offset + 2 > buffer.length) break;
+        const length = buffer.readUInt16BE(offset);
+        if (length < 2 || offset + length > buffer.length) break;
+        if (marker >= 0xc0 && marker <= 0xcf && ![0xc4, 0xc8, 0xcc].includes(marker)) {
+          if (length < 8) break;
+          height = buffer.readUInt16BE(offset + 3);
+          width = buffer.readUInt16BE(offset + 5);
+          break;
+        }
+        offset += length;
+      }
+      break;
+    }
+    case 'image/webp': {
+      if (buffer.toString('latin1', 0, 4) !== 'RIFF' || buffer.toString('latin1', 8, 12) !== 'WEBP') return null;
+      const end = 8 + buffer.readUInt32LE(4);
+      if (end > buffer.length) return null;
+      for (let offset = 12; offset + 8 <= end;) {
+        const tag = buffer.toString('latin1', offset, offset + 4);
+        const size = buffer.readUInt32LE(offset + 4);
+        const data = offset + 8;
+        if (data + size > end) break;
+        if (tag === 'VP8X' && size >= 10) {
+          width = buffer.readUIntLE(data + 4, 3) + 1;
+          height = buffer.readUIntLE(data + 7, 3) + 1;
+          break;
+        }
+        if (tag === 'VP8L' && size >= 5 && buffer[data] === 0x2f) {
+          const bits = buffer.readUInt32LE(data + 1);
+          width = (bits & 0x3fff) + 1;
+          height = ((bits >>> 14) & 0x3fff) + 1;
+          break;
+        }
+        if (tag === 'VP8 ' && size >= 10 && buffer.readUIntBE(data + 3, 3) === 0x9d012a) {
+          width = buffer.readUInt16LE(data + 6) & 0x3fff;
+          height = buffer.readUInt16LE(data + 8) & 0x3fff;
+          break;
+        }
+        offset = data + size + (size & 1);
+      }
+      break;
+    }
+    case 'image/gif':
+      if (buffer.length < 10) return null;
+      width = buffer.readUInt16LE(6);
+      height = buffer.readUInt16LE(8);
+      break;
+  }
+  return width > 0 && height > 0 ? { width, height } : null;
+}
+
 export function isBinaryData(value) {
   return Buffer.isBuffer(value) || ArrayBuffer.isView(value) || value instanceof ArrayBuffer;
 }

@@ -3,7 +3,7 @@ import { ERROR_CODES, UnifiedError } from '../shared/errors.mjs';
 const eventTurn = event => `turn-${event?.data?.turn ?? 0}`;
 
 export function createLifecycle(ctx, {
-  computerPool, browserPool, approveApp, approveBrowserAccess, logger,
+  computerPool, browserPool, approveApp, approveBrowserAccess, liveFeed, logger,
 }) {
   const activeTurns = new Map();
   const announcedTurns = new Map();
@@ -43,6 +43,7 @@ export function createLifecycle(ctx, {
   };
   const stopBrowserSession = async (sessionId, reason = '用户已停止本会话的 Browser Use。') => {
     if (!sessionId) return false;
+    liveFeed?.clearSession(sessionId);
     const stopped = await browserPool.stopSession(sessionId, reason);
     approveBrowserAccess.clearSession(sessionId);
     return stopped;
@@ -87,6 +88,7 @@ export function createLifecycle(ctx, {
     stoppedTurns.delete(sessionId);
     approveApp.clear(sessionId);
     approveBrowserAccess.clearSession(sessionId);
+    liveFeed?.clearSession(sessionId);
     track(Promise.allSettled([
       computerPool.stopSession(sessionId, 'DSH 会话已释放，Computer Use 已停止。'),
       browserPool.stopSession(sessionId, 'DSH 会话已释放，Browser Use 已停止。'),
@@ -99,6 +101,7 @@ export function createLifecycle(ctx, {
     if (disposed) return;
     disposed = true;
     disposal.abort();
+    liveFeed?.dispose();
     activeTurns.clear();
     announcedTurns.clear();
     stoppedTurns.clear();

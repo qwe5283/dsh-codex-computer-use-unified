@@ -50,7 +50,7 @@ function mockPools() {
   return { calls, computerPool, browserPool };
 }
 
-async function fixture(t, config = {}) {
+async function fixture(t, config = {}, overrides = {}) {
   const dataDir = await mkdtemp(join(tmpdir(), 'cxu-host-tools-'));
   t.after(() => rm(dataDir, { recursive: true, force: true }));
   const skyDir = join(dataDir, 'sky');
@@ -108,6 +108,7 @@ async function fixture(t, config = {}) {
         runtimeFound: true, runtime: { version: '0.1.1', source: 'fixture' }, runtimeError: null,
         readyBrowsers: ['edge'], liveBrowserVerified: false,
       }),
+      ...overrides,
     },
   });
   t.after(async () => { for (const effect of effects) await effect()(); });
@@ -177,6 +178,118 @@ test('screenshots are validated, stripped, rendered and projected to CardMetaV1'
     saveImages: async images => images.map(image => ({ attachmentId: 'direct', mediaType: image.mediaType, bytes: image.data.length, width: 1, height: 1 })),
   });
   assert.equal(direct.screenshots[0].url, undefined);
+});
+
+test('browser completion card uses the last valid screenshot attachment', async t => {
+  const { tools } = await fixture(t);
+  const output = tools.get('codex_browser_js').output;
+  const first = { attachmentId: 'blue', mediaType: 'image/jpeg', bytes: JPEG.length, width: 800, height: 600 };
+  const last = { ...first, attachmentId: 'green' };
+  const screenshots = [first, last, { ...last, attachmentId: 'invalid', width: 0 }].map(attachment => ({ attachment }));
+  assert.deepEqual(output.presentationMeta({ code: 'capture()' }, { screenshots }).cxu.frameRef, last);
+});
+
+test('browser feed begins before dispatch, forwards worker events and ends on every outcome', async t => {
+  const seen = [];
+  const feed = {
+    beginCall: (...keys) => seen.push(['begin', ...keys]),
+    push: (...params) => seen.push(['push', ...params]),
+    endCall: (...keys) => seen.push(['end', ...keys]),
+    dispose() {},
+  };
+  const { tools, browserPool, runtime } = await fixture(t, {}, { liveFeed: feed });
+  const tool = tools.get('codex_browser_js');
+  assert.equal(runtime.liveFeed, feed);
+  const event = { type: 'status', status: 'running' };
+  for (const outcome of ['success', 'failure', 'timeout', 'cancelled']) {
+    const controller = new AbortController();
+    const exec = makeExec('s', { callId: outcome, signal: controller.signal });
+    seen.length = 0;
+    browserPool.call = async (session, action, _args, options) => {
+      assert.equal(session, 's');
+      assert.equal(action, 'js');
+      assert.deepEqual(seen, [['begin', 's', outcome]]);
+      options.onFeed(event);
+      if (outcome === 'failure') throw new Error('worker failed');
+      if (outcome === 'timeout') throw Object.assign(new Error('timed out'), { code: 'CALL_TIMEOUT' });
+      if (outcome === 'cancelled') controller.abort();
+      return { result: 1 };
+    };
+    const result = tool.execute({ code: '1' }, exec);
+    if (outcome === 'success') assert.deepEqual(await result, { result: 1 });
+    else await assert.rejects(result);
+    assert.deepEqual(seen, [['begin', 's', outcome], ['push', 's', outcome, event], ['end', 's', outcome]]);
+  }
+  seen.length = 0;
+  browserPool.call = async (_session, _action, _args, options) => {
+    assert.equal(options.onFeed, undefined);
+    return { result: 1 };
+  };
+  await tool.execute({ code: '1' }, makeExec('s', { callId: ' ' }));
+  assert.deepEqual(seen, []);
+});
+
+test('private browser preview is UI-only, survives DSH cloning, and reuses canonical screenshots', async t => {
+  const { tools, browserPool, ctx } = await fixture(t);
+  const tool = tools.get('codex_browser_js');
+  const saved = [];
+  const save = ctx.attachments.saveImages;
+  ctx.attachments.saveImages = images => { saved.push(...images); return save(images); };
+  const previewBytes = PNG.toString('base64');
+  const preview = {
+    frame: { base64: previewBytes, mediaType: 'image/png' },
+    cursor: { x: 80, y: 60, width: 800, height: 600, frameId: 'ignored' },
+    browserName: '  Microsoft\n Edge  ', pageTitle: 'Documentation token=private', pageUrl: 'https://example.test/private?token=private',
+    lastAction: 'click', diagnostics: { token: 'do-not-expose' },
+  };
+  const canonical = { ok: true, has_result: true, result: 42, outputs: ['console'] };
+  browserPool.call = async () => ({ ...canonical, _cxu_preview: preview });
+  const args = Object.freeze({ code: '42' });
+  const result = await tool.execute(args, makeExec('s', { arguments: args }));
+  assert.deepEqual(result, canonical);
+  const detached = Object.freeze(structuredClone(result));
+  assert.deepEqual(tool.output.render(args, detached), tool.output.render(args, canonical));
+  const projected = tool.output.presentationMeta(args, detached);
+  assert.deepEqual(projected, tool.output.presentationMeta({}, result));
+  assert.deepEqual(projected.cxu, {
+    version: 1, surface: 'browser', action: 'js', status: 'completed', app: 'Microsoft Edge', detail: 'Documentation token=[redacted]',
+    frameRef: { attachmentId: 'att-0', mediaType: 'image/png', bytes: PNG.length, width: 800, height: 600, name: 'codex-browser-preview.png' },
+    cursor: { x: 80, y: 60, width: 800, height: 600 },
+  });
+  assert(!JSON.stringify(projected).includes(previewBytes));
+  assert(!JSON.stringify(projected).includes('do-not-expose'));
+  assert.equal(tool.output.presentationMeta({ ...args }, detached).cxu.frameRef, undefined);
+  assert.equal(saved.length, 1);
+  assert.deepEqual(saved[0].data, PNG);
+
+  browserPool.call = async () => ({ ...canonical, _cxu_preview: { ...preview, pageTitle: undefined },
+    screenshots: [{ id: 'web-1', mediaType: 'image/jpeg', base64: JPEG.toString('base64') }] });
+  const withScreenshot = await tool.execute(args, makeExec());
+  const reused = tool.output.presentationMeta(args, withScreenshot).cxu;
+  assert.equal(reused.frameRef.name, 'codex-browser-web-1.jpg');
+  assert.equal(reused.detail, 'https://example.test');
+  assert.equal(saved.length, 2);
+});
+
+test('preview attachment failure does not alter the model result or leak errors', async t => {
+  const warnings = [];
+  const logger = { info() {}, warn: message => warnings.push(message), error() {} };
+  const { tools, browserPool, state } = await fixture(t, {}, { logger });
+  state.failSave = true;
+  const canonical = { result: 7, browser: { name: ' Google Chrome ' } };
+  browserPool.call = async () => ({ ...canonical, _cxu_preview: {
+    frame: { base64: PNG.toString('base64'), mediaType: 'image/png' },
+    cursor: { x: -1, y: 1, width: 1, height: 1 }, lastAction: 'navigate',
+  } });
+  const tool = tools.get('codex_browser_js');
+  const result = await tool.execute({ code: '7' }, makeExec());
+  assert.deepEqual(result, canonical);
+  assert.deepEqual(tool.output.presentationMeta({}, result).cxu, {
+    version: 1, surface: 'browser', action: 'js', status: 'completed', app: 'Google Chrome', detail: 'navigate',
+  });
+  assert.equal(warnings.length, 1);
+  assert.match(warnings[0], /UI/);
+  assert(!warnings[0].includes('disk full'));
 });
 
 test('status tools are read-only and worker configuration is namespaced and private', async t => {
@@ -383,7 +496,7 @@ test('strict Cordis proxy activates six tools and executes both read-only status
     if (!Object.hasOwn(object, key)) throw new Error(`unexpected child service ${String(key)}`);
     return object[key];
   } }));
-  assert.deepEqual([...routes.keys()], ['/cxu/ui-config/v1', '/cxu/ui-state/v1', '/cxu/local-asset/v1']);
+  assert.deepEqual([...routes.keys()], ['/cxu/ui-config/v1', '/cxu/ui-state/v1', '/cxu/local-asset/v1', '/cxu/livefeed/v1']);
   for (const dispose of childEffects) dispose();
   assert.equal(routes.size, 0);
   const toolsOnly = new Map();

@@ -33,8 +33,8 @@ export async function storeScreenshots(value, attachments, { surface = 'computer
 
 export function buildFrameRef(screenshots) {
   if (!Array.isArray(screenshots)) return undefined;
-  for (const shot of screenshots) {
-    const ref = shot?.attachment;
+  for (let i = screenshots.length - 1; i >= 0; i--) {
+    const ref = screenshots[i]?.attachment;
     if (!ref || typeof ref.attachmentId !== 'string' || !ref.attachmentId
       || !['image/png', 'image/jpeg', 'image/webp'].includes(ref.mediaType)
       || !Number.isSafeInteger(ref.bytes) || ref.bytes <= 0

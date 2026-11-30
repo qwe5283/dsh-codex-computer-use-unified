@@ -4,6 +4,7 @@ import { discoverBrowserDesktop } from '../shared/discovery.mjs';
 import { BrowserUseError, ERROR_CODES, FAILURE_STAGES, describeBrowserError } from '../shared/errors.mjs';
 import { createWorkerProtocol } from '../shared/ipc.mjs';
 import { createBrowserCua, decorateTab, listBrowserOpenTabs } from './browser-cua.mjs';
+import { LiveCaptureSession } from './live-capture.mjs';
 import { DEFAULT_CODEX_APP_VERSION, NodeReplAdapter, truncateText } from './node-repl-adapter.mjs';
 import { ReplEvaluator, formatConsoleArgs, unwrapDisplayBridgeArg } from './repl-eval.mjs';
 
@@ -32,6 +33,7 @@ export function startBrowserWorker({
   let runtime, adapter, agent, evaluator, initializing, releasing;
   let codexAppVersion;
   let restoreConsole;
+  const browserNames = new Map();
 
   // Native displayBridge logs in the worker's main realm, not in the REPL context.
   if (captureMainConsole) {
@@ -51,16 +53,21 @@ export function startBrowserWorker({
     restoreConsole = () => Object.assign(console, original);
   }
 
-  const recordMark = (mark, handoff = false) => {
+  const liveCapture = () => callContext.getStore()?.capture;
+  const recordMark = async (mark, handoff = false) => {
     const call = callContext.getStore();
     if (!call?.collector || call.collector !== adapter?.activeCollector || call.signal.aborted) return;
-    if (handoff) {
-      call.handoff = mark;
-      const { reason, detail } = mark;
-      call.feed({ type: 'handoff', stage: 'waiting', reason, ...(detail ? { detail } : {}) });
-    } else {
+    call.capture.selectTab(mark);
+    if (!handoff) {
       call.deliverables.set(mark.tabId, mark);
+      return;
     }
+    call.handoff = mark;
+    const { reason, detail } = mark;
+    const feedDetail = detail?.slice(0, 512).replace(/[\p{Cc}\p{Cf}]/gu, ' ').trim();
+    call.capture.emitter.emit({ type: 'handoff', stage: 'waiting', reason, ...(feedDetail ? { detail: feedDetail } : {}) });
+    // Explicit marks may capture; fail-closed elicitation never starts another RPC.
+    if (mark.tabId) await call.capture.captureFrame();
   };
 
   async function initialize({ config, accessEnv, sessionId, turnId, callId }, signal) {
@@ -73,7 +80,17 @@ export function startBrowserWorker({
       adapter = new NodeReplAdapter({
         browserService, accessEnv, availableBackends: config.availableBackends, codexAppVersion,
         accessibilityWasmPath: runtime.accessibilityWasmPath,
-        onElicitation: request => callContext.getStore()?.elicit(request) ?? { action: 'cancel' },
+        onElicitation: request => {
+          const call = callContext.getStore();
+          return !call || call.capturingPreview ? { action: 'cancel' } : call.elicit(request);
+        },
+        onUnsupportedElicitation: kind => {
+          if (callContext.getStore()?.capturingPreview || (kind !== 'browser_auth' && kind !== 'browser_email_otp')) return;
+          return recordMark({ kind: 'user-action-required', reason: 'authentication',
+            detail: kind === 'browser_email_otp' ? '在浏览器中手动完成邮箱验证码验证。' : '在浏览器中手动完成登录。' }, true);
+        },
+        onRpc: request => liveCapture()?.observeRpc(request),
+        onImageRecorded: image => liveCapture()?.recordImage(image),
         assertCallActive: () => callContext.getStore()?.signal.throwIfAborted(),
       });
       await adapter.install();
@@ -86,6 +103,7 @@ export function startBrowserWorker({
         onAutoEmit: value => adapter.markAutoEmitted(value),
         onDeliverable: mark => recordMark(mark),
         onHandoff: mark => recordMark(mark, true),
+        onTabSelected: summary => liveCapture()?.selectTab(summary),
       };
       agent = await browserClient.setupBrowserRuntime({ environment: 'codex-app', decorateTab: tab => decorateTab(tab, tabDeps) });
       signal.throwIfAborted();
@@ -224,6 +242,13 @@ export function startBrowserWorker({
 
   async function handleJs({ args }, call) {
     if (args.reset_repl === true) evaluator.reset();
+    const capture = call.capture = new LiveCaptureSession({
+      feed: call.feed, signal: call.signal, browserNames, timers,
+      // Preview RPCs suppress approval prompts and bypass the client display hooks.
+      rawBrowserRpc: request => callContext.run({ signal: call.signal, capturingPreview: true },
+        () => adapter.rawBrowserRpc(request)),
+    });
+    capture.emitter.emit({ type: 'status', status: 'running' });
     call.collector = adapter.beginExecution();
     let evalOutcome, hookSummary;
     let evaluated = false;
@@ -239,8 +264,14 @@ export function startBrowserWorker({
       hookSummary = await adapter.runAfterSubmittedCodeHooks();
     } finally {
       adapter.endExecution();
+      try {
+        if (!call.signal.aborted) await capture.emitter.flushPending();
+      } finally {
+        capture.close();
+      }
     }
     if (!evaluated) throw describeBrowserError(evalError);
+    const preview = capture.preview();
     const collected = call.collector;
     return {
       ok: true,
@@ -256,6 +287,7 @@ export function startBrowserWorker({
       ...(hookSummary.errors.length > 0 ? { hook_warnings: hookSummary.errors } : {}),
       ...(call.handoff ? { handoff: call.handoff } : {}),
       ...(call.deliverables.size ? { deliverables: [...call.deliverables.values()] } : {}),
+      ...(preview ? { _cxu_preview: preview } : {}),
     };
   }
 

@@ -144,6 +144,29 @@ test('agent and session disposal stop both runtimes without touching other sessi
   assert(!computerPool.stops.includes('other'));
 });
 
+test('browser stop and session disposal prune live channels; plugin unload releases the rest', async () => {
+  const { runtime: { liveFeed, lifecycle }, events, effects } = fixture();
+  for (const sessionId of ['stopped', 'disposed', 'other']) liveFeed.beginCall(sessionId, 'call');
+  liveFeed.beginCall('disposed', 'retained');
+  liveFeed.endCall('disposed', 'retained');
+  const waiting = sessionId => liveFeed.poll({ sessionId, callId: 'call' });
+  const [stopped, disposed, other] = [waiting('stopped'), waiting('disposed'), waiting('other')];
+  assert.equal(liveFeed.getStats().activeWaiters, 3);
+  await lifecycle.stopBrowserSession('stopped');
+  assert.equal((await stopped).state, 'done');
+  assert.equal((await waiting('stopped')).state, 'absent');
+  events.get('session/disposed')({ id: 'disposed' });
+  assert.equal((await disposed).state, 'done');
+  assert.equal((await liveFeed.poll({ sessionId: 'disposed', callId: 'retained' })).state, 'absent');
+  assert.equal(liveFeed.getStats().activeWaiters, 1);
+  await lifecycle.flush();
+  await effects[0]()();
+  assert.equal((await other).state, 'done');
+  assert.equal(liveFeed.getStats().activeWaiters, 0);
+  assert.equal(liveFeed.getStats().activeCalls, 0);
+  assert.equal(liveFeed.getStats().retainedCalls, 0);
+});
+
 test('ctx.effect aborts execution and disposes both pools exactly once', async () => {
   const { effects, runtime, computerPool, browserPool } = fixture();
   assert.equal(effects.length, 1);

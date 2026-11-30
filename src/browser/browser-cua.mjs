@@ -331,7 +331,7 @@ function matchBrowserInfo(browsers, selector) {
 /**
  * Create a session-scoped `cua` facade over `@oai/browser-desktop`'s `agent`.
  */
-export function createBrowserCua({ agent, write, emitImage, onAutoEmit, onDeliverable, onHandoff } = {}) {
+export function createBrowserCua({ agent, write, emitImage, onAutoEmit, onDeliverable, onHandoff, onTabSelected } = {}) {
   const decoratorDeps = { write, emitImage, onAutoEmit, onDeliverable, onHandoff };
 
   async function resolveBrowser(selector) {
@@ -497,10 +497,11 @@ export function createBrowserCua({ agent, write, emitImage, onAutoEmit, onDelive
       }
 
       decorateTab(tab, decoratorDeps);
+      const currentUrl = candidate.managed?.url ?? candidate.user?.url ?? '';
+      const currentTitle = candidate.managed?.title ?? candidate.user?.title ?? '';
+      onTabSelected?.({ browser: info, browserId: info.id, tabId: tab.id, url: currentUrl, title: currentTitle });
 
       if (options?.emit !== false) {
-        const currentUrl = candidate.managed?.url ?? candidate.user?.url ?? '';
-        const currentTitle = candidate.managed?.title ?? candidate.user?.title ?? '';
         if (isNewTabUrl(currentUrl)) {
           write?.(JSON.stringify({ id: String(tab.id), browserId: info.id, title: currentTitle, url: currentUrl }, null, 2));
         } else {
@@ -520,7 +521,7 @@ export function createBrowserCua({ agent, write, emitImage, onAutoEmit, onDelive
       }
 
       const targetUrl = rawUrl !== undefined ? normalizeUrl(rawUrl) : null;
-      const { browser } = await resolveBrowser(browserSelector);
+      const { browser, info } = await resolveBrowser(browserSelector);
 
       if (typeof options?.sessionName === 'string' && options.sessionName.trim() && typeof browser.nameSession === 'function') {
         await browser.nameSession(options.sessionName.trim());
@@ -542,6 +543,7 @@ export function createBrowserCua({ agent, write, emitImage, onAutoEmit, onDelive
         }
       }
 
+      onTabSelected?.({ browser: info, browserId: info.id, tabId: tab.id });
       if (options?.emit !== false && targetUrl && !isNewTabUrl(targetUrl)) {
         await tab.getAXState({ disableDiffing: true, emit: true });
       }

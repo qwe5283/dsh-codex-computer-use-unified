@@ -105,6 +105,13 @@ function runWithTimeout(fn, timeoutMs) {
   });
 }
 
+function observe(notify) {
+  try {
+    const result = notify();
+    return typeof result === 'function' ? result : result?.catch?.(() => {});
+  } catch { /* UI observation must not affect native behavior */ }
+}
+
 function connectPipe(pipePath, timeoutMs = 10_000) {
   return new Promise((resolve, reject) => {
     const socket = net.createConnection(pipePath);
@@ -151,6 +158,9 @@ export class NodeReplAdapter {
     cwd = process.cwd(),
     tmpDir = join(tmpdir(), `dsh-browser-use-${process.pid}-${randomBytes(4).toString('hex')}`),
     onElicitation = null,
+    onUnsupportedElicitation = null,
+    onRpc = null,
+    onImageRecorded = null,
     assertCallActive = () => {},
   } = {}) {
     if (!browserService || typeof browserService.handleRpc !== 'function') {
@@ -176,6 +186,9 @@ export class NodeReplAdapter {
     this.cwd = cwd;
     this.tmpDir = tmpDir;
     this.onElicitation = onElicitation;
+    this.onUnsupportedElicitation = onUnsupportedElicitation;
+    this.onRpc = onRpc;
+    this.onImageRecorded = onImageRecorded;
     this.assertCallActive = assertCallActive;
 
     this.env = Object.freeze({
@@ -306,6 +319,7 @@ export class NodeReplAdapter {
   recordImage(input) {
     const collector = this.activeCollector;
     const normalized = normalizeImageInput(input, { maxImageBytes: DEFAULT_MAX_IMAGE_BYTES });
+    observe(() => this.onImageRecorded?.(normalized));
     if (!collector) {
       return { mediaType: normalized.mediaType, bytes: normalized.bytes, recorded: false };
     }
@@ -328,6 +342,11 @@ export class NodeReplAdapter {
     const collector = this.activeCollector;
     if (!collector || !meta || typeof meta !== 'object') return;
     Object.assign(collector.responseMeta, sanitizeResponseMeta(meta));
+  }
+
+  rawBrowserRpc(request) {
+    this.assertCallActive();
+    return this.browserService.handleRpc(request);
   }
 
   async install() {
@@ -354,13 +373,25 @@ export class NodeReplAdapter {
         return self.requestMeta;
       },
       async rpc(service, request) {
-        self.assertCallActive();
         if (service !== 'browser') {
+          self.assertCallActive();
           throw new BrowserUseError(`不支持的 NodeRepl 受信任服务：${String(service)}`, {
             stage: FAILURE_STAGES.NODE_REPL_ADAPTER,
           });
         }
-        return await self.browserService.handleRpc(request);
+        const after = observe(() => self.onRpc?.(request));
+        let result, error;
+        let failed = false;
+        try {
+          result = await self.rawBrowserRpc(request);
+          return result;
+        } catch (cause) {
+          failed = true;
+          error = cause;
+          throw cause;
+        } finally {
+          if (typeof after === 'function') await observe(() => after({ result, error, failed }));
+        }
       },
       nativePipe: {
         async createConnection(pipePath) {
@@ -383,7 +414,11 @@ export class NodeReplAdapter {
         },
       },
       async createElicitation(request) {
-        if (isUnsupportedElicitation(request) || self.disposed || typeof self.onElicitation !== 'function') {
+        if (isUnsupportedElicitation(request)) {
+          if (!self.disposed) observe(() => self.onUnsupportedElicitation?.(request?.meta?.codex_approval_kind));
+          return { action: 'cancel', meta: { 'openai/client_unsupported': true } };
+        }
+        if (self.disposed || typeof self.onElicitation !== 'function') {
           return { action: 'cancel', meta: { 'openai/client_unsupported': true } };
         }
         const meta = {};

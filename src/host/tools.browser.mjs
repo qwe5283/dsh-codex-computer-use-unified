@@ -3,8 +3,11 @@ import { authorizeToolCall } from '../shared/approval.mjs';
 import { ERROR_CODES, OUTCOMES, UnifiedError, describeBrowserError, formatModelHint } from '../shared/errors.mjs';
 import { inspectBrowserEnvironment } from '../shared/discovery.mjs';
 import { buildTool } from './tools.computer.mjs';
-import { storeScreenshots } from './screenshots.mjs';
+import { buildFrameRef, storeScreenshots } from './screenshots.mjs';
 import { buildCardMeta, getBrowserStatus } from './status.mjs';
+
+const presentationExtras = new WeakMap();
+const presentationExtrasByArgs = new WeakMap();
 
 export function renderBrowserResult(_args, value = {}) {
   const {
@@ -33,12 +36,6 @@ export function renderBrowserResult(_args, value = {}) {
   return content;
 }
 
-const browserOutput = {
-  schema: {},
-  render: renderBrowserResult,
-  presentationMeta: (args, value) => buildCardMeta({ surface: 'browser', action: args.action ?? 'js', args, value }),
-};
-
 function hinted(error) {
   const normalized = describeBrowserError(error);
   return new UnifiedError(`${normalized.message}\n${formatModelHint(normalized, 'browser')}`, {
@@ -54,7 +51,7 @@ function requireSession(exec) {
 }
 
 async function runBrowserCall(exec, { action, args, defaultReason }, runtime) {
-  const { ctx, config, browserPool, approveBrowserAccess, handleElicitation, lifecycle } = runtime;
+  const { ctx, config, browserPool, approveBrowserAccess, handleElicitation, lifecycle, liveFeed } = runtime;
   const sessionId = requireSession(exec);
   const turnId = lifecycle.resolveTurnId(sessionId, exec.agent.session);
   const signal = exec?.signal ? AbortSignal.any([exec.signal, lifecycle.disposal.signal]) : lifecycle.disposal.signal;
@@ -68,22 +65,33 @@ async function runBrowserCall(exec, { action, args, defaultReason }, runtime) {
   });
   const { confirm: _confirm, reason: _reason, timeout_ms: timeoutMs, ...workerArgs } = args;
   const wireConfig = buildBrowserWireConfig(config, { timeoutMsOverride: timeoutMs });
+  const { callId } = exec;
+  const feed = typeof callId === 'string' && callId.trim() && callId.trim().length <= 256 ? liveFeed : undefined;
+  signal.throwIfAborted();
+  feed?.beginCall(sessionId, callId);
   try {
     const value = await browserPool.call(sessionId, action, workerArgs, {
-      turnId, callId: exec.callId, config: wireConfig, signal, grantAccess: true,
+      turnId, callId, config: wireConfig, signal, grantAccess: true,
       onElicitation: (request, elicitationSignal) => handleElicitation({ ...exec, signal: elicitationSignal }, request),
+      ...(feed && { onFeed: event => feed.push(sessionId, callId, event) }),
     });
     signal.throwIfAborted();
     return value;
   } catch (error) {
     throw hinted(error);
+  } finally {
+    feed?.endCall(sessionId, callId);
   }
 }
 
 export function registerBrowserTools(ctx, runtime) {
   const outputFor = action => ({
-    ...browserOutput,
-    presentationMeta: (args, value) => buildCardMeta({ surface: 'browser', action, args, value }),
+    schema: {},
+    render: renderBrowserResult,
+    presentationMeta: (args, value) => buildCardMeta({
+      surface: 'browser', action, args, value,
+      extras: action === 'js' ? presentationExtras.get(value) ?? presentationExtrasByArgs.get(args) : undefined,
+    }),
   });
   const statusTool = buildTool({
     name: 'codex_browser_status',
@@ -138,13 +146,36 @@ export function registerBrowserTools(ctx, runtime) {
       const raw = await runBrowserCall(exec, {
         action: 'js', args, defaultReason: '在外部浏览器中执行 Codex Browser Use JavaScript 操作。',
       }, runtime);
+      const { _cxu_preview: preview, ...canonicalRaw } = raw && typeof raw === 'object' ? raw : {};
+      let stored;
       try {
-        return await storeScreenshots(raw, ctx.attachments, { surface: 'browser' });
+        stored = await storeScreenshots(canonicalRaw, ctx.attachments, { surface: 'browser' });
       } catch (error) {
         throw hinted(new UnifiedError(`浏览器 JS 已执行完毕，但保存截图附件失败：${error.message}`, {
           code: ERROR_CODES.ACTION_REFRESH_FAILED, outcome: OUTCOMES.EXECUTED, cause: error,
         }));
       }
+      if (preview) {
+        let frameRef = buildFrameRef(stored.screenshots);
+        if (!frameRef && preview.frame?.base64) {
+          try {
+            const { base64, mediaType } = preview.frame;
+            const attached = await storeScreenshots({ screenshots: [{ id: 'preview', base64, mediaType }] },
+              ctx.attachments, { surface: 'browser' });
+            frameRef = buildFrameRef(attached.screenshots);
+          } catch {
+            runtime.logger?.warn?.('浏览器 UI 预览附件保存失败。');
+          }
+        }
+        const extras = {
+          frameRef, cursor: preview.cursor, app: preview.browserName,
+          detail: preview.pageTitle || preview.pageUrl || preview.lastAction,
+        };
+        presentationExtras.set(stored, extras);
+        // DSH clones the tool result before projection but passes the same invocation arguments.
+        if (exec.arguments === args) presentationExtrasByArgs.set(args, extras);
+      }
+      return stored;
     },
   });
   ctx.tools.register(jsTool);
