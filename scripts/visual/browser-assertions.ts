@@ -77,6 +77,12 @@ const zeroInsets = (el: Element) => [css(el).top, css(el).right, css(el).bottom,
 const authored = (el: Element, matches: (style: CSSStyleDeclaration) => boolean) =>
   [...document.styleSheets].flatMap(sheet => [...sheet.cssRules]).some(rule =>
     rule instanceof CSSStyleRule && el.matches(rule.selectorText) && matches(rule.style))
+function onePixelBorder(errors: Record<string, unknown>, name: string, node: Element) {
+  measure(errors, `${name} authored 1px`, authored(node, style => style.borderTopWidth === '1px'
+    || /^1px\s/.test(style.getPropertyValue('border'))), true)
+  const snapped = Math.max(1, Math.floor(devicePixelRatio)) / devicePixelRatio
+  pixels(errors, `${name} DPR-adjusted`, css(node).borderTopWidth, snapped, .01)
+}
 const easingOut = (value: string) => ['ease-out', 'cubic-bezier(0, 0, 0.2, 1)'].includes(value)
 
 export async function runBrowserAssertions(show: ReturnType<typeof mountBrowserProbes>, interact: (kind: string, selector?: string) => Promise<void>) {
@@ -94,7 +100,7 @@ export async function runBrowserAssertions(show: ReturnType<typeof mountBrowserP
   await check('B-01', () => matrixCheck('active', (node, dark, _zh, _reduced, errors) => {
     pixels(errors, 'shell width', rect(node).width, 360)
     pixels(errors, 'shell radius', css(node).borderRadius, 16)
-    pixels(errors, 'shell border', css(node).borderTopWidth, 1, 0)
+    onePixelBorder(errors, 'shell border', node)
     color(errors, 'surface', css(node).backgroundColor, gray(dark ? 48 : 255))
     color(errors, 'border color', css(node).borderTopColor, gray(dark ? 255 : 13, (dark ? 31 : 26) / 255))
     measure(errors, 'box shadow', css(node).boxShadow, 'none')
@@ -124,7 +130,8 @@ export async function runBrowserAssertions(show: ReturnType<typeof mountBrowserP
     geometry(errors, 'preview geometry', view, width, width / (18 / 11))
     measure(errors, 'ratio', r.width / r.height, 18 / 11, near(r.width / r.height, 18 / 11, .01))
     measure(errors, 'margins', [sizer.marginInlineStart, sizer.marginInlineEnd, sizer.marginBottom, css(view).insetBlockEnd], Array(4).fill('12px'))
-    measure(errors, 'preview frame', [css(view).borderRadius, css(view).borderTopWidth], ['16px', '1px'])
+    measure(errors, 'preview radius', css(view).borderRadius, '16px')
+    onePixelBorder(errors, 'preview border', view)
   }
   await check('B-04', () => matrixCheck('active', (node, _dark, _zh, _reduced, errors) => defaultPreview(node, errors, 334)))
   await check('B-05', async () => {
