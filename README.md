@@ -1,0 +1,164 @@
+# dsh-codex-computer-use-unified
+
+在 Windows 上复用本机已安装的 Codex Desktop 运行时（`@oai/sky`、`@oai/browser-desktop` 与配套原生组件），为 DeepSeek Harness（DSH）提供统一的**电脑操控**与**外部浏览器操控**体验。
+
+> **免责声明**：本插件为社区插件，仅在运行期只读调用用户本机已安装的 Codex 运行时，**不是 OpenAI 或 DeepSeek 官方产品**，亦不包含、不打包、不再分发任何 OpenAI 专有代码、二进制程序、字体或品牌标识。详情见 [第三方组件说明](docs/third-party-notices.md)。
+
+---
+
+## 核心特性
+
+- **双运行时隔离**：电脑操控（单主 `SingleOwnerPool`）与外部浏览器操控（每会话独立 `PerSessionPool`，上限 8 会话）运行在独立 Node 子进程中，互不干扰。
+- **对话流原生卡片体验**：
+  - **电脑操控活动行（ActivityRow）**：紧凑单行展示操作摘要、动画图标与可展开参数/结果/截图详情，支持 `codex` / `host` 双外观与亮暗主题。
+  - **浏览器操控卡片（BrowserUseCard）**：支持执行期间通过鉴权 long-poll 实时推送页面预览帧、代理光标平滑移动、登录/验证码/OTP 人工接管态（`handoff`）、完成后自适应摘要卡（54×36 缩略图）以及右侧栏实时预览面板。
+  - **统一审批与设置**：全部应用授权、站点授权、外部浏览器访问授权与 `confirm: true` 敏感操作确认统一复用 DSH 原生审批卡片（带风险提示、防合成点击守卫及按 profile 持久化的「始终允许」/即时撤销），并提供 **设置 → 电脑操控 / 浏览器操控** 双面板。
+- **原生桌面状态条中文化**：通过插件数据目录内的私有 `CODEX_HOME` 写入 `computer-use/config.json`，使原生蓝色状态条跟随 DSH 语言与主题强调色，**绝不读写用户的 `~/.codex`**。
+
+---
+
+## 环境要求
+
+- **操作系统**：Windows（仅支持 `win32`）
+- **Node.js**：`>= 24.9.0`
+- **DeepSeek Harness**：`>= 0.2.2-rc.5 < 0.3.0`（桌面版 `desktop` profile 为最终目标；开发期可用 `web` profile 验证）
+- **本机 Codex Desktop**：已安装并包含 `@oai/sky`、`@oai/browser-desktop` 与 `codex.exe`（已实测适配 Codex Desktop `26.1120.6357.1`：`@oai/sky 0.7.26`、`@oai/browser-desktop 0.1.1`）
+- **外部浏览器操控前置**：Microsoft Edge 或 Google Chrome 已安装并启用 ChatGPT 扩展，且已注册原生消息宿主 `com.openai.codexextension`
+
+---
+
+## 安装与卸载
+
+> 如果此前安装过旧插件 `dsh-codex-browser-use` 或 `dsh-codex-computer-use`，请先参阅 [迁移指南](docs/MIGRATION.md) 卸载旧包，避免同名工具冲突（fail-closed）。
+
+### 从 `.tgz` 发布包安装（推荐）
+
+```powershell
+dsh plugin --profile desktop add "C:\路径\dsh-codex-computer-use-unified-0.1.0.tgz" --ignore-scripts
+```
+
+### 从本地源码目录安装
+
+源码安装前需先构建前端客户端产物 `lib/client.js`：
+
+```powershell
+pnpm install
+npm run build:client
+dsh plugin --profile desktop add "C:\路径\dsh-codex-computer-use-unified" --ignore-scripts
+```
+
+安装完成后**重启 DeepSeek Harness**。
+
+### 卸载
+
+```powershell
+dsh plugin --profile desktop remove dsh-codex-computer-use-unified
+```
+
+停用或卸载插件会自动中止在途调用、关闭全部工作进程与 Browser Access 命名管道、清理实时预览通道并移除注册工具。
+
+---
+
+## 使用方式
+
+### 斜杠命令
+
+插件在输入框 `/` 与 `+` 菜单中注册两条命令（支持附带图片/文件附件）：
+
+- `/codex-computer-use <任务描述 | status | stop>`：提交桌面任务，或零 token 检查本机 `@oai/sky` 状态 / 立即停止本会话电脑操控并释放原生状态条。
+- `/codex-browser-use <任务描述 | status | stop>`：提交外部浏览器任务，或零 token 检查扩展与运行时状态 / 立即停止本会话浏览器工作进程与授权管道。
+
+### 注册工具（6 个）
+
+| 表面 | 工具名 | 能力 |
+|---|---|---|
+| 电脑操控 | `codex_computer_read` | `status`、`stop`、`list_windows`、`list_apps`、`get_window_state` |
+| 电脑操控 | `codex_computer_action` | `launch_app`、`click`、`press_key`、`type_text`、`scroll`、`set_value`、`drag`、`perform_secondary_action`、`activate_window` |
+| 浏览器操控 | `codex_browser_status` | 只读检查 `@oai/browser-desktop`、Edge/Chrome 扩展与原生消息宿主状态 |
+| 浏览器操控 | `codex_browser_setup` | 申请外部浏览器访问授权、初始化会话隔离 REPL 并列出可用浏览器与标签页 |
+| 浏览器操控 | `codex_browser_js` | 在持久化 REPL 中通过高层 `cua` + AX 无障碍树或 `agent` 操作浏览器并实时回传预览帧 |
+| 浏览器操控 | `codex_browser_stop` | 停止当前会话的浏览器工作进程、关闭命名管道并清除会话授权缓存 |
+
+### 设置面板
+
+打开 DSH **设置**：
+
+- **电脑操控**：查看 Windows 交互桌面/画面捕获/权限级别及 `@oai/sky` / `codex.exe` 状态、查看物理 `Esc` 中断说明、管理并一键撤销已授权应用、切换卡片外观（`Codex` / `宿主主题`）、配置原生状态条强调色与语言、以及可选的本机资源只读开关。
+- **浏览器操控**：查看并切换默认外部浏览器 backend、检查 Edge/Chrome 扩展与原生消息宿主诊断、管理并撤销外部浏览器访问与已授权站点。
+
+---
+
+## 安全模型与权限边界
+
+1. **默认拒绝的 Browser Access 管道**：每个浏览器会话由 Host 创建独立命名管道与 Ed25519 密钥对，仅在用户授权后按 `(sessionId, turnId)` 签发短期令牌，轮次结束自动撤销。
+2. **敏感操作强制人工确认**：凡设置 `confirm: true`（付款、删除、提交、账号/安全变更、对外发送等），在包括「完全权限」在内的**所有权限模式下**都强制弹出原生确认卡且不提供「始终允许」，并在捕获期拦截非可信（`isTrusted: false`）合成点击。
+3. **凭据与验证码 fail-closed**：遇到登录认证、验证码、一次性口令（OTP）或含表单输入字段的原生 elicitation，一律拒绝自动代填并切换为人工接管（`handoff`）。
+4. **物理中断与自动清理**：操控桌面期间随时按物理 `Esc` 键即可立即终止本轮操作并锁定本轮；取消、超时、轮次结束、会话切换/销毁或插件卸载均自动释放工作进程、命名管道与临时目录。
+5. **不触碰 `~/.codex` 与可选本机资源（D2）**：默认只使用系统字体与自绘资源；`assets.useLocalCodexAssets` 默认关闭，开启后仅只读读取用户本机 Codex 安装目录资源供本地界面渲染，风险与版权边界见 [第三方组件说明](docs/third-party-notices.md)。
+
+---
+
+## 配置参考
+
+`cordis.patch.yml` 中的显式默认配置：
+
+```yaml
+- insert:
+    - id: dsh-codex-computer-use-unified
+      name: dsh-codex-computer-use-unified
+      config:
+        computer:
+          timeoutMs: 30000          # 1000–120000 ms
+          approvalTimeoutMs: 120000 # 1–600000 ms
+          skyDir: null              # 可选覆盖 @oai/sky 路径
+          codexPath: null           # 可选覆盖 codex.exe 路径
+          allowedApps: []           # 可选应用白名单
+          observationTtlMs: 120000  # 1000–600000 ms
+          overlay:
+            enabled: true
+            accentColor: null       # '#rrggbb' 或 null（跟随主题）
+            locale: null            # 如 'zh-CN' / 'en-US' 或 null（跟随 DSH）
+        browser:
+          timeoutMs: 60000          # 1000–300000 ms
+          approvalTimeoutMs: 120000 # 1–600000 ms
+          browserDesktopDir: null   # 可选覆盖 @oai/browser-desktop 路径
+          availableBackends: chrome # 外部浏览器扩展 backend（v1 自动过滤 iab）
+        autoApprove:
+          browserAccess: false
+          apps: false
+        appearance: codex           # 'codex' | 'host'
+        assets:
+          useLocalCodexAssets: false
+```
+
+从旧插件升级的旧键兼容对照见 [迁移指南](docs/MIGRATION.md)。
+
+---
+
+## 已知限制与路线图
+
+- **Windows 原生浏览器 URL 策略停止**：通过电脑操控直接操作部分桌面浏览器时，原生运行时可能因平台 URL 策略限制终止本轮；插件会识别并锁定本轮，请改用 `codex_browser_*` 浏览器操控工具。
+- **内置浏览器（IAB backend）**：v1 聚焦外部浏览器扩展操控，DSH 内置浏览器作为 IAB backend 规划在 **v1.1**；当前版本可与 `dsh-sidebar-control` 安全共存。
+- **Codex 升级兼容**：运行时与 CLI 均采用动态发现与版本指纹；如本机 Codex Store 升级导致异常，请先运行 `doctor` 诊断。
+
+---
+
+## 诊断与开发验证
+
+```powershell
+# 环境与只读双探针诊断（不操作桌面、不连接真实标签页）
+npm run doctor
+# 或安装后执行：npx dsh-codex-computer-use-unified doctor
+
+# 构建客户端、静态检查与全量测试
+npm run build:client
+npm run check
+npm test
+
+# 视觉回归（需本机 Chrome）
+npm run build:harness
+node scripts/visual/run-visual-snapshots.mjs
+node scripts/visual/run-dpi-matrix.mjs
+```
+
+详细验证记录与边界说明见 [docs/validation.md](docs/validation.md) 与 [docs/third-party-notices.md](docs/third-party-notices.md)。

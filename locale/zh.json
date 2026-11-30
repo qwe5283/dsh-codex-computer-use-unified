@@ -1,6 +1,7 @@
 {
   "meta": {
     "title": "Codex 电脑与浏览器操控",
-    "description": "在 Windows 上复用本机已安装的 Codex 运行时，为 DeepSeek Harness 提供电脑与浏览器操控。这是社区插件，非 OpenAI 或 DeepSeek 官方产品。"
+    "description": "在 Windows 上复用本机已安装的 Codex 运行时，为 DeepSeek Harness 提供电脑操控（codex_computer_*、/codex-computer-use）与外部浏览器操控（codex_browser_*、/codex-browser-use），包含对话流活动行、实时浏览器预览卡片、右侧栏预览、原生审批确认卡片以及「设置 → 电脑操控 / 浏览器操控」。敏感操作（confirm=true）始终要求当次人工确认；停用插件会立即停止工作进程并移除工具。这是社区插件，非 OpenAI 或 DeepSeek 官方产品。",
+    "detail": "docs/DETAIL.zh.md"
   }
 }

@@ -55,6 +55,20 @@ assert(/<svg\b[^>]*>[\s\S]*<\/svg\s*>/i.test(icon), 'icon.svg 不是有效 SVG�
 assert(!/<(script|style|foreignObject|image|text)\b/i.test(icon), 'icon.svg 包含不允许的标签。');
 assert(!/<!DOCTYPE|<!ENTITY|(?:href|src)\s*=\s*["'](?:https?:)?\/\//i.test(icon), 'icon.svg 必须自包含且不含外部资源。');
 
+for (const docFile of ['README.md', 'LICENSE', 'docs/DETAIL.md', 'docs/DETAIL.zh.md', 'docs/preview.svg', 'docs/third-party-notices.md', 'docs/MIGRATION.md']) {
+  assert((await stat(path(docFile))).isFile(), `缺少发布文档或资源：${docFile}。`);
+}
+const previewStats = await stat(path('docs/preview.svg'));
+assert(previewStats.size > 0 && previewStats.size <= 5 * 1024 * 1024, `docs/preview.svg 大小超出限制：${previewStats.size} bytes。`);
+const preview = await readFile(path('docs/preview.svg'), 'utf8');
+assert(/<svg\b[^>]*width="640"[^>]*height="300"[^>]*viewBox="0 0 640 300"[^>]*>[\s\S]*<\/svg\s*>/i.test(preview), 'docs/preview.svg 尺寸或结构不符合 640×300 规范。');
+assert(!/<(script|style|foreignObject|image|text)\b/i.test(preview), 'docs/preview.svg 包含不允许的标签。');
+assert(!/<!DOCTYPE|<!ENTITY|(?:href|src)\s*=\s*["'](?:https?:)?\/\//i.test(preview), 'docs/preview.svg 必须自包含且不含外部资源。');
+for (const detailFile of ['docs/DETAIL.md', 'docs/DETAIL.zh.md']) {
+  const lines = (await readFile(path(detailFile), 'utf8')).trim().split(/\r?\n/);
+  assert(lines.length === 1 && /^!\[[^\]]+\]\(preview\.svg\)$/.test(lines[0]), `${detailFile} 必须仅为单行 preview.svg 图片引用。`);
+}
+
 const clientStats = await stat(path('lib/client.js'));
 assert(clientStats.size > 0, 'lib/client.js 为空。');
 const client = await readFile(path('lib/client.js'), 'utf8');

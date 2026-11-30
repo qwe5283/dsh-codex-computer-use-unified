@@ -1,0 +1,83 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="640" height="300" viewBox="0 0 640 300">
+  <defs>
+    <linearGradient id="cxu-bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#f3f6fb"/>
+      <stop offset="100%" stop-color="#e8eef7"/>
+    </linearGradient>
+    <linearGradient id="cxu-frame" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#dbe9f8"/>
+      <stop offset="100%" stop-color="#d2ebe5"/>
+    </linearGradient>
+    <linearGradient id="cxu-shimmer" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#96a3b5"/>
+      <stop offset="50%" stop-color="#4e6e9e"/>
+      <stop offset="100%" stop-color="#96a3b5"/>
+    </linearGradient>
+  </defs>
+  <rect x="0.5" y="0.5" width="639" height="299" rx="18" fill="url(#cxu-bg)" stroke="#cdd7e6"/>
+
+  <!-- Left column: Desktop ActivityRow & native approval shield -->
+  <g transform="translate(36 42)">
+    <rect x="0" y="0" width="236" height="40" rx="10" fill="#ffffff" stroke="#d5deec"/>
+    <rect x="12" y="12" width="16" height="12" rx="2.5" fill="none" stroke="#5078b6" stroke-width="1.8"/>
+    <path d="M16.5 27.5h7M20 24v3.5" fill="none" stroke="#5078b6" stroke-width="1.8" stroke-linecap="round"/>
+    <rect x="38" y="15" width="112" height="10" rx="5" fill="url(#cxu-shimmer)"/>
+    <path d="M214 16.5l4 3.5-4 3.5" fill="none" stroke="#7c8aa0" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+
+    <!-- Expanded desktop detail lines -->
+    <rect x="0" y="52" width="236" height="86" rx="12" fill="#ffffff" stroke="#d5deec"/>
+    <rect x="16" y="66" width="54" height="7" rx="3.5" fill="#9fb0c8"/>
+    <rect x="16" y="81" width="196" height="8" rx="4" fill="#d9e2ef"/>
+    <rect x="16" y="96" width="164" height="8" rx="4" fill="#e5ebf4"/>
+    <rect x="16" y="114" width="96" height="12" rx="6" fill="#e5f4f0" stroke="#99d5c8"/>
+    <circle cx="26" cy="120" r="3" fill="#35a894"/>
+    <rect x="34" y="117.5" width="62" height="5" rx="2.5" fill="#35a894" opacity="0.65"/>
+
+    <!-- Native approval & settings card -->
+    <rect x="0" y="152" width="236" height="64" rx="12" fill="#ffffff" stroke="#d5deec"/>
+    <path d="M24 168l12 4.5v8.5c0 7.2-5 12.6-12 15-7-2.4-12-7.8-12-15v-8.5z" fill="#e7f0fb" stroke="#5078b6" stroke-width="1.8" stroke-linejoin="round"/>
+    <path d="M19.5 182.5l3 3.2 6.2-6.5" fill="none" stroke="#35a894" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+    <rect x="48" y="170" width="98" height="8" rx="4" fill="#465872"/>
+    <rect x="48" y="185" width="76" height="6" rx="3" fill="#b9c6d8"/>
+    <rect x="158" y="176" width="64" height="24" rx="12" fill="#5078b6"/>
+    <rect x="174" y="185.5" width="32" height="5" rx="2.5" fill="#ffffff"/>
+  </g>
+
+  <!-- Right column: BrowserUseCard with 18:11 live preview and agent cursor -->
+  <g transform="translate(296 34)">
+    <rect x="0" y="0" width="308" height="232" rx="16" fill="#ffffff" stroke="#cbd6e6" stroke-width="1.2"/>
+    <!-- Card header -->
+    <rect x="14" y="14" width="28" height="28" rx="7" fill="#eef4fc" stroke="#c8d8ee"/>
+    <rect x="20" y="21" width="16" height="14" rx="2.5" fill="none" stroke="#5078b6" stroke-width="1.6"/>
+    <path d="M21 25.5h14" fill="none" stroke="#5078b6" stroke-width="1.4"/>
+    <rect x="52" y="18" width="118" height="9" rx="4.5" fill="#3a4c66"/>
+    <rect x="52" y="33" width="68" height="6.5" rx="3.25" fill="#9fb0c8"/>
+    <circle cx="282" cy="28" r="10" fill="#eef4fc"/>
+    <path d="M279 25h6v6M285 25l-6 6" fill="none" stroke="#5078b6" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+
+    <!-- 18:11 live preview viewport -->
+    <rect x="14" y="54" width="280" height="164" rx="12" fill="url(#cxu-frame)" stroke="#bfd1e7"/>
+    <!-- Stylized webpage inside preview -->
+    <rect x="28" y="68" width="252" height="136" rx="8" fill="#ffffff" stroke="#d5e2f0"/>
+    <rect x="28" y="68" width="252" height="24" rx="8" fill="#5078b6"/>
+    <rect x="28" y="82" width="252" height="10" fill="#5078b6"/>
+    <circle cx="42" cy="80" r="3" fill="#ffffff" opacity="0.85"/>
+    <circle cx="53" cy="80" r="3" fill="#ffffff" opacity="0.55"/>
+    <circle cx="64" cy="80" r="3" fill="#ffffff" opacity="0.55"/>
+    <rect x="82" y="76" width="112" height="8" rx="4" fill="#ffffff" opacity="0.28"/>
+
+    <!-- Page content blocks -->
+    <rect x="44" y="106" width="106" height="10" rx="5" fill="#3a4c66" opacity="0.75"/>
+    <rect x="44" y="124" width="154" height="7" rx="3.5" fill="#c7d5e7"/>
+    <rect x="44" y="138" width="128" height="7" rx="3.5" fill="#dbe5f2"/>
+    <rect x="44" y="158" width="84" height="28" rx="8" fill="#e6f5f1" stroke="#7ecab9" stroke-width="1.2"/>
+    <rect x="58" y="169" width="56" height="6" rx="3" fill="#2c8f7d"/>
+    <rect x="140" y="158" width="124" height="28" rx="8" fill="#f4f7fb" stroke="#d9e3f0"/>
+    <rect x="154" y="169" width="78" height="6" rx="3" fill="#9eb0c8"/>
+
+    <!-- Agent cursor with subtle accent halo -->
+    <circle cx="118" cy="172" r="14" fill="#35a894" opacity="0.22"/>
+    <circle cx="118" cy="172" r="8" fill="#35a894" opacity="0.32"/>
+    <path d="M116 168l16 5.4-7 2.5-3.6 6.2z" fill="#35a894" stroke="#ffffff" stroke-width="1.6" stroke-linejoin="round"/>
+  </g>
+</svg>

@@ -1,6 +1,7 @@
 {
   "meta": {
     "title": "Codex computer & browser use",
-    "description": "A community plugin that reuses the locally installed Codex runtime for desktop and browser control in DeepSeek Harness on Windows. This plugin is unofficial and unaffiliated with OpenAI or DeepSeek."
+    "description": "Reuses the locally installed Codex runtime on Windows for desktop control (codex_computer_*, /codex-computer-use) and external browser control (codex_browser_*, /codex-browser-use), with conversation activity rows, live browser previews, side panel view, native approval cards, and Settings → Computer use / Browser use. Sensitive actions (confirm=true) always ask for confirmation; turning the plugin off stops workers and removes tools. Unofficial community plugin, unaffiliated with OpenAI or DeepSeek.",
+    "detail": "docs/DETAIL.md"
   }
 }

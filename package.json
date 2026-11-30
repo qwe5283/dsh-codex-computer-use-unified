@@ -1,10 +1,12 @@
 {
   "name": "dsh-codex-computer-use-unified",
   "version": "0.1.0",
+  "description": "Community DeepSeek Harness plugin that reuses the locally installed Codex runtime for Windows desktop and external browser control.",
   "type": "module",
   "main": "src/index.mjs",
   "icon": "./icon.svg",
   "license": "MIT",
+  "keywords": ["dsh-plugin", "deepseek-harness", "codex", "computer-use", "browser-use", "windows"],
   "bin": {
     "dsh-codex-computer-use-unified": "bin/cli.mjs"
   },
@@ -15,7 +17,22 @@
     "./icon": "./icon.svg",
     "./package.json": "./package.json"
   },
-  "files": ["src", "lib", "bin", "locale/*.json", "assets", "cordis.patch.yml", "icon.svg", "README.md", "LICENSE", "docs/DETAIL.md", "docs/third-party-notices.md"],
+  "files": [
+    "src",
+    "lib",
+    "bin",
+    "locale/*.json",
+    "assets",
+    "cordis.patch.yml",
+    "icon.svg",
+    "README.md",
+    "LICENSE",
+    "docs/DETAIL.md",
+    "docs/DETAIL.zh.md",
+    "docs/preview.svg",
+    "docs/third-party-notices.md",
+    "docs/MIGRATION.md"
+  ],
   "scripts": {
     "build:client": "node scripts/build-client.mjs",
     "build:harness": "node scripts/visual/build-harness.mjs",
