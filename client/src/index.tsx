@@ -1,32 +1,26 @@
-import type { ClientContext, LocaleResources } from './types'
+import { ComputerToolView } from './computer/ComputerToolView'
+import activityStyles from './computer/activity-row.css'
+import { messages, namespace } from './locale'
+import primitiveStyles from './primitives/primitives.css'
+import tokens from './tokens.css'
+import type { ClientContext } from './types'
+import { startUiBridge } from './ui-bridge'
 
 export const inject = ['slots', 'locale'] as const
 
-const locale = 'cxu-unified'
-const messages: LocaleResources = {
-  en: {
-    'shell.title': 'Codex Computer Use',
-    'shell.description': 'Unified computer and browser use for DeepSeek Harness.',
-  },
-  zh: {
-    'shell.title': 'Codex 电脑使用',
-    'shell.description': '为 DeepSeek Harness 提供统一的电脑与浏览器使用体验。',
-  },
-}
-
 export function apply(ctx: ClientContext): void {
-  ctx.effect(
-    () => ctx.locale.register(locale, messages),
-    'cxu: unified client locale',
-  )
-
+  ctx.effect(() => ctx.locale.register(namespace, messages), 'cxu: unified client locale')
   ctx.effect(() => {
-    console.info('[cxu] client shell mounted')
-    return () => {
-      console.info('[cxu] client shell unmounted')
-    }
-  }, 'cxu: unified client shell lifecycle')
+    const style = document.createElement('style')
+    style.dataset.cxuStyles = 'unified'
+    style.textContent = [tokens, primitiveStyles, activityStyles].join('\n')
+    document.head.append(style)
+    return () => style.remove()
+  }, 'cxu: unified client styles')
+  ctx.effect(() => startUiBridge(ctx.locale), 'cxu: computer UI bridge')
 
-  // P1 intentionally leaves codex_computer_* / codex_browser_* toolviews
-  // untouched so their native JSON output remains available for integration checks.
+  const slot = 'tool.call.toolview'
+  for (const key of ['codex_computer_read', 'codex_computer_action']) {
+    ctx.slots.inject(slot, () => ctx.slots.register({ name: slot, key, priority: -1, locale: namespace }, ComputerToolView))
+  }
 }

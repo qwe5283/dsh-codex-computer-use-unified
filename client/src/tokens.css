@@ -1,0 +1,65 @@
+.cxu-root {
+  --cxu-text: #282828;
+  --cxu-text-secondary: #5d5d5d;
+  --cxu-text-tertiary: #8f8f8f;
+  --cxu-surface: #ffffff;
+  --cxu-surface-secondary: #f9f9f9;
+  --cxu-surface-elevated: #ffffff;
+  --cxu-surface-elevated-secondary: #f9f9f9;
+  --cxu-border: #0d0d0d1a;
+  --cxu-handoff-mask: #00000033;
+  --cxu-accent: #0285ff;
+  --cxu-focus-ring: var(--dsw-focus-ring-color, #0285ff);
+  --cxu-activity-summary-color: color-mix(in srgb, var(--cxu-text-tertiary) 90%, transparent);
+  --cxu-activity-shimmer-base: color-mix(in srgb, var(--cxu-text) 55%, transparent);
+  --cxu-activity-shimmer-highlight: #ffffffbf;
+  --cxu-space: 4px;
+  --cxu-radius-md: 8px;
+  --cxu-radius-lg: 10px;
+  --cxu-radius-xl: 12px;
+  --cxu-radius-2xl: 16px;
+  --cxu-duration-basic: 0.15s;
+  --cxu-duration-relaxed: 0.3s;
+  --cxu-ease-enter: cubic-bezier(0.19, 1, 0.22, 1);
+  --cxu-ease-out: cubic-bezier(0, 0, 0.2, 1);
+  --cxu-icon-2xs: 14px;
+  --cxu-icon-xs: 16px;
+  --cxu-icon-sm: 18px;
+  --cxu-text-xs: 11px;
+  --cxu-text-sm: 12px;
+  --cxu-text-base: 14px;
+  --cxu-default-chat-size: 16px;
+  --cxu-system-font-family: system-ui, -apple-system, "Segoe UI", Roboto, "Microsoft YaHei UI", sans-serif;
+  --cxu-font-family: var(--cxu-system-font-family);
+  --cxu-sprite-columns: 90;
+  --cxu-sprite-rows: 2;
+  --cxu-sprite-row-duration: 1.5s;
+  --cxu-sprite-loop-duration: 3s;
+  font-family: var(--cxu-font-family);
+}
+
+:where(body[data-ds-dark-theme]) .cxu-root:not([data-theme="light"]),
+.cxu-root[data-theme="dark"] {
+  --cxu-text: #dcdcdc;
+  --cxu-text-secondary: #afafaf;
+  --cxu-surface: #212121;
+  --cxu-surface-secondary: #181818;
+  --cxu-surface-elevated: #303030;
+  --cxu-surface-elevated-secondary: #414141;
+  --cxu-border: #ffffff1f;
+  --cxu-activity-shimmer-highlight: var(--cxu-text);
+}
+
+.cxu-root[data-appearance="host"] {
+  --cxu-text: var(--dsw-alias-label-primary, #282828);
+  --cxu-text-secondary: var(--dsw-alias-label-secondary, #5d5d5d);
+  --cxu-text-tertiary: var(--dsw-alias-label-tertiary, #8f8f8f);
+  --cxu-surface: var(--dsw-alias-bg-base, #ffffff);
+  --cxu-surface-secondary: var(--dsw-alias-bg-layer-1, #f9f9f9);
+  --cxu-surface-elevated: var(--dsw-alias-card-fill, #ffffff);
+  --cxu-surface-elevated-secondary: var(--dsw-alias-bg-layer-2, #f9f9f9);
+  --cxu-border: var(--dsw-alias-border-l1, #0d0d0d1a);
+  --cxu-handoff-mask: var(--dsw-alias-bg-mask-1, #00000033);
+  --cxu-accent: var(--dsw-alias-border-selected, #0285ff);
+  --cxu-default-chat-size: var(--dsh-content-font-size, 16px);
+}

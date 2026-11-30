@@ -1,0 +1,88 @@
+.cxu-root.cxu-activity-offset {
+  padding-block: 0;
+  color: var(--cxu-text);
+  font-size: var(--cxu-chat-size, var(--cxu-default-chat-size));
+  line-height: 1.5;
+}
+
+.cxu-root .cxu-activity-column {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.cxu-root .cxu-activity-summary {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.cxu-root .cxu-activity-content {
+  color: var(--cxu-activity-summary-color);
+}
+
+.cxu-root .cxu-activity-header:is(:hover, :focus-within) .cxu-activity-content {
+  color: var(--cxu-text);
+}
+
+.cxu-root .cxu-activity-header:is(:hover, :focus-within) .cxu-shimmer-cadenced {
+  color: inherit;
+}
+
+.cxu-root .cxu-activity-details {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  gap: calc(var(--cxu-space) * 3);
+  padding-top: calc(var(--cxu-space) * 3);
+  padding-inline-start: calc(var(--cxu-space) * 6);
+  font-size: var(--cxu-text-sm);
+}
+
+.cxu-root .cxu-detail-label {
+  color: var(--cxu-text-secondary);
+}
+
+.cxu-root .cxu-detail-text {
+  margin: var(--cxu-space) 0 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-family: ui-monospace, Consolas, monospace;
+  font-size: inherit;
+}
+
+.cxu-root .cxu-detail-image-button {
+  align-self: flex-start;
+  max-width: 100%;
+  padding: 0;
+  background: var(--cxu-surface);
+  border: 1px solid var(--cxu-border);
+  border-radius: var(--cxu-radius-md);
+  cursor: zoom-in;
+}
+
+.cxu-root .cxu-detail-image-button[aria-pressed="true"] {
+  cursor: zoom-out;
+}
+
+.cxu-root .cxu-detail-image-button:focus-visible {
+  outline: 2px solid var(--cxu-focus-ring);
+  outline-offset: 2px;
+}
+
+.cxu-root .cxu-detail-image {
+  display: block;
+  width: auto;
+  height: auto;
+  max-width: min(100%, 224px);
+  max-height: 148px;
+  border-radius: inherit;
+  object-fit: contain;
+}
+
+.cxu-root .cxu-detail-image-button[aria-pressed="true"] .cxu-detail-image {
+  max-width: 100%;
+  max-height: none;
+}

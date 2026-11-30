@@ -39,7 +39,7 @@ const options = {
   target: ['es2022'],
   jsx: 'automatic',
   external: ['react', 'react/jsx-runtime'],
-  loader: { '.css': 'text' },
+  loader: { '.css': 'text', '.png': 'dataurl' },
   minify: true,
   legalComments: 'none',
   charset: 'utf8',

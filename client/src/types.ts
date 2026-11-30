@@ -22,8 +22,28 @@ export interface ClientContext {
   effect(setup: () => EffectResult, description?: string): void
   locale: {
     register(namespace: string, resources: LocaleResources): EffectResult
+    getSnapshot(): { active: string }
+    subscribe(listener: () => void): EffectCleanup
   }
   slots: ClientSlots
+}
+
+export interface ToolViewProps {
+  phase: 'preparing' | 'start' | 'result'
+  block: {
+    args?: unknown
+    argsRaw?: unknown
+    call?: { args?: unknown; argsRaw?: unknown } | null
+    meta?: unknown
+    content?: unknown
+    isError?: boolean
+    error?: unknown
+  }
+  callId: string
+  toolName: string
+  useDisclosure: () => { expanded: boolean; toggle: () => void }
+  loadImage: (attachment: unknown) => Promise<string>
+  t?: (key: string) => string
 }
 
 /** Frozen presentation contract carried by block.meta.cxu (protocol version 1). */
