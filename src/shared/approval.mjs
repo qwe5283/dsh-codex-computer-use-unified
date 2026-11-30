@@ -1,6 +1,14 @@
 import { randomUUID } from 'node:crypto';
 import { ERROR_CODES, UnifiedError } from './errors.mjs';
 
+const icon = path => `data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#63758b" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">${path}</svg>`)}`;
+export const SUBJECT_ICONS = Object.freeze({
+  app: icon('<rect x="3" y="4" width="18" height="16" rx="3"/><path d="M3 9h18m-14 4h3m4 0h3m-10 3h3m4 0h3"/>'),
+  site: icon('<circle cx="12" cy="12" r="9"/><ellipse cx="12" cy="12" rx="4" ry="9"/><path d="M3 12h18"/>'),
+  browser: icon('<rect x="3" y="4" width="18" height="16" rx="3"/><path d="M3 9h18m-5 3 2 2-2 2m-5-2h7"/>'),
+  confirm: icon('<path d="M12 3 4 6v5c0 5 4 8 8 10 4-2 8-5 8-10V6z"/><path d="m8.5 12 2.5 2.5 4.5-5"/>'),
+});
+
 function failure(code, message, cause) {
   return new UnifiedError(message, { code, cause });
 }
@@ -34,7 +42,10 @@ export async function askUserChoice(ctx, exec, {
   const rawPrefix = String(prefixOverride ?? idPrefix);
   const id = `${rawPrefix.startsWith('cxu-') ? rawPrefix : `cxu-${rawPrefix}`}-${randomUUID()}`;
   const prompt = { id, header, question, detail, multiSelect: false, options: choices,
-    intent: { kind: 'approval', approve, reject, ...(always ? { always } : {}), ...(subject ? { subject } : {}), ...(display ? { display } : {}) },
+    intent: { kind: 'approval', approve, reject, ...(always ? { always } : {}),
+      ...(subject ? { subject: { name: subject.name, ...(subject.icon ? { icon: subject.icon } : {}) } } : {}),
+      ...(display ? { display } : {}),
+    },
   };
   let onAbort;
   let result;
@@ -112,7 +123,12 @@ export async function authorizeToolCall(ctx, exec, { surface, action, reason, co
   if (confirm === true) {
     const approved = await requestConsent(ctx, exec, {
       idPrefix: 'cxu-confirm', header: 'Codex 操作确认', question: '是否允许执行本次操作？',
-      detail: justification, allow: '确认执行', reject: '取消',
+      detail: justification, allow: '确认执行', reject: '取消', subject: { name: subject, icon: SUBJECT_ICONS.confirm },
+      display: {
+        question: { zh: '是否允许执行本次操作？', en: 'Allow this action to proceed?' },
+        detail: { zh: justification, en: justification },
+        approve: { zh: '确认执行', en: 'Confirm action' },
+      },
     }, config[surface] ?? config);
     if (!approved) throw failure(ERROR_CODES.USER_DENIED, '用户未批准本次操作。');
   }

@@ -64,7 +64,7 @@ async function fixture(t, config = {}, overrides = {}) {
   const commands = new Map();
   const events = new Map();
   const effects = [];
-  const state = { mode: 'danger-full-access', policy: 'never', confirm: '确认执行', browser: '仅允许本轮', asks: 0, failSave: false };
+  const state = { mode: 'danger-full-access', policy: 'never', confirm: '确认执行', browser: '允许本次会话', asks: 0, failSave: false };
   const ctx = {
     baseDir: dataDir,
     tools: { get: name => tools.get(name), register: tool => tools.set(tool.name, tool) },
@@ -496,7 +496,10 @@ test('strict Cordis proxy activates six tools and executes both read-only status
     if (!Object.hasOwn(object, key)) throw new Error(`unexpected child service ${String(key)}`);
     return object[key];
   } }));
-  assert.deepEqual([...routes.keys()], ['/cxu/ui-config/v1', '/cxu/ui-state/v1', '/cxu/local-asset/v1', '/cxu/livefeed/v1']);
+  assert.deepEqual([...routes.keys()], [
+    '/cxu/ui-config/v1', '/cxu/ui-state/v1', '/cxu/local-asset/v1', '/cxu/livefeed/v1',
+    '/cxu/settings/computer/v1', '/cxu/settings/browser/v1', '/cxu/settings/config/v1', '/cxu/settings/grants/revoke/v1',
+  ]);
   for (const dispose of childEffects) dispose();
   assert.equal(routes.size, 0);
   const toolsOnly = new Map();

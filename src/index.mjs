@@ -6,6 +6,8 @@ import { BrowserAccessBroker } from './browser/access-broker.mjs';
 import { createBrowserAccessApprover, createElicitationHandler } from './browser/elicitation.mjs';
 import { createAppApprover } from './computer/app-consent.mjs';
 import { buildOverlayConfig, validateWorkerCodexHome } from './computer/overlay-config.mjs';
+import { probeWin32Permissions } from './computer/win32-permissions.mjs';
+import { createPermissionStore } from './shared/permission-store.mjs';
 import { PerSessionPool, SingleOwnerPool } from './shared/pools.mjs';
 import { createLogger } from './shared/logging.mjs';
 import { detectConflicts } from './host/conflicts.mjs';
@@ -14,6 +16,7 @@ import { createLiveFeedHub, registerLiveFeedRoutes } from './host/livefeed.mjs';
 import { registerComputerTools } from './host/tools.computer.mjs';
 import { registerBrowserTools } from './host/tools.browser.mjs';
 import { registerCommands } from './host/commands.mjs';
+import { registerSettingsRoutes } from './host/settings-api.mjs';
 import { createUiState, registerUiAssetRoutes } from './host/ui-assets.mjs';
 
 export const name = 'dsh-codex-computer-use-unified';
@@ -67,16 +70,22 @@ export function createUnifiedPlugin(ctx, rawConfig = {}, injected = {}) {
     createBroker: () => new BrowserAccessBroker(),
     logger,
   });
-  const approveApp = overrides.approveApp ?? createAppApprover(ctx, config);
-  const approveBrowserAccess = overrides.approveBrowserAccess ?? createBrowserAccessApprover(ctx, config);
-  const handleElicitation = overrides.handleElicitation ?? createElicitationHandler(ctx, config);
+  const permissionStore = overrides.permissionStore ?? createPermissionStore(ctx, {
+    onRevoke: ({ kind }) => kind === 'app'
+      ? computerPool.stopAll('用户已撤销该应用的 Computer Use 授权。')
+      : browserPool.stopAll('用户已撤销外部浏览器相关授权。'),
+  });
+  const approveApp = overrides.approveApp ?? createAppApprover(ctx, config, { permissionStore });
+  const approveBrowserAccess = overrides.approveBrowserAccess ?? createBrowserAccessApprover(ctx, config, { permissionStore });
+  const handleElicitation = overrides.handleElicitation ?? createElicitationHandler(ctx, config, { permissionStore });
   const conflicts = detectConflicts(ctx, { ownedTools: overrides.ownedTools });
   const liveFeed = overrides.liveFeed ?? createLiveFeedHub({ logger });
-  const lifecycle = createLifecycle(ctx, { computerPool, browserPool, approveApp, approveBrowserAccess, liveFeed, logger });
+  const lifecycle = createLifecycle(ctx, { computerPool, browserPool, approveApp, approveBrowserAccess, permissionStore, liveFeed, logger });
   const runtime = {
-    ctx, config, logger, pluginDataDir, computerPool, browserPool, liveFeed,
+    ctx, config, logger, pluginDataDir, computerPool, browserPool, liveFeed, permissionStore,
     approveApp, approveBrowserAccess, handleElicitation, lifecycle, conflicts,
     uiState: createUiState(), inspectBrowserEnvironment: overrides.inspectBrowserEnvironment,
+    probeWin32Permissions: overrides.probeWin32Permissions ?? probeWin32Permissions,
   };
 
   const registered = [];
@@ -90,6 +99,7 @@ export function createUnifiedPlugin(ctx, rawConfig = {}, injected = {}) {
   ctx.inject?.(['webServer', 'connection'], child => {
     registerUiAssetRoutes(child, runtime);
     registerLiveFeedRoutes(child, runtime);
+    registerSettingsRoutes(child, runtime);
   });
 
   ctx.on?.('tools/change', () => {

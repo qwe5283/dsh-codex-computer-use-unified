@@ -167,6 +167,25 @@ test('browser stop and session disposal prune live channels; plugin unload relea
   assert.equal(liveFeed.getStats().retainedCalls, 0);
 });
 
+test('session disposal clears shared permissions and plugin unload drains remaining grants', async () => {
+  const { events, effects, runtime } = fixture();
+  const { permissionStore } = runtime;
+  const app = { id: 'notes.exe', name: 'Notes' };
+  const site = { origin: 'https://example.test', label: 'Example' };
+  await permissionStore.grantAppSession('closed', app);
+  await permissionStore.grantSiteSession('closed', site);
+  await permissionStore.grantBrowserAccessSession('closed');
+  await permissionStore.grantAppSession('open', app);
+  events.get('session/disposed')({ id: 'closed' });
+  await runtime.lifecycle.flush();
+  assert.equal(await permissionStore.checkApp('closed', app.id), null);
+  assert.equal(await permissionStore.checkSite('closed', site.origin), null);
+  assert.equal(await permissionStore.checkBrowserAccess('closed'), null);
+  assert.equal(await permissionStore.checkApp('open', app.id), 'session');
+  await effects[0]()();
+  assert.equal(await permissionStore.checkApp('open', app.id), null);
+});
+
 test('ctx.effect aborts execution and disposes both pools exactly once', async () => {
   const { effects, runtime, computerPool, browserPool } = fixture();
   assert.equal(effects.length, 1);

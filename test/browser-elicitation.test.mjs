@@ -25,7 +25,7 @@ function answer(question, selected, extra) {
   return { id: question.id, selected, ...extra };
 }
 
-test('Browser Access respects explicit denial, turn/session scopes, and cleanup', async t => {
+test('Browser Access respects explicit denial, session scopes and turn cleanup', async t => {
   let choice = 'reject';
   const { ctx, ask } = questions(t, question => {
     assert.match(question.id, /^cxu-browser-access-/);
@@ -36,21 +36,19 @@ test('Browser Access respects explicit denial, turn/session scopes, and cleanup'
   const request = (sessionId, turnId) => approve(exec(sessionId), { sessionId, turnId });
   await assert.rejects(request('a', 't1'), { code: 'USER_DENIED' });
   choice = 'approve';
-  assert.deepEqual(await request('a', 't1'), { allowed: true, scope: 'turn' });
-  assert.deepEqual(await request('a', 't1'), { allowed: true, scope: 'turn' });
-  assert.equal(ask.mock.callCount(), 2);
-  approve.clearTurn('a', 't1');
-  choice = 'reject';
-  await assert.rejects(request('a', 't1'), { code: 'USER_DENIED' });
-  choice = 'always';
+  assert.deepEqual(await request('a', 't1'), { allowed: true, scope: 'session' });
+  await approve.clearTurn('a', 't1');
   assert.deepEqual(await request('a', 't2'), { allowed: true, scope: 'session' });
-  approve.clearTurn('a', 't2');
-  assert.deepEqual(await request('a', 't3'), { allowed: true, scope: 'session' });
+  assert.equal(ask.mock.callCount(), 2);
+  assert.equal(ask.mock.calls.at(-1).arguments[0].questions[0].intent.always, undefined);
   choice = 'reject';
-  await assert.rejects(request('b', 't3'), { code: 'USER_DENIED' });
-  approve.clearSession('a');
-  await assert.rejects(request('a', 't3'), { code: 'USER_DENIED' });
-  assert.equal(ask.mock.callCount(), 6);
+  await approve.store.grantBrowserAccessSession('b', 't1');
+  assert.deepEqual(await request('b', 't1'), { allowed: true, scope: 'turn' });
+  await approve.clearTurn('b', 't1');
+  await assert.rejects(request('b', 't1'), { code: 'USER_DENIED' });
+  await approve.clearSession('a');
+  await assert.rejects(request('a', 't2'), { code: 'USER_DENIED' });
+  assert.equal(ask.mock.callCount(), 4);
 });
 
 test('Browser Access accepts current and legacy config with explicit false taking priority', async t => {
@@ -71,7 +69,7 @@ test('Browser Access accepts current and legacy config with explicit false takin
 });
 
 test('elicitation uses cxu approval cards and marks only verified decisions as reviewed by the user', async t => {
-  let choose = q => answer(q, [q.intent.always]);
+  let choose = q => answer(q, [q.intent.approve]);
   const { ctx, ask } = questions(t, q => choose(q));
   const handle = createElicitationHandler(ctx);
   assert.deepEqual(await handle(exec(), originRequest), {
@@ -83,8 +81,11 @@ test('elicitation uses cxu approval cards and marks only verified decisions as r
   assert.equal(site.intent.kind, 'approval');
   assert.ok(site.detail.includes('https://example.test'));
   assert.ok(!Object.hasOwn(askArgs, 'wait'));
-  choose = q => answer(q, [q.intent.approve]);
-  assert.deepEqual(await handle(exec(), originRequest), { action: 'accept', meta: { approvals_reviewer: 'user' } });
+  assert.equal(site.intent.always, undefined);
+  assert.deepEqual(await handle(exec(), originRequest), { action: 'accept' });
+  assert.equal(ask.mock.callCount(), 1);
+  const invalidOrigin = { ...originRequest, meta: { ...originRequest.meta, origin: 'file:///example' } };
+  assert.deepEqual(await handle(exec(), invalidOrigin), { action: 'accept', meta: { approvals_reviewer: 'user' } });
   choose = q => answer(q, [q.intent.reject]);
   assert.deepEqual(await handle(exec(), riskyRequest), { action: 'decline', meta: { approvals_reviewer: 'user' } });
   const risky = ask.mock.calls.at(-1).arguments[0].questions[0];
@@ -103,7 +104,7 @@ test('elicitation uses cxu approval cards and marks only verified decisions as r
   const count = ask.mock.callCount();
   assert.deepEqual(await handle(exec('session-a', AbortSignal.abort()), originRequest), { action: 'cancel' });
   assert.equal(ask.mock.callCount(), count);
-  await assert.rejects(createElicitationHandler({})(exec(), riskyRequest), { code: 'APPROVAL_UNAVAILABLE' });
+  assert.deepEqual(await createElicitationHandler({})(exec(), riskyRequest), { action: 'cancel' });
 });
 
 test('browser_auth, email OTP and form schemas return unsupported without asking', async t => {

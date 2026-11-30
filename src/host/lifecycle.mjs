@@ -3,7 +3,7 @@ import { ERROR_CODES, UnifiedError } from '../shared/errors.mjs';
 const eventTurn = event => `turn-${event?.data?.turn ?? 0}`;
 
 export function createLifecycle(ctx, {
-  computerPool, browserPool, approveApp, approveBrowserAccess, liveFeed, logger,
+  computerPool, browserPool, approveApp, approveBrowserAccess, permissionStore, liveFeed, logger,
 }) {
   const activeTurns = new Map();
   const announcedTurns = new Map();
@@ -45,7 +45,7 @@ export function createLifecycle(ctx, {
     if (!sessionId) return false;
     liveFeed?.clearSession(sessionId);
     const stopped = await browserPool.stopSession(sessionId, reason);
-    approveBrowserAccess.clearSession(sessionId);
+    await approveBrowserAccess.clearSession?.(sessionId);
     return stopped;
   };
 
@@ -55,7 +55,7 @@ export function createLifecycle(ctx, {
     if (event?.type === 'turn/start') {
       const previous = activeTurns.get(sessionId);
       const turnId = eventTurn(event);
-      if (previous && previous !== turnId) approveBrowserAccess.clearTurn(sessionId, previous);
+      if (previous && previous !== turnId) track(approveBrowserAccess.clearTurn?.(sessionId, previous));
       activeTurns.set(sessionId, turnId);
       announcedTurns.set(sessionId, turnId);
       stoppedTurns.delete(sessionId);
@@ -68,7 +68,7 @@ export function createLifecycle(ctx, {
       activeTurns.delete(sessionId);
       announcedTurns.delete(sessionId);
     }
-    approveBrowserAccess.clearTurn(sessionId, turnId);
+    track(approveBrowserAccess.clearTurn?.(sessionId, turnId));
     track(Promise.allSettled([
       browserPool.endTurn(sessionId, turnId),
       computerPool.endTurn(sessionId, turnId),
@@ -86,8 +86,9 @@ export function createLifecycle(ctx, {
     activeTurns.delete(sessionId);
     announcedTurns.delete(sessionId);
     stoppedTurns.delete(sessionId);
-    approveApp.clear(sessionId);
-    approveBrowserAccess.clearSession(sessionId);
+    if (permissionStore) track(permissionStore.clearSession(sessionId));
+    if (!permissionStore || approveApp.store !== permissionStore) track(approveApp.clear?.(sessionId));
+    if (!permissionStore || approveBrowserAccess.store !== permissionStore) track(approveBrowserAccess.clearSession?.(sessionId));
     liveFeed?.clearSession(sessionId);
     track(Promise.allSettled([
       computerPool.stopSession(sessionId, 'DSH 会话已释放，Computer Use 已停止。'),
@@ -107,6 +108,11 @@ export function createLifecycle(ctx, {
     stoppedTurns.clear();
     const results = await Promise.allSettled([computerPool.dispose(), browserPool.dispose()]);
     for (const result of results) if (result.status === 'rejected') logger?.warn?.(`卸载 worker 池失败：${result.reason?.message}`);
+    while (pending.size) await Promise.all([...pending]);
+    if (permissionStore) {
+      await permissionStore.clear();
+      await permissionStore.drain();
+    }
   }, 'dsh-codex-computer-use-unified: dispose workers and brokers');
 
   return {

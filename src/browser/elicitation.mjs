@@ -1,6 +1,12 @@
-import { askUserChoice, createSessionGrantStore } from '../shared/approval.mjs';
+import { askUserChoice, SUBJECT_ICONS } from '../shared/approval.mjs';
 import { BrowserUseError, FAILURE_STAGES } from '../shared/errors.mjs';
 import { isUnsupportedElicitation } from '../shared/ipc.mjs';
+import { canonicalOrigin, createPermissionStore } from '../shared/permission-store.mjs';
+
+const allowOnce = '允许本次';
+const allowSession = '允许本次会话';
+const allowAlways = '始终允许';
+const reject = '拒绝';
 
 /** True only for danger-full-access with an effective approval=never policy. */
 export function isFullAccessNoApproval(ctx, exec) {
@@ -13,13 +19,10 @@ export function isFullAccessNoApproval(ctx, exec) {
   return approvalPolicy === 'never';
 }
 
-/** Authorize Browser Access grants explicitly, with optional session/turn caching. */
-export function createBrowserAccessApprover(ctx, config = {}) {
-  const grants = createSessionGrantStore({ maxSessions: 256 });
-  const subject = 'browser-access';
-
+export function createBrowserAccessApprover(ctx, config = {}, { permissionStore = createPermissionStore(ctx) } = {}) {
   const approve = async (exec, { sessionId, turnId, reason, backends = 'chrome' }) => {
-    exec?.signal?.throwIfAborted?.();
+    const { signal } = exec ?? {};
+    signal?.throwIfAborted();
     if (typeof sessionId !== 'string' || !sessionId.trim() || sessionId !== exec?.agent?.session?.id
       || typeof turnId !== 'string' || !turnId.trim()) {
       throw new BrowserUseError('Browser Access 授权需要有效的 DSH sessionId 与 turnId。', {
@@ -30,108 +33,113 @@ export function createBrowserAccessApprover(ctx, config = {}) {
       return { allowed: true, scope: 'config' };
     }
     if (isFullAccessNoApproval(ctx, exec)) return { allowed: true, scope: 'policy' };
-    if (grants.has(sessionId, subject, undefined)) return { allowed: true, scope: 'session' };
-    if (grants.has(sessionId, subject, turnId)) return { allowed: true, scope: 'turn' };
-    const allowTurn = '仅允许本轮';
-    const allowSession = '允许本次会话访问外部浏览器';
-    const reject = '拒绝';
-    const chosen = await askUserChoice(ctx, exec, {
-      idPrefix: 'cxu-browser-access',
-      header: '浏览器访问授权',
-      question: '允许本次 DSH 会话通过本机 Codex 运行时与 ChatGPT 扩展连接外部浏览器吗？',
-      detail: [
-        `目标 backend：${backends || '（空 backend 探针）'}。`,
-        reason ? `说明：${reason}` : null,
-        '包含发现浏览器扩展、读取标签与页面状态；具体站点授权、上传、提交、删除、付款等仍会按规则另行确认。',
-      ].filter(Boolean).join('\n'),
-      approve: allowTurn,
-      always: allowSession,
-      reject,
-      options: [
-        { label: allowTurn, description: '仅本轮对话有效，下一轮会重新询问。' },
-        { label: allowSession, description: '本 DSH 会话内允许签发 Browser Access 令牌，站点和敏感操作仍单独确认。' },
-        { label: reject, description: '拒绝访问外部浏览器。' },
-      ],
+    const scope = await permissionStore.checkBrowserAccess(sessionId, turnId);
+    signal?.throwIfAborted();
+    if (scope) return { allowed: true, scope };
+
+    const question = '允许本次 DSH 会话连接外部浏览器吗？';
+    const detail = [
+      `浏览器后端：${backends || '（空 backend 探针）'}。`,
+      reason ? `说明：${reason}` : null,
+      '授权包括通过 Codex 运行时与浏览器扩展发现浏览器、读取标签和页面状态。敏感操作及站点访问仍需单独授权。',
+    ].filter(Boolean).join('\n');
+    const always = permissionStore.persistentAvailable ? allowAlways : undefined;
+    const choice = await askUserChoice(ctx, exec, {
+      idPrefix: 'cxu-browser-access', header: '浏览器访问授权', question, detail,
+      approve: allowSession, reject, always,
+      subject: { name: backends || 'External Browser', icon: SUBJECT_ICONS.browser },
+      display: {
+        question: { zh: question, en: 'Allow this DSH conversation to connect to external browsers?' },
+        detail: { zh: detail, en: [
+          `Browser backends: ${backends || '(empty backend probe)'}.`, reason ? `Reason: ${reason}` : null,
+          'Access includes finding browsers and reading tabs and page state through the Codex runtime and browser extension. Site access and sensitive actions require separate approval.',
+        ].filter(Boolean).join('\n') },
+        approve: { zh: allowSession, en: 'Allow for conversation' },
+      },
     }, config.browser ?? config);
 
-    exec?.signal?.throwIfAborted?.();
-    if (chosen === allowSession) {
-      grants.grant(sessionId, subject);
-      return { allowed: true, scope: 'session' };
+    signal?.throwIfAborted();
+    if (always && choice === always) {
+      await permissionStore.grantBrowserAccessAlways({ signal });
+      signal?.throwIfAborted();
+      return { allowed: true, scope: 'always' };
     }
-    if (chosen === allowTurn) {
-      grants.grant(sessionId, subject, turnId);
-      return { allowed: true, scope: 'turn' };
+    if (choice === allowSession) {
+      await permissionStore.grantBrowserAccessSession(sessionId, undefined, { signal });
+      signal?.throwIfAborted();
+      return { allowed: true, scope: 'session' };
     }
     throw new BrowserUseError('用户拒绝了外部浏览器访问授权，未签发 Browser Access 令牌。', {
       stage: FAILURE_STAGES.USER_DENIED,
     });
   };
 
-  approve.clearTurn = (sessionId, turnId) => grants.clearTurn(sessionId, turnId);
-  approve.clearSession = sessionId => grants.clearSession(sessionId);
+  approve.clearTurn = (sessionId, turnId) => permissionStore.clearTurn(sessionId, turnId);
+  approve.clearSession = sessionId => (permissionStore.clearBrowserAccessSession ?? permissionStore.clearSession).call(permissionStore, sessionId);
+  approve.store = permissionStore;
   return approve;
 }
 
 /** Bridge native browser elicitations to DSH questions, failing closed on secrets/forms. */
-export function createElicitationHandler(ctx, config = {}) {
+export function createElicitationHandler(ctx, config = {}, { permissionStore = createPermissionStore(ctx) } = {}) {
   return async (exec, request) => {
     if (isUnsupportedElicitation(request)) {
       return { action: 'cancel', meta: { 'openai/client_unsupported': true } };
     }
-    if (exec?.signal?.aborted) return { action: 'cancel' };
+    const signal = exec?.signal;
+    if (signal?.aborted) return { action: 'cancel' };
 
-    const meta = request?.meta && typeof request.meta === 'object' ? request.meta : {};
-    const message = typeof request?.message === 'string' && request.message.trim()
-      ? request.message.trim()
-      : '浏览器运行时请求确认此操作。';
-    const origin = typeof meta.origin === 'string' ? meta.origin : null;
-    const pageUrl = typeof meta.page_url === 'string' ? meta.page_url : null;
+    const meta = request?.meta ?? {};
     const toolName = typeof meta.tool_name === 'string' ? meta.tool_name : null;
-    const toolTitle = typeof meta.tool_title === 'string' ? meta.tool_title : null;
-    const connectorName = typeof meta.connector_name === 'string' ? meta.connector_name : '外部浏览器';
-    const canPersistSession = meta.persist === 'always' || meta.persist === 'session' || toolName === 'access_browser_origin';
+    const connectorName = typeof meta.connector_name === 'string' && meta.connector_name.trim() ? meta.connector_name : '外部浏览器';
+    const isSite = toolName === 'access_browser_origin';
+    const sessionId = exec?.agent?.session?.id;
+    const origin = canonicalOrigin(meta.origin);
+    try {
+      if (isSite && isFullAccessNoApproval(ctx, exec)) return { action: 'accept' };
+      if (isSite && origin && sessionId) {
+        const scope = await permissionStore.checkSite(sessionId, origin);
+        if (signal?.aborted) return { action: 'cancel' };
+        if (scope === 'always' || scope === 'session') return { action: 'accept' };
+      }
 
-    if (toolName === 'access_browser_origin' && isFullAccessNoApproval(ctx, exec)) {
-      return { action: 'accept' };
-    }
-
-    const allowOnce = '允许本次';
-    const allowSession = '允许本次会话';
-    const reject = '拒绝';
-    const options = canPersistSession
-      ? [
-          { label: allowOnce, description: '仅允许这一次请求。' },
-          { label: allowSession, description: '在当前 DSH 会话内记住对该站点的允许。' },
-          { label: reject },
-        ]
-      : [
-          { label: allowOnce, description: '仅允许这一次操作。' },
-          { label: reject },
-        ];
-    const detail = [
-      `浏览器：${connectorName}`,
-      toolTitle ? `操作：${toolTitle}${toolName ? ` (${toolName})` : ''}` : (toolName ? `操作：${toolName}` : null),
-      origin ? `站点来源：${origin}` : null,
-      pageUrl ? `页面 URL：${pageUrl}` : null,
-      meta.tool_description ? `说明：${meta.tool_description}` : null,
-    ].filter(Boolean).join('\n');
-
-    const chosen = await askUserChoice(ctx, exec, {
-      idPrefix: toolName === 'access_browser_origin' ? 'cxu-site' : 'cxu-browser-confirm',
-      header: toolName === 'access_browser_origin' ? '站点访问授权' : '浏览器安全确认',
-      question: message,
-      detail,
-      approve: allowOnce,
-      ...(canPersistSession ? { always: allowSession } : {}),
-      reject,
-      options,
-    }, config.browser ?? config);
-    if (chosen === allowSession && canPersistSession) {
+      const canPersistSession = Boolean(isSite && origin && typeof sessionId === 'string' && sessionId.trim());
+      const always = canPersistSession && meta.persist !== 'session' && permissionStore.persistentAvailable ? allowAlways : undefined;
+      const hostLabel = isSite && origin ? new URL(origin).host : connectorName;
+      const approve = canPersistSession ? allowSession : allowOnce;
+      const message = typeof request?.message === 'string' && request.message.trim() ? request.message.trim() : null;
+      const operation = typeof meta.tool_title === 'string' && meta.tool_title.trim() && toolName
+        ? `${meta.tool_title} (${toolName})` : toolName;
+      const description = typeof meta.tool_description === 'string' ? meta.tool_description : null;
+      const pageUrl = typeof meta.page_url === 'string' ? meta.page_url : null;
+      const details = (browserLabel, actionLabel, originLabel, reasonLabel) => [
+        `${browserLabel} ${connectorName}`, operation && `${actionLabel} ${operation}`,
+        origin && `${originLabel} ${origin}`, pageUrl && `URL ${pageUrl}`, description && `${reasonLabel} ${description}`,
+      ].filter(Boolean).join('\n');
+      const question = isSite ? `是否允许访问站点 ${hostLabel}？` : '是否允许执行本次浏览器操作？';
+      const detail = details('浏览器：', '操作：', '站点来源：', '说明：');
+      const choice = await askUserChoice(ctx, exec, {
+        idPrefix: isSite ? 'cxu-site' : 'cxu-browser-confirm',
+        header: isSite ? '站点访问授权' : '浏览器安全确认', question: message ?? question, detail,
+        approve, reject, always, subject: { name: hostLabel, icon: isSite ? SUBJECT_ICONS.site : SUBJECT_ICONS.confirm },
+        display: {
+          question: { zh: question, en: isSite ? `Allow access to ${hostLabel}?` : 'Allow this browser action to proceed?' },
+          detail: {
+            zh: [message, detail].filter(Boolean).join('\n'),
+            en: [message, details('Browser:', 'Action:', 'Site origin:', 'Description:')].filter(Boolean).join('\n'),
+          },
+          approve: { zh: approve, en: canPersistSession ? 'Allow for conversation' : 'Allow once' },
+        },
+      }, config.browser ?? config);
+      if (always && choice === always) await permissionStore.grantSiteAlways({ origin, label: hostLabel }, { signal });
+      else if (choice === approve && canPersistSession) await permissionStore.grantSiteSession(sessionId, { origin, label: hostLabel }, { signal });
+      else if (choice === approve) return { action: 'accept', meta: { approvals_reviewer: 'user' } };
+      else if (choice === reject) return { action: 'decline', meta: { approvals_reviewer: 'user' } };
+      else return { action: 'cancel' };
+      if (signal?.aborted) return { action: 'cancel' };
       return { action: 'accept', meta: { approvals_reviewer: 'user', persist: 'session' } };
+    } catch {
+      return { action: 'cancel' };
     }
-    if (chosen === allowOnce) return { action: 'accept', meta: { approvals_reviewer: 'user' } };
-    if (chosen === reject) return { action: 'decline', meta: { approvals_reviewer: 'user' } };
-    return { action: 'cancel' };
   };
 }

@@ -19,8 +19,15 @@ test('人工许可按会话与应用缓存，支持清理，审批卡带结构�
     assert.match(prompt.id, /^cxu-app-/);
     ids.add(prompt.id);
     assert.match(prompt.question, /本次 DSH 会话/);
-    assert.deepEqual(prompt.intent, { kind: 'approval', approve: allow, reject: '拒绝',
-      subject: { name: 'Test', detail: requests === 4 ? 'other.exe' : 'test.exe' } });
+    assert.equal(prompt.intent.kind, 'approval');
+    assert.equal(prompt.intent.approve, allow);
+    assert.equal(prompt.intent.reject, '拒绝');
+    assert.equal(prompt.intent.always, undefined);
+    assert.deepEqual(Object.keys(prompt.intent.subject), ['name', 'icon']);
+    assert.equal(prompt.intent.subject.name, 'Test');
+    assert.match(prompt.intent.subject.icon, /^data:image\/svg\+xml,/);
+    assert.equal(prompt.intent.display.approve.en, 'Allow for conversation');
+    assert.ok(prompt.intent.display.detail.en.includes(requests === 4 ? 'other.exe' : 'test.exe'));
     return response(prompt.id, [decision]);
   }));
   assert.equal(await approve(exec('a'), app), false);

@@ -25,7 +25,13 @@ for (const mode of ['workspace-write', 'danger-full-access']) {
     assert.equal(authorized, false);
     assert.equal(Object.hasOwn(request, 'wait'), false);
     assert.match(request.questions[0].id, /^cxu-confirm-/);
-    assert.deepEqual(request.questions[0].intent, { kind: 'approval', approve: '确认执行', reject: '取消' });
+    const { intent } = request.questions[0];
+    assert.equal(intent.kind, 'approval');
+    assert.equal(intent.approve, '确认执行');
+    assert.equal(intent.reject, '取消');
+    assert.equal(intent.always, undefined);
+    assert.equal(intent.display.approve.en, 'Confirm action');
+    assert.equal(intent.subject.name, 'Codex Computer Use');
     response.resolve(answer(request, ['确认执行']));
     await run;
     assert.equal(authorized, true);
@@ -33,13 +39,13 @@ for (const mode of ['workspace-write', 'danger-full-access']) {
 }
 
 test('approval intent forwards matching labels, subject and localized display', async () => {
-  const subject = { name: 'App' };
+  const subject = { name: 'App', detail: 'must be discarded' };
   const display = { approve: { en: 'Allow', zh: '允许' } };
   const chosen = await askUserChoice(makeCtx(request => {
     const question = request.questions[0];
     assert.match(question.id, /^cxu-test-/);
     assert.equal(question.multiSelect, false);
-    assert.deepEqual(question.intent, { kind: 'approval', approve: 'Allow', reject: 'Reject', always: 'Always', subject, display });
+    assert.deepEqual(question.intent, { kind: 'approval', approve: 'Allow', reject: 'Reject', always: 'Always', subject: { name: 'App' }, display });
     return answer(request, ['Always']);
   }), exec(), { question: 'Proceed?', approve: 'Allow', reject: 'Reject', always: 'Always', subject, display, idPrefix: 'test' });
   assert.equal(chosen, 'Always');

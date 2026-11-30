@@ -238,6 +238,13 @@ export class PerSessionPool {
     return true;
   }
 
+  async stopAll(reason) {
+    const results = await Promise.allSettled([...this.slots.keys()].map(id => this.stopSession(id, reason)));
+    const failed = results.find(result => result.status === 'rejected');
+    if (failed) throw failed.reason;
+    return results.filter(result => result.value === true).length;
+  }
+
   getSessionStatus(sessionId) {
     const slot = this.slots.get(sessionId);
     return {
@@ -250,9 +257,7 @@ export class PerSessionPool {
 
   async dispose() {
     this.disposed = true;
-    const results = await Promise.allSettled([...this.slots.keys()].map(id => this.stopSession(id, '浏览器 worker 池已卸载。')));
-    const failed = results.find(result => result.status === 'rejected');
-    if (failed) throw failed.reason;
+    await this.stopAll('浏览器 worker 池已卸载。');
     this.endedTurns.clear();
   }
 }
@@ -362,6 +367,11 @@ export class SingleOwnerPool {
     return true;
   }
 
+  async stopAll(reason) {
+    this.queue.invalidate(() => true, stopped(reason));
+    return this.owner ? this.stopSession(this.owner.sessionId, reason) : false;
+  }
+
   release(sessionId, turnId) {
     const owner = this.owner;
     if (owner?.sessionId !== sessionId || owner.turnId !== turnId) return Promise.resolve(false);
@@ -375,9 +385,7 @@ export class SingleOwnerPool {
 
   async dispose() {
     this.disposed = true;
-    const reason = stopped('电脑 worker 池已卸载。');
-    this.queue.invalidate(() => true, reason);
-    if (this.owner) await this.stopSession(this.owner.sessionId, reason);
+    await this.stopAll('电脑 worker 池已卸载。');
     this.endedTurns.clear();
     this.nativeLocks.clear();
   }
