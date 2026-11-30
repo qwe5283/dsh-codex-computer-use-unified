@@ -11,6 +11,7 @@ const root = fileURLToPath(new URL('../', import.meta.url))
 const script = path.join(root, 'scripts/build-client.mjs')
 const outfile = path.join(root, 'lib/client.js')
 const imageFile = path.join(root, 'assets/computer-sprite.png')
+const cursorFile = path.join(root, 'assets/browser-cursor.png')
 const tick = () => new Promise(resolve => setImmediate(resolve))
 
 function run(args) {
@@ -40,7 +41,7 @@ function loadFactory(globals = {}) {
   return { source, client }
 }
 
-function mountClient({ config = { version: 1, appearance: 'codex', useLocalCodexAssets: false }, dark = false, rejectFonts = [] } = {}) {
+function mountClient({ config = { version: 1, appearance: 'codex', useLocalCodexAssets: false }, dark = false, rejectFonts = [], sidebar = false } = {}) {
   let active = 'zh'
   let accent = '#EC9010'
   const requests = []
@@ -50,6 +51,8 @@ function mountClient({ config = { version: 1, appearance: 'codex', useLocalCodex
   const fonts = new Set()
   const urls = new Set()
   const slots = new Map()
+  const tabSlots = new Map()
+  const definitions = new Map()
   const localeRegistrations = new Map()
   const cleanup = []
   class BrowserURL extends URL {
@@ -96,7 +99,7 @@ function mountClient({ config = { version: 1, appearance: 'codex', useLocalCodex
       return { ok: true }
     },
   })
-  assert.equal(client.apply({
+  const ctx = {
     effect(setup) { cleanup.push(setup()) },
     locale: {
       register(namespace, resources) {
@@ -111,18 +114,33 @@ function mountClient({ config = { version: 1, appearance: 'codex', useLocalCodex
     },
     slots: {
       inject(name, register) {
-        assert.equal(name, 'tool.call.toolview')
-        cleanup.push(register())
+        assert.ok(['tool.call.toolview', 'sidebar.right.pane.tab', 'sidebar.right.pane.tab.title'].includes(name))
+        return register()
       },
       register(options, view) {
-        slots.set(options.key, { options, view })
-        return () => assert.ok(slots.delete(options.key))
+        const isTool = options.name === 'tool.call.toolview'
+        const registry = isTool ? slots : tabSlots
+        const key = isTool ? options.key : options.name
+        registry.set(key, { options, view })
+        const close = () => assert.ok(registry.delete(key))
+        if (isTool) cleanup.push(close)
+        return isTool ? undefined : close
       },
     },
-  }), undefined)
+  }
+  if (sidebar) ctx.inject = (requires, callback) => {
+    assert.deepEqual(Array.from(requires), ['sidebarRight', 'sidebarRightTabs'])
+    callback({ ...ctx, sidebarRight: { openTab() {} }, sidebarRightTabs: {
+      register(definition) {
+        definitions.set(definition.id, definition)
+        return () => assert.ok(definitions.delete(definition.id))
+      },
+    } })
+  }
+  assert.equal(client.apply(ctx), undefined)
 
   return {
-    requests, styles, localeRegistrations, slots, observers, stores, urls, fonts,
+    requests, styles, localeRegistrations, slots, tabSlots, definitions, observers, stores, urls, fonts,
     switchLocale(locale) { active = locale; stores.forEach(listener => listener()) },
     switchTheme(color) { dark = !dark; accent = color; observers.forEach(listener => listener()) },
     dispose() { cleanup.reverse().forEach(dispose => dispose()) },
@@ -139,7 +157,7 @@ function viewProps(client, overrides) {
   }).props
 }
 
-test('build emits a valid external-React DSH client module with only the original sprite data', () => {
+test('build emits a valid external-React DSH client module with only original sprite and cursor data', () => {
   run([script])
   run(['--check', outfile])
   const { source } = loadFactory()
@@ -147,11 +165,14 @@ test('build emits a valid external-React DSH client module with only the origina
   assert.match(source, /\.cxu-root/)
   assert.match(source, /@keyframes cxu-computer-hold/)
   assert.doesNotMatch(source, /react\.production|react\.development|__SECRET_INTERNALS|--dsw-[\w-]+\s*:/)
-  assert.doesNotMatch(source, /tool\.call\.images|codex_browser_|ComputerUseCard|18\s*\/\s*11/)
+  assert.doesNotMatch(source, /tool\.call\.images|ComputerUseCard|click-circle|ripple/)
+  assert.match(source, /browser-agent-cursor-overlay/)
+  assert.match(source, /aspect-ratio:\s*18\s*\/\s*11/)
   assert.doesNotMatch(source, /OpenAISans|WindowsApps|openai\.com|\.research\/|webview\/assets\/|computer\.[\da-f]{8,}\.webp|codex-gzip/i)
   const embedded = [...source.matchAll(/data:[\w/+.-]+;base64,([\w+/=]+)/g)]
-  assert.equal(embedded.length, 1)
-  assert.deepEqual(Buffer.from(embedded[0][1], 'base64'), readFileSync(imageFile))
+  const images = embedded.map(match => Buffer.from(match[1], 'base64'))
+  assert.equal(images.length, 2)
+  for (const path of [imageFile, cursorFile]) assert.ok(images.some(buffer => buffer.equals(readFileSync(path))))
 })
 
 test('sprite PNG has valid chunks, 180 populated white-alpha frames, and distinct animation stages', () => {
@@ -202,9 +223,13 @@ test('sprite PNG has valid chunks, 180 populated white-alpha frames, and distinc
   assert.deepEqual(frame(1, 82), frame(0, 0))
 })
 
-test('client registers the two wire keys at priority -1 and disposes its styles, subscriptions and slots', async () => {
+test('client registers six wire keys at priority -1 and disposes styles, subscriptions and slots without a sidebar', async () => {
   const client = mountClient()
-  assert.deepEqual([...client.slots.keys()], ['codex_computer_read', 'codex_computer_action'])
+  assert.deepEqual([...client.slots.keys()], [
+    'codex_computer_read', 'codex_computer_action', 'codex_browser_setup', 'codex_browser_status', 'codex_browser_stop', 'codex_browser_js',
+  ])
+  assert.equal(client.slots.get('codex_browser_js').options.inject('example-session').sessionId, 'example-session')
+  assert.equal(client.tabSlots.size, 0)
   for (const [key, { options, view }] of client.slots) {
     assert.equal(options.name, 'tool.call.toolview')
     assert.equal(options.key, key)
@@ -233,6 +258,24 @@ test('client registers the two wire keys at priority -1 and disposes its styles,
   client.dispose()
   assert.ok(client.requests.every(request => request.options.signal.aborted))
   for (const resource of [client.styles, client.slots, client.observers, client.stores, client.localeRegistrations]) assert.equal(resource.size, 0)
+})
+
+test('optional sidebar registers the preview type and both tab seats without contributing to the guide', () => {
+  const client = mountClient({ sidebar: true })
+  const id = 'dsh-codex-computer-use-unified.browser-preview'
+  const definition = client.definitions.get(id)
+  assert.equal(definition.kind, 'cxu-browser-preview')
+  assert.equal(definition.priority, 'extension')
+  assert.equal(definition.multiple, false)
+  assert.equal(definition.title(), '浏览器预览')
+  assert.equal(definition.guide, undefined)
+  assert.deepEqual([...client.tabSlots.keys()], ['sidebar.right.pane.tab', 'sidebar.right.pane.tab.title'])
+  for (const { options } of client.tabSlots.values()) assert.equal(options.key, id)
+  client.switchLocale('en')
+  assert.equal(definition.title(), 'Browser preview')
+  client.dispose()
+  assert.equal(client.tabSlots.size, 0)
+  assert.equal(client.definitions.size, 0)
 })
 
 test('local sprite and successful font loads are conditional and released on dispose', async () => {

@@ -30,7 +30,7 @@
     "client": {
       "platform": "web",
       "immediately": true,
-      "inject": ["@deepseek-ai/dsh-client-ui-tool", "@deepseek-ai/dsh-client-ui-approval"]
+      "inject": ["@deepseek-ai/dsh-client-ui-tool", "@deepseek-ai/dsh-client-ui-approval", "@deepseek-ai/dsh-client-ui-sidebar-right"]
     }
   },
   "devDependencies": { "esbuild": "^0.25.0", "react": "^18.3.1", "react-dom": "^18.3.1" }

@@ -9,6 +9,7 @@ export interface Slot {
   key?: string
   priority?: number
   locale?: string
+  inject?: (sessionId: string) => { sessionId: string }
 }
 
 export type SlotComponent<Props = Record<string, unknown>> = (props: Props) => unknown
@@ -26,9 +27,11 @@ export interface ClientContext {
     subscribe(listener: () => void): EffectCleanup
   }
   slots: ClientSlots
+  inject?(services: readonly ['sidebarRight', 'sidebarRightTabs'], apply: (scope: ClientContext & SidebarRightServices) => void): void
 }
 
 export interface ToolViewProps {
+  sessionId?: string
   phase: 'preparing' | 'start' | 'result'
   block: {
     args?: unknown
@@ -72,5 +75,95 @@ export interface CardMetaV1 {
     y: number
     width: number
     height: number
+  }
+}
+
+export type HandoffReason = NonNullable<NonNullable<CardMetaV1['handoff']>['reason']>
+export interface BrowserCall {
+  sessionId: string
+  callId: string
+}
+
+export interface BrowserCursorPosition {
+  frameId?: string
+  x: number
+  y: number
+  width: number
+  height: number
+}
+
+export interface LiveFeedFrame {
+  frameId: string
+  src: string
+  mediaType: string
+  width: number
+  height: number
+}
+
+export interface BrowserHandoff {
+  reason?: HandoffReason
+  detail?: string
+}
+
+interface LiveFeedAction {
+  actionId: string
+  action: string
+  app?: string
+}
+
+export interface LiveFeedState {
+  connectionState: 'idle' | 'connecting' | 'active' | 'absent' | 'done' | 'unauthorized'
+  lastSeq: number
+  firstAvailableSeq?: number
+  latestFrame?: LiveFeedFrame
+  cursor?: BrowserCursorPosition
+  handoff?: BrowserHandoff & { stage: 'waiting' | 'resumed' | 'cancelled' }
+  status?: 'running' | 'waiting' | 'cancelled' | 'unavailable'
+  currentAction?: LiveFeedAction
+  lastAction?: LiveFeedAction & { status: string }
+  app?: string
+}
+
+export interface LiveFeedResponse {
+  version: 1
+  state: 'absent' | 'active' | 'done'
+  events: unknown[]
+  firstAvailableSeq?: number
+}
+
+export type BrowserCardState = 'active' | 'handoff' | 'completed' | 'failed' | 'idle' | 'cancelled'
+
+export interface BrowserPanelSnapshot {
+  running: boolean
+  state: BrowserCardState
+  pageTitle?: string
+  resultDetail?: string
+  frame?: LiveFeedFrame
+  frameError?: boolean
+  cursor?: BrowserCursorPosition
+  handoff?: BrowserHandoff
+}
+
+export interface BrowserPreviewTabProps {
+  useTabInfo: () => { tab: {
+    visible: boolean
+    navigation: { params?: Partial<BrowserCall> }
+    actions: { close(): void }
+  } }
+}
+
+interface SidebarRightServices {
+  sidebarRight: {
+    openTab(kind: string, options: { params: BrowserCall; revealIfOpened: true }): void
+  }
+  sidebarRightTabs: {
+    register(definition: {
+      id: string
+      kind: string
+      priority: 'extension'
+      multiple: false
+      keepMounted: true
+      title: () => string
+    }): EffectCleanup
   }
 }
