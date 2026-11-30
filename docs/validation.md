@@ -336,3 +336,34 @@ Windows 安装版 DSH `0.2.2-rc.5` 通过 `dsh --profile web --patch <临时启�
   4. **Browser `turn-ended` 钩子挂起导致 `adapter.dispose()` 泄漏临时目录**（[node-repl-adapter.mjs](../src/browser/node-repl-adapter.mjs#L565-L586)）：在 `dispose()` 对进行中/新建钩子加有界等待（200 ms / 1500 ms，远低于 4500 ms worker 强退时限），确保 `finally` 必先关闭 socket 与删除 `tmpDir` 再退出，同时严格遵守冻结契约 `ipc.md §9.9`。
   5. **私有 `CODEX_HOME` 下原生 `codex.exe` 异步派生孤儿 `git.exe` / `git-remote-https.exe` 导致 Windows `EBUSY`**（[overlay-config.mjs](../src/computer/overlay-config.mjs#L68-L102)、[sky-loader.mjs](../src/computer/sky-loader.mjs#L23-L26)）：A/B 实证 `codex.exe 0.171.0-alpha.13.2` 在全新空私有 `CODEX_HOME` 下后台拉起 `git ls-remote https://github.com/openai/plugins.git` 且 `sky.close()` 后继续存活锁住目录；在加载 Sky 前经安全校验原子写入最小 `[features]\nplugins = false\n` 到插件私有 `config.toml`（不覆盖已有普通文件、拒绝链接、绝不触碰 `~/.codex`）。修复后 3 轮连续原生回归与 `doctor` 均 0 Git trace、0 孤儿后代、私有目录立即 `rm` 成功。
 - **最终全量验收**：`npm run build:client && npm run build:harness && npm run check` exit 0；`npm test` **336/336 通过，0 失败，0 跳过**（耗时 28.70 s）；`node scripts/visual/run-visual-snapshots.mjs` **4/4 匹配**；`node scripts/visual/run-dpi-matrix.mjs` 三档全绿；`node scripts/visual/run-web-dpi.mjs` **12/12 全绿**；`node bin/cli.mjs doctor` 双只读探针通过且临时目录零残留；结束时系统存活 `git.exe`/`git-remote-https.exe` 与临时 Chrome profile 均为 `0`。
+
+---
+
+## P7（文档、迁移指南、打包清单与 `dsh plugin add` 重启验证）
+
+**通过（2026-11-30）。** 完成 v1.0 发布文档、详情页单图、第三方声明、旧插件迁移指南与真实 `.tgz` 打包安装重启闭环验证：
+
+- **文档与发布元数据（P7-01 / P7-02 / P7-03）**：
+  - 交付 [README.md](../README.md)、[LICENSE](../LICENSE)、[docs/DETAIL.md](DETAIL.md) / [docs/DETAIL.zh.md](DETAIL.zh.md)（严格单行 `preview.svg` 引用）、自绘无文字 640×300 [docs/preview.svg](preview.svg)、自绘 36×36 [icon.svg](../icon.svg)、[docs/third-party-notices.md](third-party-notices.md) 与 A/B 旧插件迁移指南 [docs/MIGRATION.md](MIGRATION.md)（含全部 11 项旧顶层键 → 新命名空间对照与共存说明）。
+  - 更新 [locale/zh.json](../locale/zh.json) 与 [locale/en.json](../locale/en.json) 的 `meta.description` 与 `meta.detail`，更新 [package.json](../package.json) `files` 显式白名单并扩展 [scripts/check.mjs](../scripts/check.mjs) 校验全部发布文档与 SVG 安全边界。
+- **tgz 打包清单校验（P7-04）**：
+  - 执行 `npm run build:client && npm run check && npm pack --pack-destination .tmp` 产出 `dsh-codex-computer-use-unified-0.1.0.tgz`（压缩 **168.3 kB** / 解包 **530.5 kB**，共 **53** 个文件，SHA-1 `4ebec0a1f75786f36fb55179eded74793e2b26cd`）。
+  - `tar -tzf` 逐项核实：包含 `package/lib/client.js`（131.7 kB）、`package/src/**`、`package/bin/cli.mjs`、`package/assets/{browser-cursor,computer-sprite}.png`、`package/icon.svg`、`package/locale/{en,zh}.json`、`package/cordis.patch.yml`、`package/README.md`、`package/LICENSE` 及 `package/docs/{DETAIL.md,DETAIL.zh.md,preview.svg,third-party-notices.md,MIGRATION.md}`；**不含** `.research/`、`golden/`、`docs/research/`、`docs/validation-assets/`、`test/`、`scripts/` 或 `client/src/`。
+- **隔离 `dsh plugin add <tgz>`、详情页渲染与重启后验证（P7-04）**：
+  - 在全新隔离临时 `DSH_HOME` 中执行 `dsh plugin --profile web add <tgz> --ignore-scripts`，核实 `node_modules/dsh-codex-computer-use-unified` 为真实解包目录（`isSymbolicLink=false`，`lib/client.js = 131,744 bytes`）且 `dsh plugin --profile web list` 列出本包。
+  - **首次启动（端口 `64899`）**：`/cxu/ui-config/v1`、`/cxu/settings/computer/v1`、`/cxu/settings/browser/v1` 均匿名 `401` / 认证 `200`，控制台报错 `0`。在隔离无头 Chrome 中分别以 **中文亮色** 与 **English 暗色** 打开「插件 → Codex 电脑与浏览器操控 / Codex computer & browser use」详情页，核实标题、社区免责声明、双 `icon.svg`（bundle 与组件行）及 `preview.svg`（`640×300`，中文走 `docs/DETAIL.zh.md`、英文走 `docs/DETAIL.md`）全部解码成功，无 Retry/元数据告警，常规视口与 `390 px` 窄视口均 `docOverflow=0`（[中文亮色详情页](validation-assets/p7-tgz-detail-zh-light.png) · [英文暗色详情页](validation-assets/p7-tgz-detail-en-dark.png)）。
+  - **完整重启（停止 `64899` 并确认端口关闭 → 二次启动 `64172`）**：重启后插件持久化加载正常，三组 `/cxu/*` 端点 `401/200`，控制台报错 `0`；在隔离对话中真实执行只读 `codex_computer_read(status)` 与 `codex_browser_status({})`，两条 `ActivityRow` 均正确渲染为 `completed`。
+  - **清理**：两轮 Web 端口与夹具端口均关闭，`processTree=[]`，临时 `DSH_HOME` 与 Chrome profile 均已清空。
+
+### v1.0 里程碑验收总览（定稿）
+
+| 阶段 | 状态 | 核心证据 |
+|---|---|---|
+| **P0 · 技术验证与契约冻结** | ✅ 通过 | S1–S7 全通，D1–D14 定案，[ipc.md](contracts/ipc.md) / [livefeed.md](contracts/livefeed.md) / [card-meta.md](contracts/card-meta.md) 冻结 |
+| **P1 · 骨架与双运行时迁移** | ✅ 通过 | 6 工具 + 2 命令 + 冲突 fail-closed + `doctor` + Client 构建，154/154 单测 |
+| **P2 · 设计系统与活动行** | ✅ 通过 | 双外观/亮暗 Token、四原语、自绘雪碧图、只读 ASAR 桥、ActivityRow，A-01..15 全绿 |
+| **P3 · 浏览器卡片与 LiveFeed** | ✅ 通过 | 动作截帧、鉴权 long-poll、弹簧光标、Handoff/Summary、侧栏预览，B-01..22 + §4.4 全绿 |
+| **P4 · 授权与设置** | ✅ 通过 | 复用原生 `conversation.approval.card`、profile 持久授权与即时撤销、Win32 探针、双设置页，300/300 单测 |
+| **P6 · 视觉回归与 QA** | ✅ 通过 | 零依赖 pixelmatch + 文字 mask（4/4）、3 档 DPI（12/12 Web + 三档 Harness）、16 项实进程生命周期回归（根治 5 项缺陷），336/336 单测 |
+| **P7 · 文档与发布** | ✅ 通过 | README / DETAIL / preview.svg / icon.svg / third-party-notices / MIGRATION、53 文件 168.3 kB tgz、`dsh plugin add` 详情页与重启实测全绿 |
+| **U4 · Desktop 实机终验** | ⏳ 待用户验收 | 在 `desktop` profile 下由用户目视核对 3 档物理 DPI、原生蓝色顶栏与真实外部浏览器扩展多步任务/人工接管 |

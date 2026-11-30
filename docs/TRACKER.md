@@ -6,8 +6,8 @@
 
 | 项 | 值 |
 |---|---|
-| 当前阶段 | **P6 已全部完成（P6-01..04 全绿）→ 准备进入 P7 · 文档与发布（P7-01..04）** |
-| 下一步 | 推进 P7 文档、第三方声明、A/B 迁移指南与 tgz 打包安装验证（`P7-01..04`），并安排用户执行 Desktop 实机终验 `U4` |
+| 当前阶段 | **v1.0 开发与自动化验收已全部完成（P0–P4、P6、P7 全绿）→ 待用户执行 Desktop 实机终验 `U4`** |
+| 下一步 | 提交 P7 改动并由用户在 `desktop` profile 安装 `.tgz` 执行最终视觉与实机 E2E 验收（`U4`）；P5（IAB backend）按 D4 留待 v1.1 |
 | 阻塞 | 无 |
 | 最后更新 | 2026-11-30 · lead |
 
@@ -96,10 +96,10 @@
 
 ## P7 · 文档与发布（WP-7）
 
-- [ ] **P7-01** README、DETAIL（单图）、自绘 icon
-- [ ] **P7-02** third-party-notices、`validation.md` 定稿
-- [ ] **P7-03** A/B 用户迁移指南（旧配置键对照）
-- [ ] **P7-04** 打 tgz，检查包内含 `lib/client.js` 且不含 `.research`；`dsh plugin add` 安装并重启验证
+- [x] **P7-01** README、DETAIL（单图）、自绘 icon · 证据：[README.md](../README.md)、[LICENSE](../LICENSE)、[DETAIL.md](DETAIL.md)、[DETAIL.zh.md](DETAIL.zh.md)、[preview.svg](preview.svg)（自绘无文字 640×300）、[icon.svg](../icon.svg)（自绘 36×36）、[locale/zh.json](../locale/zh.json)、[locale/en.json](../locale/en.json)、[check.mjs](../scripts/check.mjs)；已在 DSH 插件管理器中文亮色与英文暗色详情页及 390px 窄宽实测渲染通过（[中文亮色](validation-assets/p7-tgz-detail-zh-light.png)、[英文暗色](validation-assets/p7-tgz-detail-en-dark.png)）
+- [x] **P7-02** third-party-notices、`validation.md` 定稿 · 证据：[third-party-notices.md](third-party-notices.md)（明确 MIT 范围、零运行时依赖、本机 Codex 运行时不打包、可选 D2 本机资源桥与不触碰 `~/.codex` 边界）及 [validation.md](validation.md#p7文档迁移指南打包清单与-dsh-plugin-add-重启验证)（含 P0–P7 定稿总表）
+- [x] **P7-03** A/B 用户迁移指南（旧配置键对照） · 证据：[MIGRATION.md](MIGRATION.md)（涵盖 A/B 卸载与冲突说明、11 项旧顶层键 → 新命名空间对照与优先级、新增配置键、合并配置示例、`dsh-sidebar-control` 共存说明及迁移后 `doctor` 验证清单）
+- [x] **P7-04** 打 tgz，检查包内含 `lib/client.js` 且不含 `.research`；`dsh plugin add` 安装并重启验证 · 证据：`npm pack` 产出 168.3 kB / 53 文件 `.tgz`（`tar -tzf` 核实含 `package/lib/client.js` 131.7 kB、零 `.research`/`golden`/`test`/`docs/research`）；隔离 `DSH_HOME` 实测 `dsh plugin --profile web add <tgz> --ignore-scripts` 真实解包安装（`isSymbolicLink=false`），首次启动详情页中英亮暗 + 390px 渲染 0 报错，完整关闭并二次启动重启后 `/cxu/*` 端点 `401/200` 与 `codex_computer_read(status)` / `codex_browser_status({})` 两条 `ActivityRow` 均正常渲染，端口/进程/临时目录零残留，详见 [validation.md §P7](validation.md#p7文档迁移指南打包清单与-dsh-plugin-add-重启验证)
 
 ## P5 · DSH 内置浏览器作为 IAB backend（v1.1，D4 已延后）
 
@@ -134,7 +134,7 @@
 | U1 | 在 web profile 探针中亲手点击：①授权卡「允许一次」→ 结果 `allowed-once`；②确认卡「确认执行」→ 结果 `confirmed` | spike 探针已装（`dsh-cxu-p0-probe`） | ✅ 已完成（2026-11-28，审计 `261–264` / `287–288`） |
 | U2 | P0-S4b：原生蓝色顶栏使用插件私有 `CODEX_HOME` 后显示中文（含用户肉眼核实） | `spike-s4b` 已通过（Win32/UIA 实证中文与蓝/紫光晕，顶栏像素观感并入 P2 Desktop 实机验收） | ✅ 已通过（2026-11-28） |
 | ~~U3~~ | ~~P0-S7：在 Codex 中跑固定剧本采集 golden 截图~~ → 已由 D14 改为静态代码推演，最终视觉验收并入 P2/P3/P6 | — | 已替代（D14） |
-| U4 | P2/P3/P4/P6 视觉与 Desktop 实机验收：在 `desktop` profile 下核对 ActivityRow、BrowserUseCard（含真实外部浏览器扩展多步任务与人工接管）、原生审批卡与设置页在 3 档 DPI、亮/暗主题与原生顶栏下的最终观感（D8/D14） | P2-G、P3-G、P4-G 与 P6 全部自动化回归均已通过（可现在单验或待 P7 打包后一并验收） | ⏳ 待用户验收 |
+| U4 | P2/P3/P4/P6 视觉与 Desktop 实机验收：在 `desktop` profile 下核对 ActivityRow、BrowserUseCard（含真实外部浏览器扩展多步任务与人工接管）、原生审批卡与设置页在 3 档 DPI、亮/暗主题与原生顶栏下的最终观感（D8/D14） | P0–P4、P6 与 P7 全部完成（可立即安装 `.tgz` 到 `desktop` profile 验收） | ⏳ 待用户验收 |
 
 ## 待定问题
 
@@ -161,3 +161,4 @@
 | 2026-11-30 | lead + wp3-browser-capture / wp1-livefeed-host / wp4-browser-ui / wp6-browser-visual | 完成 P3 全部 8 项（`P3-01..07` + `P3-G`）：纯 JS 图像宽高解析与 browser worker 动作截帧/坐标/优先级防丢发射器、Host `LiveFeedHub` + `/cxu/livefeed/v1`（`requestRejection`+owner Peer 校验与 `res.close` 断连清理）、双 WeakMap 兼容 DSH 结果克隆与 UI-only 持久 `frameRef`、Client `feed.ts` 与原创 46×48 RGBA 光标 + `AgentCursor` 1/240s 弹簧引擎、`BrowserUseCard`/Preview/Handoff/Summary、`sidebar.right.pane.tab` 预览面板与 4 个浏览器 toolview；实机捕获并收口多截图终态逆序取最新帧修复；独立无头 Chrome CDP 跑通 **B-01..B-22（22/22）** + **S7 §4.4（6/6）** + **A-01..A-15（15/15）**，`npm run build:client` & `npm run check` exit 0，`npm test` **245/245 通过**，隔离 `web` profile 全链路实机通过且零残留 | **P3 全面收官**（工作区待按需提交，Desktop 观感与真实扩展多步/接管记入 U4）；下一步进入 **P4 · 授权与设置（WP-5）** |
 | 2026-11-30 | lead + wp1-p4-host / wp5-p4-approval-ui / wp5-p4-settings-ui / wp5-p4-integrate-verify | 完成 P4 全部 5 项（`P4-01`、`P4-03..05` + `P4-G`）：profile-scoped `storageDomain` + 锁文件 + `revoked/revision` 持久授权库（会话级授权留内存，撤销即停 worker 池）、只读 Win32 权限探针（`sessionLocked/captureAvailable/elevated`）、4 个带鉴权 `/cxu/settings/*` 路由与 `configEditor` 持久化、复用 DSH 原生 `conversation.approval.card` 的 `CxuApprovalCard`（捕获期 `isTrusted` 防合成点击、图标白名单、`confirm` 双保险禁「始终允许」）及电脑/浏览器双 `settings.section` 与自绘导航图标；审阅并收口 `storageDomain` 动态服务查找与实机暴露的 `ctx.locale.subscribe` 接收者绑定问题；`npm run build:client` & `npm run check` exit 0，`npm test` **300/300 通过**（含全量 `workspace-write`/`danger-full-access` 审批矩阵），隔离 `web` profile 全链路实机（配置读写复原、强确认拦截/拒绝、空 backend 探针「始终允许 → 刷新保留 → 即时撤销 worker `1→0` → 再次弹卡」）全通过且零残留 | **P4 全面收官**（工作区待按需提交，Desktop 观感并入 U4）；下一步进入 **P6 收尾（`P6-02..04`）与 P7 文档发布（`P7-01..04`）** |
 | 2026-11-30 | lead + wp6-pixelmatch / wp6-dpi-web / wp6-lifecycle-qa + wp1-lifecycle-fix / wp2-computer-orphan-fix / wp3-adapter-dispose-fix | 完成 P6 收尾全部 3 项（`P6-02..04`）：零依赖 PNG + YIQ `pixelmatch` 与自动 DOM 文字区域 mask（4/4 自绘基线 0 差异、文本扰动 52→0、背景变异检出 67,692 像素、8/8 离线单测）；100%/125%/150% 三档原生 DPI Harness（修正 `B-01/B-04/B-21` 物理量化断言后全量 **15/15 + 22/22 + 6/6 + 4/4 handoff** 全绿）与隔离 `dsh --profile web` **12/12** 矩阵（`zh-CN/en × light/dark × 3 DPI`，0 溢出/0 裸键/0 报错/0 残留）；16 项实进程与原生只读生命周期回归，实证定位并根治 5 项生产清理缺陷（`codex_browser_stop` 卸载守卫、`disposeSession` 会话级 `AbortSignal` 防晚到审批复活 worker/授权、两池 `forgetSession` 回收 `endedTurns`/`nativeLocks`、`adapter.dispose()` 有界等待防挂起钩子泄漏 `tmpDir`、私有 `CODEX_HOME/config.toml` `plugins=false` 根治原生 `codex.exe` 异步 `git.exe` 孤儿 `EBUSY`）；总复测 `npm run build:client && npm run build:harness && npm run check` exit 0、`npm test` **336/336 通过**、`run-visual-snapshots` 4/4 绿、`run-dpi-matrix` 三档全绿、`run-web-dpi` 12/12 绿、`doctor` 双探针通过且零残留 | **P6 全面收官**（工作区待按需提交，Desktop 实机观感归属 U4）；下一步进入 **P7 · 文档与发布（`P7-01..04`）** |
+| 2026-11-30 | lead | 按用户指示直接完成 P7 全部 4 项（`P7-01..04`）：编写 `README.md`、`LICENSE`、单图 `docs/DETAIL.md` & `docs/DETAIL.zh.md`、自绘 640×300 `docs/preview.svg`、`docs/third-party-notices.md`、`docs/MIGRATION.md`（11 项旧键对照），更新 `locale/{zh,en}.json`、`package.json` `files` 与 `scripts/check.mjs`；`npm pack` 产出 168.3 kB / 53 文件 `.tgz` 并核对含 `lib/client.js` 且零 `.research`/`golden`；在隔离 `DSH_HOME` 实测 `dsh plugin --profile web add <tgz> --ignore-scripts` 真实解包安装、中文亮色与英文暗色详情页及 390px 窄宽渲染、完整停止重启二次启动与 `codex_computer_read(status)` / `codex_browser_status` 实调均 0 报错且零残留；定稿 `validation.md` 与 `TRACKER.md` | **v1.0 开发与自动化验收全面收官（P0–P4、P6、P7 全绿）**；待提交 P7 改动并由用户执行 Desktop 实机终验 `U4` |
