@@ -293,3 +293,46 @@ Windows 安装版 DSH `0.2.2-rc.5` 通过 `dsh --profile web --patch <临时启�
 最终一轮退出码 0，隔离会话 `session-6ba87a6d-3f82-48a2-a90f-bd71e5be94e3` 的审计：`never` seq 2，电脑工具 seq `19 → 22`；`ask` seq 31，首次浏览器 setup seq `44 → 45`（`initialized=true`、`available_backends=""`、`browsers=[]`、`live_browser_verified=false`）；撤销后 setup seq `59 → 60`（用户拒绝，未签发 Browser Access 令牌）。待确认时在宿主设置中实时切换 `中文 → English → 中文`，同一 `data-approval-key` 保留，风险标题同步切为 `One-time action confirmation` 再切回。电脑 worker 在拒绝前后均未运行，也未创建 `computer-home-*` 目录。授权落盘文件中的 `grantedAt` 与刷新前后 GET 一致。另见 [浏览器审批风险浮层](validation-assets/p4-approval-browser-risk.png)。
 
 浏览器控制台报错 0，隔离页面实测的 Client CXU 请求均返回 `200`，匿名探针由独立客户端验证。临时 Web `60492`、模型夹具 `51603` 端口均关闭，进程扫描残留为 `[]`，临时 Profile 与 Chrome 用户数据目录均已清理。未接管真实 Edge/Chrome 标签页，也未触碰 Desktop profile 或物理桌面。
+
+---
+
+## P6-02（自回归像素对比与文字区域 Mask）
+
+**通过（2026-11-30，D14 自回归快照方案）。** 采用零外部依赖的纯 Node 24 PNG 编解码（RGB/RGBA + 全部 5 种行滤波 + CRC32 校验）与标准 YIQ 感知色差算法（[pixelmatch.mjs](../scripts/visual/pixelmatch.mjs)），配合自动化 DOM `TreeWalker(SHOW_TEXT)` + `Range.getClientRects()` 文字区域掩码（2 px 抗锯齿容差）和独立无头 Chrome CDP 驱动（[run-visual-snapshots.mjs](../scripts/visual/run-visual-snapshots.mjs)），从仓库自绘视觉脚手架生成四张确定性自回归基线（存放于 [baselines/manifest.json](../test/visual/baselines/manifest.json)，不进入插件打包清单 `package.json#files`，绝不含任何 OpenAI 专有资源；同时支持 `--baseline-dir <dir>` 与本地 `golden/` 对比）。
+
+| 基线 | 尺寸（DPR 1） | 文字屏蔽矩形 | 屏蔽像素 | 校验差异像素 |
+|---|---:|---:|---:|---:|
+| [activity-light.png](../test/visual/baselines/activity-light.png) | 512 × 1200 | 50 | 94,129 | 0 |
+| [activity-dark.png](../test/visual/baselines/activity-dark.png) | 512 × 1200 | 45 | 86,771 | 0 |
+| [browser-light.png](../test/visual/baselines/browser-light.png) | 1008 × 836 | 29 | 40,602 | 0 |
+| [browser-dark.png](../test/visual/baselines/browser-dark.png) | 1008 × 836 | 29 | 40,527 | 0 |
+
+- **文字屏蔽与变异敏感度实测**：替换 `browser-light` 面板内可见文本标签在未加 mask 时产生 **52** 个差异像素，启用基线+实时联合文字 mask 后降至 **0**（[文字屏蔽预览](validation-assets/p6-pixelmatch-mask-preview.png)）；修改非文字区域预览背景色在启用文字 mask 下准确检出 **67,692** 个差异像素（占参与比较像素 8.44%，[变异差异图](validation-assets/p6-pixelmatch-mutation-diff.png)）。
+- **离线单测与外部目录容错**：[visual-pixelmatch.test.mjs](../test/visual-pixelmatch.test.mjs) **8/8 通过**；`--baseline-dir` 对缺失目录、无同名 PNG 与 4/4 同名匹配三种路径均验证通过；无头 Chrome 临时目录与残留进程为 `0`。
+
+## P6-03（zh/en × 亮/暗 × 3 档 DPI 实机校验）
+
+**通过（2026-11-30，开发期 Harness + 隔离 `dsh --profile web` 全矩阵自动化校验；Desktop Electron 原生顶栏与物理缩放观感按 D7/D8/D14 归属 U4）。**
+
+- **三档原生 DPI Harness 矩阵（[run-dpi-matrix.mjs](../scripts/visual/run-dpi-matrix.mjs)）**：分别以 `--force-device-scale-factor=1 / 1.25 / 1.5` 启动隔离无头 Chrome，验证 `window.devicePixelRatio` 与 PNG 文件头物理尺寸严格匹配（`2120×960` / `2650×1200` / `3180×1440`）。实测暴露 [browser-assertions.ts](../scripts/visual/browser-assertions.ts) 中 `B-01`/`B-04`/`B-21` 将 computed `1px` 边框写死，而在原生 125%/150% 缩放下 Chromium 会将其物理量化为 `0.8px` / `0.666667px`（与 `B-09` 的 `0.5px` 同理）；同步修正为「CSSOM 校验 authored `1px` + computed 严格匹配 `max(1, floor(dpr)) / dpr`（±0.01 px）」。修正并重建 harness 后三档全绿：
+
+| 缩放 | `devicePixelRatio` | Harness PNG | A-01..15 | B-01..22 | S7 §4.4 | Handoff CTA | 水平溢出 |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| 100% | 1 | 2120 × 960 | 15/15 | 22/22 | 6/6 | 4/4（1 px） | 0 |
+| 125% | 1.25 | 2650 × 1200 | 15/15 | 22/22 | 6/6 | 4/4（0.8 px） | 0 |
+| 150% | 1.5 | 3180 × 1440 | 15/15 | 22/22 | 6/6 | 4/4（0.666667 px） | 0 |
+
+- **隔离 `dsh --profile web` 12 组合实机矩阵（[run-web-dpi.mjs](../scripts/visual/run-web-dpi.mjs)）**：在修复 P6-04 全部缺陷后的最终代码上完成复测（会话 `session-fdfb5009-7055-4058-acb9-0d69c11c6d9b`，隔离端口 `50933` + 本地夹具 `50515`，空 `availableBackends: ""`）。实测 `codex_computer_read(status)`（seq `19→22`，收起高 0 / 展开与刷新重放 554 px）、`codex_browser_status`（seq `36→37`）、`codex_browser_js`（seq `51→52`，`640×360` 合成帧实时转持久附件 `sha256:889add82…`，刷新与侧栏一致）及 `codex_computer_action(activate_window, confirm:true)`（seq `66→67`，可信 CDP 点击「拒绝」，`desktopWorkerRunning=false`、`desktopWorkerHomes=0`）并依次打开电脑/浏览器双设置页。全量 **12/12** 组合（`zh-CN/en × light/dark × 100%/125%/150%`）横向溢出 `0`、裸露翻译键 `0`、控制台/页面错误 `0`，PNG IHDR 物理尺寸精确对应 `1380×1040` / `1725×1300` / `2070×1560`。退出后端口关闭、`processTree=[]`、临时 `DSH_HOME` 与 Chrome profile 零残留。
+- 代表性证据截图：[100% 亮色中文](validation-assets/p6-dpi-100-light-zh.png) · [125% 暗色英文](validation-assets/p6-dpi-125-dark-en.png) · [125% 亮色中文电脑设置](validation-assets/p6-dpi-125-settings-light-zh.png) · [150% 亮色英文](validation-assets/p6-dpi-150-light-en.png) · [150% 暗色中文](validation-assets/p6-dpi-150-dark-zh.png) · [150% 活动行展开](validation-assets/p6-dpi-150-activity-dark-zh.png) · [150% 原生审批](validation-assets/p6-dpi-150-approval-dark-en.png) · [150% 浏览器设置](validation-assets/p6-dpi-150-settings-browser-dark-en.png)。
+
+## P6-04（生命周期清理回归与缺陷收口）
+
+**通过（2026-11-30）。** 新增实进程生命周期回归套件 [p6-lifecycle-regression.test.mjs](../test/p6-lifecycle-regression.test.mjs)（16 项实进程用例 + 两个隔离 worker 夹具），覆盖 **取消（派发前 / 执行中 / 审批等待期）、超时（执行超时含卡死强杀 / 派发后审批超时）、`turn/end` 与 `agent/status idle`、会话切换与会话销毁（Computer 单主切换、overlay 指纹切换、Browser 多会话隔离销毁）、插件 `ctx.effect` 停用卸载** 以及 **本机 `@oai/sky 0.7.26` + `@oai/browser-desktop 0.1.1` 真实只读运行时清理烟雾验证**（仅 `status`/`list_windows` 与空 backend `setup`，零物理桌面输入，零触碰 `~/.codex`）。
+
+- **本轮实进程回归定位并根治 5 项生产清理缺陷**：
+  1. **`codex_browser_stop` 卸载守卫缺漏**（[tools.browser.mjs](../src/host/tools.browser.mjs#L196-L198)）：补齐与其他 5 个工具一致的 `AbortSignal.any([exec?.signal, lifecycle.disposal.signal]).throwIfAborted()`。
+  2. **会话销毁缺少会话级 `AbortSignal`**（[lifecycle.mjs](../src/host/lifecycle.mjs#L97-L116)、[tools.browser.mjs](../src/host/tools.browser.mjs#L57-L69)、[tools.computer.mjs](../src/host/tools.computer.mjs#L126-L167)、[elicitation.mjs](../src/browser/elicitation.mjs#L134)、[app-consent.mjs](../src/computer/app-consent.mjs#L66)）：`disposeSession` 先中止并移除会话控制器，阻断挂起审批的晚到答复写回授权或复活新 worker，并保持在途会话销毁错误码为 `WORKER_STOPPED`、插件卸载为 `CALL_ABORTED`。
+  3. **两池 `endedTurns` / `nativeLocks` 长驻残留**（[pools.mjs](../src/shared/pools.mjs#L241-L243)、[pools.mjs](../src/shared/pools.mjs#L374-L378)）：新增 `forgetSession(sessionId)` 并在 `disposeSession` 停池后回收。
+  4. **Browser `turn-ended` 钩子挂起导致 `adapter.dispose()` 泄漏临时目录**（[node-repl-adapter.mjs](../src/browser/node-repl-adapter.mjs#L565-L586)）：在 `dispose()` 对进行中/新建钩子加有界等待（200 ms / 1500 ms，远低于 4500 ms worker 强退时限），确保 `finally` 必先关闭 socket 与删除 `tmpDir` 再退出，同时严格遵守冻结契约 `ipc.md §9.9`。
+  5. **私有 `CODEX_HOME` 下原生 `codex.exe` 异步派生孤儿 `git.exe` / `git-remote-https.exe` 导致 Windows `EBUSY`**（[overlay-config.mjs](../src/computer/overlay-config.mjs#L68-L102)、[sky-loader.mjs](../src/computer/sky-loader.mjs#L23-L26)）：A/B 实证 `codex.exe 0.171.0-alpha.13.2` 在全新空私有 `CODEX_HOME` 下后台拉起 `git ls-remote https://github.com/openai/plugins.git` 且 `sky.close()` 后继续存活锁住目录；在加载 Sky 前经安全校验原子写入最小 `[features]\nplugins = false\n` 到插件私有 `config.toml`（不覆盖已有普通文件、拒绝链接、绝不触碰 `~/.codex`）。修复后 3 轮连续原生回归与 `doctor` 均 0 Git trace、0 孤儿后代、私有目录立即 `rm` 成功。
+- **最终全量验收**：`npm run build:client && npm run build:harness && npm run check` exit 0；`npm test` **336/336 通过，0 失败，0 跳过**（耗时 28.70 s）；`node scripts/visual/run-visual-snapshots.mjs` **4/4 匹配**；`node scripts/visual/run-dpi-matrix.mjs` 三档全绿；`node scripts/visual/run-web-dpi.mjs` **12/12 全绿**；`node bin/cli.mjs doctor` 双只读探针通过且临时目录零残留；结束时系统存活 `git.exe`/`git-remote-https.exe` 与临时 Chrome profile 均为 `0`。
