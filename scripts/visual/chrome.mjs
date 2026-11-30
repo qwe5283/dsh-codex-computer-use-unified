@@ -158,9 +158,10 @@ function page(connection, sessionId) {
   }
 }
 
-export async function withChrome(work) {
+export async function withChrome(work, { tag = 'chrome-profile' } = {}) {
+  if (!/^[\w-]+$/.test(tag)) throw new Error('Invalid isolated Chrome profile tag')
   await mkdir(visualDir, { recursive: true })
-  const profile = await mkdtemp(fileURLToPath(new URL('chrome-profile-', visualDir)))
+  const profile = await mkdtemp(fileURLToPath(new URL(`${tag}-`, visualDir)))
   const executable = process.env.CXU_CHROME ?? 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe'
   const chrome = spawn(executable, [
     '--headless=new', '--remote-debugging-port=0', `--user-data-dir=${profile}`, '--no-first-run',

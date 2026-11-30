@@ -10,6 +10,7 @@ export async function buildHarness() {
     platform: 'browser',
     target: 'es2022',
     jsx: 'automatic',
+    // Inline fixture assets so the isolated Chrome run needs only the harness JS and CSS routes.
     loader: { '.png': 'dataurl' },
     define: { 'process.env.NODE_ENV': '"production"' },
   })

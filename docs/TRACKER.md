@@ -6,8 +6,8 @@
 
 | 项 | 值 |
 |---|---|
-| 当前阶段 | **P2 已全部完成（P2-G 与 P6-01 通过）→ 准备进入 P3 · 浏览器使用卡片与 LiveFeed（WP-1/3/4）** |
-| 下一步 | 启动 P3（`P3-01..07`：browser worker 动作截帧与点击坐标 hook、LiveFeed Host/Client 实现、`BrowserUseCard` + Preview、`AgentCursor` 光标浮层、handoff CTA、summary 形态、右侧栏预览面板）及 `P3-G`（S7 `B-01..B-22` 断言 + Web 实机验证） |
+| 当前阶段 | **P3 已全部完成（P3-01..07 与 P3-G 通过）→ 准备进入 P4 · 授权与设置（WP-5）** |
+| 下一步 | 启动 P4（`P4-01`、`P4-03..05` + `P4-G`：按 D12/D13 复用 DSH 原生 `conversation.approval.card` 的 `cxu-` 授权/确认桥接、profile-scoped `storageDomain`「始终允许」持久化与即时撤销、电脑操控与浏览器 `settings.section` 设置页及审批矩阵测试） |
 | 阻塞 | 无 |
 | 最后更新 | 2026-11-30 · lead |
 
@@ -69,14 +69,14 @@
 
 ## P3 · 浏览器使用卡片与 LiveFeed（WP-1/3/4）
 
-- [ ] **P3-01** browser worker 动作 hook：截帧（≤2fps、≤1280px 宽）+ 点击坐标
-- [ ] **P3-02** LiveFeed Host 端 + Client 端 `feed.ts`，按 `contracts/livefeed.md` 实现
-- [ ] **P3-03** BrowserUseCard + Preview（18/11、首帧淡入、加载与无预览占位）
-- [ ] **P3-04** AgentCursor 光标浮层（弹簧动画、点击涟漪）
-- [ ] **P3-05** handoff 态与 CTA（登录、验证码、OTP fail-closed）
-- [ ] **P3-06** 完成后的 summary 形态（宽度自适应、54×36 缩略图）
-- [ ] **P3-07** `sidebar.right.pane.tab` 侧栏预览面板
-- [ ] **P3-G** 验收：多步任务中卡片实时刷新；刷新页面后最终态完整；golden 对比通过
+- [x] **P3-01** browser worker 动作 hook：截帧（≤2fps、≤1280px 宽）+ 点击坐标 · 证据：[images.mjs](../src/shared/images.mjs#L45-L110)（纯 JS PNG/JPEG/WebP/GIF 宽高解析）、[live-capture.mjs](../src/browser/live-capture.mjs)（`FeedEmitter` 边界优先/预览合并与 `LiveCaptureSession` ≤2fps/≤1280px/≤256 KiB 门控、坐标对齐与 AX 不伪造坐标）、[node-repl-adapter.mjs](../src/browser/node-repl-adapter.mjs)、[browser-cua.mjs](../src/browser/browser-cua.mjs)、[worker.mjs](../src/browser/worker.mjs)（RPC/图片观察、`markHandoff`、`browser_auth`/`browser_email_otp` 本地 fail-closed 附人工接手提示、`_cxu_preview`）、[browser-live-capture.test.mjs](../test/browser-live-capture.test.mjs) 与 `test/browser-*.test.mjs` **64/64 通过**
+- [x] **P3-02** LiveFeed Host 端 + Client 端 `feed.ts`，按 `contracts/livefeed.md` 实现 · 证据：Host 端 [livefeed.mjs](../src/host/livefeed.mjs)（`/cxu/livefeed/v1` `requestRejection`+owner Peer 校验、`Cache-Control: no-store`、2s 长轮询、`res.close`/`req.aborted` 断连清理、64 条/2 MiB 优先保留边界、512 KiB 分片与 429 限流）、[tools.browser.mjs](../src/host/tools.browser.mjs)（`onFeed` 透传、`_cxu_preview` 剥离、双 WeakMap 兼容 DSH 结果克隆、UI-only `frameRef` 兜底）、[screenshots.mjs](../src/host/screenshots.mjs#L34-L53)（逆序取最新合法帧）、[status.mjs](../src/host/status.mjs)、[lifecycle.mjs](../src/host/lifecycle.mjs)、[index.mjs](../src/index.mjs) 与 `test/host-*.test.mjs` **50/50 通过**；Client 端 [feed.ts](../client/src/feed.ts)（单连接引用计数复用、去重/忽略未知类型、401/403 停轮询、150ms–2s 退避、结果/卸载即 `abort`）与 [browser-ui.test.mjs](../test/browser-ui.test.mjs) 通过
+- [x] **P3-03** BrowserUseCard + Preview（18/11、首帧淡入、加载与无预览占位） · 证据：[BrowserUseCard.tsx](../client/src/browser/BrowserUseCard.tsx)、[BrowserUsePreview.tsx](../client/src/browser/BrowserUsePreview.tsx)、[browser-card.css](../client/src/browser/browser-card.css)、[BrowserToolView.tsx](../client/src/browser/BrowserToolView.tsx)（`codex_browser_js` 卡片 + `codex_browser_setup/status/stop` 紧凑活动行）；CDP 断言 `B-01..B-07`、`B-20..B-22` 全绿
+- [x] **P3-04** AgentCursor 光标浮层（弹簧动画、双层 accent 光晕；按 S7 §3.7/B-18 不加未规定涟漪 DOM） · 证据：[generate-browser-cursor.mjs](../scripts/generate-browser-cursor.mjs)、[browser-cursor.png](../assets/browser-cursor.png)（原创 46×48 RGBA 2× 源图）、[AgentCursor.tsx](../client/src/primitives/AgentCursor.tsx)（23×24 CSS px DOM、24×24 运动盒、contain 投影、0.5px/196px scoot 与 Bezier 1/240s 弹簧参数、双层 accent glow、`browser-use-cursor-arrived`）；CDP 断言 `B-16..B-18` 全绿
+- [x] **P3-05** handoff 态与 CTA（登录、验证码、OTP fail-closed） · 证据：[HandoffOverlay.tsx](../client/src/browser/HandoffOverlay.tsx)、[BrowserUseCard.tsx](../client/src/browser/BrowserUseCard.tsx)（20% 黑遮罩、40px 全圆角 CTA、`authentication`/`captcha`/`other` 映射、无目标规范化 `idle+collapsed` 不出 CTA）；CDP 断言 `B-08..B-10` 与 §4.4 全绿
+- [x] **P3-06** 完成后的 summary 形态（宽度自适应、54×36 缩略图） · 证据：[BrowserUseCard.tsx](../client/src/browser/BrowserUseCard.tsx)、[browser-card.css](../client/src/browser/browser-card.css)（10px 圆角、`surface-elevated-secondary/50`、`54×36` cover 缩略图、无图隐藏不伪造、外层 `w-fit` 实测收缩）；CDP 断言 `B-11..B-14`、`B-22` 全绿
+- [x] **P3-07** `sidebar.right.pane.tab` 侧栏预览面板 · 证据：[panel-store.ts](../client/src/browser/panel-store.ts)、[BrowserPreviewPane.tsx](../client/src/browser/BrowserPreviewPane.tsx)、[client/src/index.tsx](../client/src/index.tsx)（可选 `ctx.inject(['sidebarRight','sidebarRightTabs'])` 注册 `cxu-browser-preview` 类型、`sidebar.right.pane.tab` 与标题槽）、[package.json](../package.json)；CDP 断言 `B-15`、`B-19` 与 Web 实机运行中/历史侧栏开关复位均通过
+- [x] **P3-G** 验收：多步任务中卡片实时刷新；刷新页面后最终态完整；S7 `B-01..B-22` 断言 + Web 实机验证通过 · 证据：无头 Chrome CDP **B-01..B-22（22/22）** + **S7 §4.4（6/6）** + **A-01..A-15（15/15 零回归）**、`npm run build:client` & `npm run check` exit 0、`npm test` **245/245 通过**；独立 `dsh --profile web`（端口 `52930`，已清零残留）实测 `/cxu/livefeed/v1` 401/200/400、`codex_browser_status` 活动行、`codex_browser_js` 蓝→绿实时双帧与运行中右侧栏占位联动、终态最新绿帧 `frameRef` 持久化与刷新暗色英文重放（0 刷新后轮询、0 控制台报错）；截图 [矩阵](validation-assets/p3-harness-browser.png)、[运行中侧栏](validation-assets/p3-web-browser-panel-live.png)、[亮色中文终态](validation-assets/p3-web-browser-summary.png)、[暗色英文重放](validation-assets/p3-web-browser-replay.png)、[历史侧栏](validation-assets/p3-web-browser-sidebar.png)，详见 [validation.md §P3-G](validation.md#p3-g)（Desktop 观感与真实扩展多步/接管并入 U4）
 
 ## P4 · 授权与设置（WP-5）
 
@@ -134,7 +134,7 @@
 | U1 | 在 web profile 探针中亲手点击：①授权卡「允许一次」→ 结果 `allowed-once`；②确认卡「确认执行」→ 结果 `confirmed` | spike 探针已装（`dsh-cxu-p0-probe`） | ✅ 已完成（2026-11-28，审计 `261–264` / `287–288`） |
 | U2 | P0-S4b：原生蓝色顶栏使用插件私有 `CODEX_HOME` 后显示中文（含用户肉眼核实） | `spike-s4b` 已通过（Win32/UIA 实证中文与蓝/紫光晕，顶栏像素观感并入 P2 Desktop 实机验收） | ✅ 已通过（2026-11-28） |
 | ~~U3~~ | ~~P0-S7：在 Codex 中跑固定剧本采集 golden 截图~~ → 已由 D14 改为静态代码推演，最终视觉验收并入 P2/P3/P6 | — | 已替代（D14） |
-| U4 | P2/P3/P6 视觉与 Desktop 实机验收：在 `desktop` profile 下核对 ActivityRow（及后续 BrowserUseCard）在 3 档 DPI、亮/暗主题与原生顶栏下的最终观感（D8/D14） | P2-G 已通过（可单独验 P2 或待 P3 后合并验） | ⏳ 待用户验收 |
+| U4 | P2/P3/P6 视觉与 Desktop 实机验收：在 `desktop` profile 下核对 ActivityRow 与 BrowserUseCard（含真实外部浏览器扩展多步任务与人工接管）在 3 档 DPI、亮/暗主题与原生顶栏下的最终观感（D8/D14） | P2-G 与 P3-G 已通过（可单独验 P2+P3 或待 P4/P6 后合并验） | ⏳ 待用户验收 |
 
 ## 待定问题
 
@@ -158,3 +158,4 @@
 | 2026-11-28 | lead + spike-s6c / spike-s4b / spike-s7-static | 确认 D14（S7 改静态推演）；S6c（原生提权卡复用）、S4b（`activate_window` 触发 `CodexComputerUseCursorOverlay` 中文化/改配/退化）、S7（449 行静态开发规格 + 37 条断言 + 4 项关键像素校正）全部通过；P0-G 评审通过并正式冻结 `ipc.md`、`livefeed.md`、`card-meta.md` v1 | **P0 全面收官**；下一步进入 P1 骨架与双运行时迁移 |
 | 2026-11-29 | lead + wp1-core / wp1-client-shell / wp2-computer-finish / wp3-browser-verify / wp1-host-impl | 完成 P1 全部 12 项（`P1-01..11` + `P1-G`）：骨架/配置/共享 IPC 与池/发现/审批、双运行时迁移（补齐 `markDeliverable`/`markHandoff` 与 `approvals_reviewer` 原生 `RJ(e)` 核实裁定）、Host 6 工具+2 命令+A/B/C 冲突检测+`check`/`doctor`、esbuild Client 空壳；修复审阅 5 项细节及 `web` profile 实机挂载暴露的 Cordis 严格 Proxy `baseDir` 问题；`npm run check` exit 0、`npm test` **154/154 通过**、`doctor` 双探针通过、`web` profile 实测 `[cxu] client shell mounted` 与 `codex_computer_read(status)` + `codex_browser_status({})` 成功并落盘 `meta.cxu` | **P1 全面收官**（`web` profile 已链接统一插件并清理 3080 进程）；下一步进入 **P2 · 设计系统与电脑使用活动行（WP-4）** |
 | 2026-11-30 | lead + wp2-overlay-assets / wp4-design-activity / wp6-visual-harness | 完成 P2 全部 7 项（`P2-01..06` + `P2-G`）及 `P6-01` 视觉回归脚手架：`.cxu-root` 双外观/亮暗 Token、四原语（600ms/1s/4s 节奏扫光、2s 持续扫光、Reveal/`inert`、Disclosure、IconCrossfade）、原创 90×2 雪碧图与非匀速 8 关键帧、D2 零依赖只读 ASAR 本机资源桥（含 Electron `process.noAsar` 同步恢复，默认关零读盘）、`activity-map` 四级退化与双语、`ActivityRow` + `codex_computer_*` `priority:-1` toolview、overlay 方向/accent/locale 跟随与指纹换 worker；审阅收口 4 项细节；独立无头 Chrome CDP 跑通 **A-01..A-15（15/15）**，`npm run check` exit 0，`npm test` **198/198 通过**，`web` profile 实机只读 `status` 展收/刷新重放/中英/亮暗与 `/cxu/ui-config|ui-state/v1` 全通过且零残留 | **P2 全面收官**（工作区待按需提交，Desktop 观感记入 U4）；下一步进入 **P3 · 浏览器使用卡片与 LiveFeed（WP-1/3/4）** |
+| 2026-11-30 | lead + wp3-browser-capture / wp1-livefeed-host / wp4-browser-ui / wp6-browser-visual | 完成 P3 全部 8 项（`P3-01..07` + `P3-G`）：纯 JS 图像宽高解析与 browser worker 动作截帧/坐标/优先级防丢发射器、Host `LiveFeedHub` + `/cxu/livefeed/v1`（`requestRejection`+owner Peer 校验与 `res.close` 断连清理）、双 WeakMap 兼容 DSH 结果克隆与 UI-only 持久 `frameRef`、Client `feed.ts` 与原创 46×48 RGBA 光标 + `AgentCursor` 1/240s 弹簧引擎、`BrowserUseCard`/Preview/Handoff/Summary、`sidebar.right.pane.tab` 预览面板与 4 个浏览器 toolview；实机捕获并收口多截图终态逆序取最新帧修复；独立无头 Chrome CDP 跑通 **B-01..B-22（22/22）** + **S7 §4.4（6/6）** + **A-01..A-15（15/15）**，`npm run build:client` & `npm run check` exit 0，`npm test` **245/245 通过**，隔离 `web` profile 全链路实机通过且零残留 | **P3 全面收官**（工作区待按需提交，Desktop 观感与真实扩展多步/接管记入 U4）；下一步进入 **P4 · 授权与设置（WP-5）** |

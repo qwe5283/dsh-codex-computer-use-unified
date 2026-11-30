@@ -247,3 +247,27 @@ $cli = 'D:\Program Files\DeepSeek Harness\resources\runtime\cli\bin\dsh.cmd'
   - 主题与接口：`body[data-ds-dark-theme]` 切换后 `.cxu-root` 前景/底色由 `#282828 / #ffffff` 切至 `#dcdcdc / #212121`；`GET /cxu/ui-config/v1`（200×2，`appearance: "codex"`, `useLocalCodexAssets: false`）与 `POST /cxu/ui-state/v1`（200×4，覆盖 `zh-CN/en × light/dark`）全部正常，控制台 0 报错。
   - 宿主折叠组诊断记录：宿主未展开外层工具组时，`DIV.BE0jCW_body` 为 `height: 0; overflow: auto`，会裁切内部仍保持 `190×24px` 布局尺寸的 `.cxu-activity-hit`；展开宿主「已完成」与「已调用工具」后该容器高 164px、点击命中栈顶 `BUTTON.cxu-activity-hit`（可复跑 `node scripts/visual/run-web-activity.mjs --group-geometry`）。
 - **清理与边界**：临时静态服务、Web Host（端口 `3080` 监听数为 0）与隔离 Chrome 进程/临时 profile 均已清空，未干扰本机既有外部 Chrome 进程（PID `20952`）。本次完成开发期自动化几何/颜色/动效与 Web 实机验收；Desktop 3 档 DPI 与原生顶栏最终观感验收按 D8/D14 由用户后续执行。
+
+## P3-G
+
+### 独立 Chrome 视觉回归（2026-11-30）
+
+- `npm run build:harness` 通过；`node scripts/visual/run-browser-assertions.mjs --summary`：**B-01..B-22 22/22、S7 §4.4 6/6**；`node scripts/visual/run-activity-assertions.mjs --summary`：**A-01..A-15 15/15**，P2 零回归。以独立无头 Chrome / CDP / 1× DPR 测量真实组件；主矩阵覆盖 `light/dark × zh-CN/en × full/reduced` 各自的 active 和 completed，另外运行动态探针及真实 CDP 点击。截图：[P3 BrowserUseCard 矩阵](validation-assets/p3-harness-browser.png)。
+- 几何与颜色：默认 18:11 预览 `334×204.11`；解码 `320×180` 后为 `334×187.875`，外卡 `360×263.875`；窄 `320px` 父盒无溢出且预览仍为 18:11。短文本 summary 在 `480px` 和 `320px` 父盒均实测 `131.297px`，不是用 CSS `width:100%` 推测。半透颜色按 computed `rgb/rgba/color(srgb)` 解析后逐通道核对。B-22 经 lead 对 Codex 原实现复核：保留的是**外卡** 16px/elevated variant（默认 10px/50% alpha），两种缩略图均为 `54×36` / radius 10px。
+- 时序与可访问性：对真实 CSS Animation 暂停并设置时间点，验证 `.3s/.15s` 淡入、解码等待、失败时旧帧保留和无旧帧错误提示；光标固定步长采样 `.499/.5/196/196.001px` 分支并监听实际冒泡的 `browser-use-cursor-arrived`（1 次）。loading/empty、handoff 无目标、帧保留与 `keepPreviewFrame` 正交、电脑/浏览器 shimmer 分离、电脑附件只在详情、summary 父盒收缩六个反例全部通过。
+
+### 隔离 Web 实机验收（2026-11-30）
+
+`node scripts/visual/run-web-browser.mjs` **退出码 0**。DSH `0.2.2-rc.5` 独立 `web` Host 使用 `--host 127.0.0.1 --port 0 --no-open`（本次端口 `52930`），通过已配置的本地链接加载当前仓库 Client 构建（87,234 B，SHA-256 `b0f7c1e1bc28b51455fef622b40b6cb659bf39de8b3d8b42624c0b42cf190068`）。临时 `--patch` 仅将浏览器 backend 设空、授权等待缩至 8 秒。Browser Access 由该 Web 测试会话已有的完全权限 / `never` 策略自动授予，调用参数 `confirm: false`，实测没有点击任何授权卡。无头 Chrome 使用独立用户数据目录，启动 token 仅用于内存中的本机浏览器认证。
+
+| 步骤 | 实测证据 |
+|---|---|
+| LiveFeed 鉴权 | `/cxu/livefeed/v1` 匿名 `401`，鉴权请求合法未知 ID `200`、`Cache-Control: no-store`、`{"version":1,"state":"absent","events":[]}`，鉴权请求非法参数 `400`。 |
+| 状态活动行 | 会话 `session-138135b0-67ac-4ad4-aa6d-0b41e6f9725c`，`codex_browser_status({})` seq `21 → 22`；`tool.call.toolview` 收起态「已检查浏览器状态」`174×24px`，浏览器 SVG `16×16px`，见 [状态行](validation-assets/p3-web-browser-status.png)。 |
+| LiveFeed 实时更新 | 同一 `codex_browser_js` 调用在纯 REPL 中用 `nodeRepl.emitImage` 发射两张 `64×36` 合成 PNG。Host long-poll 的 active 帧 seq `2 → 3` 间隔 `2608ms`，卡片在 `turnEnded=false` 时分别实测像素蓝 `[40,100,200,255]`、绿 `[36,160,101,255]`。见 [第一帧](validation-assets/p3-web-browser-live.png)、[第二帧](validation-assets/p3-web-browser-live-next.png)。 |
+| 运行中打开和关闭侧栏 | 点击 active header 打开 `cxu-browser-preview`，渲染在 `sidebar.right.pane.tab`；侧栏保留绿色实时预览。卡片 `panelOpen=true`，占位「已在侧栏中打开浏览器」可见，底层 `aria-hidden=true`，header 改为不可触发的 `div`。关闭按钮收到可信 CDP 点击，`panelOpen` 回到 `false`。见 [运行中侧栏](validation-assets/p3-web-browser-panel-live.png)。 |
+| 终态及结果落盘 | `codex_browser_js` seq `36 → 37`，持久 `tool/result.data.meta.cxu` 为 `{version:1,surface:'browser',action:'js',status:'completed',frameRef:…}`，两张附件均已保存。`frameRef` 指向绿色 `codex-browser-shot-2.png`（518 B，`64×36`，SHA-256 `cfb6b7a0ba89828895e392fe5f23bb90eeb4223e7c00847ceb2dda2dcfc16aec`）。卡片自动收缩为 `54×36px`、`object-fit: cover`，显示最新绿帧。见 [中文亮色终态](validation-assets/p3-web-browser-summary.png)。 |
+| 刷新与历史侧栏 | 页面刷新并切换为暗色英文，`Used the browser` 保持 `54×36px`，重放图片字节的 SHA-256 与持久 `frameRef.attachmentId` 完全一致。点击缩略图打开 `Browser preview`，侧栏显示同一绿帧和 `Completed`，卡片 `panelOpen=true` 且移除主动打开的按钮；关闭后复位。共观测 14 次 LiveFeed 请求，刷新后 0 次，控制台报错 0 条。见 [英文暗色重放](validation-assets/p3-web-browser-replay.png)、[历史侧栏](validation-assets/p3-web-browser-sidebar.png)。 |
+| 进程清理 | `finally` 关闭 Chrome 和临时 Web 树，端口 `52930` 关闭，测试进程扫描 `dshRemainder=[]`、`chromeRemainder=[]`，Chrome 临时用户数据目录与临时补丁均已移除。 |
+
+首次实机发现两帧结果会从实时绿帧跳回首张蓝帧。复现条件为同一 `codex_browser_js` 调用按序发射两张合法 PNG，等待工具完成。定位为 [Host 附件引用选择](../src/host/screenshots.mjs:34) 从首张选取，及 [Client 无元数据时的附件回退](../client/src/browser/BrowserToolView.tsx:51) 同样优先首张。lead 派对应写域修为选择最后一张合法附件，上述最终结果已覆盖绿帧落盘、重放与右侧栏。Desktop 观感、真实扩展多步操作与人工接管留至 U4。

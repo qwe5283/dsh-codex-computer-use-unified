@@ -56,6 +56,12 @@
     .fixture .cxu-root[data-theme="dark"] { --cxu-activity-shimmer-highlight: var(--cxu-text); }
     .fixture-accessory { font: 12px/1.25 system-ui; padding: 1px 6px; }
     #motion-probe { position: fixed; top: 8px; left: 8px; width: 480px; }
+    .browser-fixtures { display: grid; grid-template-columns: repeat(2, auto); gap: 16px; }
+    .browser-fixtures .panel { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); width: auto; gap: 16px; }
+    .browser-fixtures h2 { grid-column: span 2; margin: 0; }
+    .browser-fixtures .fixture { width: 480px; margin: 0; }
+    .browser-fixture-group > [data-browser-fixture] { margin-top: 6px; }
+    #browser-probe { width: 480px; }
   </style>
 </head>
 <body>
@@ -64,6 +70,7 @@
     <div id="fixtures"></div>
   </main>
   <div id="motion-probe"></div>
+  <div id="browser-probe"></div>
   <script src="/harness.bundle.js" defer></script>
 </body>
 </html>

@@ -7,9 +7,14 @@ import '../../client/src/primitives/primitives.css'
 import '../../client/src/computer/activity-row.css'
 import { activityProps, fixtures } from './fixtures'
 import { runActivityAssertions } from './activity-assertions'
+import { BrowserFixtureMatrix, mountBrowserProbes } from './browser-fixtures'
+import { runBrowserAssertions } from './browser-assertions'
+import '../../client/src/browser/browser-card.css'
 
+const isBrowser = location.hash === '#browser'
 const matrix = createRoot(document.querySelector('#fixtures')!)
-flushSync(() => matrix.render(<div className="matrix">
+if (isBrowser) document.querySelector('h1')!.textContent = document.title = 'BrowserUseCard visual fixtures'
+flushSync(() => matrix.render(isBrowser ? <BrowserFixtureMatrix /> : <div className="matrix">
   {(['light', 'dark'] as const).map(theme => <section key={theme} className="panel" data-panel={theme}>
     <h2>{theme === 'light' ? 'Light' : 'Dark'}</h2>
     {Object.entries(fixtures).filter(([, props]) => (props.theme ?? 'light') === theme).map(([id, props]) =>
@@ -39,6 +44,10 @@ const harness = {
     if (harness.action?.id === id) finishAction?.(error)
   },
   runActivityAssertions: () => runActivityAssertions(interact, mountMotionProbe),
+  runBrowserAssertions: isBrowser ? (() => {
+    const show = mountBrowserProbes(document.querySelector<HTMLElement>('#browser-probe')!)
+    return () => runBrowserAssertions(show, interact)
+  })() : undefined,
 }
 
 function interact(kind: string, selector = ''): Promise<void> {
