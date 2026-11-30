@@ -131,6 +131,7 @@ export function createElicitationHandler(ctx, config = {}, { permissionStore = c
           approve: { zh: approve, en: canPersistSession ? 'Allow for conversation' : 'Allow once' },
         },
       }, config.browser ?? config);
+      if (signal?.aborted) return { action: 'cancel' };
       if (always && choice === always) await permissionStore.grantSiteAlways({ origin, label: hostLabel }, { signal });
       else if (choice === approve && canPersistSession) await permissionStore.grantSiteSession(sessionId, { origin, label: hostLabel }, { signal });
       else if (choice === approve) return { action: 'accept', meta: { approvals_reviewer: 'user' } };

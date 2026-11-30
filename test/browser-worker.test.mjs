@@ -1,7 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter, once } from 'node:events';
+import { rm, stat } from 'node:fs/promises';
 import { setTimeout as delay } from 'node:timers/promises';
+import { createElicitationHandler } from '../src/browser/elicitation.mjs';
+import { NodeReplAdapter } from '../src/browser/node-repl-adapter.mjs';
 import { startBrowserWorker } from '../src/browser/worker.mjs';
 import { normalizeRequestMeta } from '../src/shared/ids.mjs';
 
@@ -340,6 +343,57 @@ test('shutdown shares the running turn cleanup and emits no early acknowledgemen
   assert.equal(await f.exited, 0);
   assert.equal(runs, 1);
   assert.equal(f.messages.some(message => message.id === end.id), false);
+});
+
+test('adapter disposal times out on a hanging turn hook and removes its temporary directory', async t => {
+  for (const alreadyRunning of [true, false]) {
+    await t.test(alreadyRunning ? 'IPC already started the hook' : 'disposal starts the hook', { timeout: 1_000 }, async t => {
+      const adapter = new NodeReplAdapter({ accessEnv, browserService: { handleRpc() {} } });
+      const started = Promise.withResolvers();
+      const release = Promise.withResolvers();
+      t.after(async () => {
+        release.resolve();
+        await rm(adapter.tmpDir, { recursive: true, force: true });
+      });
+      const repl = await adapter.install();
+      adapter.setTurnMeta({ sessionId, turnId });
+      let runs = 0;
+      repl.addTurnEndedHandler({ timeoutMs: 0, run() {
+        runs++;
+        started.resolve();
+        return release.promise;
+      } });
+      if (alreadyRunning) {
+        void adapter.runTurnEnded();
+        await started.promise;
+      }
+      await assert.rejects(adapter.dispose(alreadyRunning ? undefined : { hookTimeoutMs: 25 }), {
+        message: '关闭浏览器运行时时，轮结束钩子超时未完成。',
+      });
+      assert.equal(runs, 1);
+      assert.equal(globalThis.nodeRepl, undefined);
+      await assert.rejects(stat(adapter.tmpDir), { code: 'ENOENT' });
+    });
+  }
+});
+
+test('site elicitation skips both grant scopes when aborted after answer validation', async t => {
+  const grant = t.mock.fn();
+  const permissionStore = { checkSite: () => null, persistentAvailable: true, grantSiteAlways: grant, grantSiteSession: grant };
+  for (const choice of ['always', 'approve']) {
+    const controller = new AbortController();
+    const ctx = { get: () => ({ ask: ({ questions: [question] }) => ({
+      get answers() {
+        queueMicrotask(() => controller.abort());
+        return [{ id: question.id, selected: [question.intent[choice]] }];
+      },
+    }) }) };
+    const handle = createElicitationHandler(ctx, {}, { permissionStore });
+    assert.deepEqual(await handle({ agent: { session: { id: sessionId } }, signal: controller.signal }, {
+      meta: { tool_name: 'access_browser_origin', origin: 'https://example.test' },
+    }), { action: 'cancel' });
+  }
+  assert.equal(grant.mock.callCount(), 0);
 });
 
 test('browser worker correlates elicitations and cancels in-flight interaction on shutdown', { timeout: 5_000 }, async t => {

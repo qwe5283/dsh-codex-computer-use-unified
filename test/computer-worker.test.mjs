@@ -6,6 +6,7 @@ import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { startComputerWorker } from '../src/computer/worker.mjs';
+import { createAppApprover } from '../src/computer/app-consent.mjs';
 import { ComputerController } from '../src/computer/controller.mjs';
 import { ERROR_CODES, UnifiedError } from '../src/shared/errors.mjs';
 import { normalizeRequestMeta } from '../src/shared/ids.mjs';
@@ -163,6 +164,32 @@ test('应用授权 true、false 与非字面 true 均按原生 accept/decline �
   assert.equal(await handle.shutdown(), 0);
 });
 
+test('审批回答已解析但调用随即取消时，不写入永久或会话授权', async t => {
+  const permissionStore = {
+    persistentAvailable: true,
+    checkApp: async () => null,
+    grantAppAlways: t.mock.fn(),
+    grantAppSession: t.mock.fn(),
+  };
+  for (const choice of ['始终允许', '允许本次会话']) {
+    const cancellation = new AbortController();
+    const ctx = { get: () => ({ async ask({ questions: [prompt] }) {
+      return {
+        get answers() {
+          // Resolve the approval, but cancel before the caller can persist it.
+          queueMicrotask(() => cancellation.abort());
+          return [{ id: prompt.id, selected: [choice] }];
+        },
+      };
+    } }) };
+    const approve = createAppApprover(ctx, {}, { permissionStore });
+    await assert.rejects(approve({ agent: { session: { id: 'session-a' } }, signal: cancellation.signal },
+      { app: 'fixture.exe' }), { code: ERROR_CODES.CALL_ABORTED });
+  }
+  assert.equal(permissionStore.grantAppAlways.mock.callCount(), 0);
+  assert.equal(permissionStore.grantAppSession.mock.callCount(), 0);
+});
+
 for (const [name, mode, code, outcome] of [
   ['ACTION_OUTCOME_UNKNOWN', 'unknown', ERROR_CODES.ACTION_OUTCOME_UNKNOWN, 'unknown'],
   ['ACTION_REFRESH_FAILED', 'refresh', ERROR_CODES.ACTION_REFRESH_FAILED, 'executed'],
@@ -273,9 +300,10 @@ test('status 初始化失败返回 runtime_discovery 错误而不是访问未安
 });
 
 const mockSkySource = `
-import { writeFile } from 'node:fs/promises';
+import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-await writeFile(new URL('./imported.json', import.meta.url), 'loaded');
+const config = await readFile(join(process.env.CODEX_HOME, 'config.toml'), 'utf8');
+await writeFile(new URL('./imported.json', import.meta.url), config);
 const target = { id: 7, app: 'fixture.exe', title: 'Offline fork fixture' };
 let actionRequestMeta = null;
 const meta = () => ({ ...globalThis.nodeRepl?.requestMeta });
@@ -357,6 +385,7 @@ test('真实 fork 经 SingleOwnerPool 完成离线原生调用、授权、轮结
   assert.equal(status.runtime_version, '0.7.26-fork');
   assert.equal(status.runtime_path, f.skyDir);
   assert.equal(status.codex_cli_path, f.codexPath);
+  assert.equal(await readFile(join(f.skyDir, 'imported.json'), 'utf8'), '[features]\nplugins = false\n');
   const firstChild = pool.owner.channel.child;
 
   const listed = await pool.call(sessionId, 'list_windows', {}, callOptions(f, turnId, 'list'));

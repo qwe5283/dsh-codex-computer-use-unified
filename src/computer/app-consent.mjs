@@ -63,6 +63,7 @@ export function createAppApprover(ctx, config = {}, { permissionStore = createPe
         approve: { zh: allow, en: 'Allow for conversation' },
       },
     }, { approvalTimeoutMs: config.computer?.approvalTimeoutMs ?? config.approvalTimeoutMs });
+    checkAbort();
     if (always && chosen === always) await permissionStore.grantAppAlways({ id: app, name }, { signal: exec?.signal });
     else if (chosen === allow) await permissionStore.grantAppSession(sessionId, { id: app, name }, { signal: exec?.signal });
     else return false;

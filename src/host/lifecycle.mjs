@@ -2,12 +2,21 @@ import { ERROR_CODES, UnifiedError } from '../shared/errors.mjs';
 
 const eventTurn = event => `turn-${event?.data?.turn ?? 0}`;
 
+export function describeSessionWorkerError(error, signal, sessionSignal) {
+  // IPC reports every abort as CALL_ABORTED, including session teardown.
+  if (error?.code !== ERROR_CODES.CALL_ABORTED || !sessionSignal?.aborted || signal.reason !== sessionSignal.reason) return error;
+  return new UnifiedError('DSH 会话已释放，工作进程已停止。', {
+    code: ERROR_CODES.WORKER_STOPPED, cause: error, details: error.details, outcome: error.outcome,
+  });
+}
+
 export function createLifecycle(ctx, {
   computerPool, browserPool, approveApp, approveBrowserAccess, permissionStore, liveFeed, logger,
 }) {
   const activeTurns = new Map();
   const announcedTurns = new Map();
   const stoppedTurns = new Map();
+  const sessionControllers = new Map();
   const disposal = new AbortController();
   const pending = new Set();
   let disposed = false;
@@ -17,6 +26,11 @@ export function createLifecycle(ctx, {
     pending.add(task);
     task.finally(() => pending.delete(task));
     return task;
+  };
+  const getSessionSignal = sessionId => {
+    if (disposed) return disposal.signal;
+    if (!sessionControllers.has(sessionId)) sessionControllers.set(sessionId, new AbortController());
+    return sessionControllers.get(sessionId).signal;
   };
   const resolveTurnId = (sessionId, session) => {
     if (activeTurns.has(sessionId)) return activeTurns.get(sessionId);
@@ -83,6 +97,9 @@ export function createLifecycle(ctx, {
 
   const disposeSession = sessionId => {
     if (!sessionId) return;
+    const controller = sessionControllers.get(sessionId);
+    sessionControllers.delete(sessionId);
+    controller?.abort();
     activeTurns.delete(sessionId);
     announcedTurns.delete(sessionId);
     stoppedTurns.delete(sessionId);
@@ -93,7 +110,10 @@ export function createLifecycle(ctx, {
     track(Promise.allSettled([
       computerPool.stopSession(sessionId, 'DSH 会话已释放，Computer Use 已停止。'),
       browserPool.stopSession(sessionId, 'DSH 会话已释放，Browser Use 已停止。'),
-    ]));
+    ]).then(() => {
+      computerPool.forgetSession?.(sessionId);
+      browserPool.forgetSession?.(sessionId);
+    }));
   };
   ctx.on('agent/disposed', ({ agent }) => disposeSession(agent?.session?.id));
   ctx.on('session/disposed', session => disposeSession(session?.id));
@@ -102,6 +122,8 @@ export function createLifecycle(ctx, {
     if (disposed) return;
     disposed = true;
     disposal.abort();
+    for (const controller of sessionControllers.values()) controller.abort();
+    sessionControllers.clear();
     liveFeed?.dispose();
     activeTurns.clear();
     announcedTurns.clear();
@@ -116,7 +138,7 @@ export function createLifecycle(ctx, {
   }, 'dsh-codex-computer-use-unified: dispose workers and brokers');
 
   return {
-    activeTurns, stoppedTurns, disposal, resolveTurnId, isComputerStopped,
+    activeTurns, stoppedTurns, disposal, getSessionSignal, resolveTurnId, isComputerStopped,
     assertComputerTurnActive, lockComputerTurn, stopComputerSession, stopBrowserSession,
     async flush() { while (pending.size) await Promise.all([...pending]); },
   };

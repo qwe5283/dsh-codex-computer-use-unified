@@ -238,6 +238,10 @@ export class PerSessionPool {
     return true;
   }
 
+  forgetSession(sessionId) {
+    if (!this.slots.has(sessionId)) this.endedTurns.delete(sessionId);
+  }
+
   async stopAll(reason) {
     const results = await Promise.allSettled([...this.slots.keys()].map(id => this.stopSession(id, reason)));
     const failed = results.find(result => result.status === 'rejected');
@@ -365,6 +369,12 @@ export class SingleOwnerPool {
     await owner.channel.stop(error);
     this.#remove(owner);
     return true;
+  }
+
+  forgetSession(sessionId) {
+    if (this.owner?.sessionId === sessionId) return;
+    this.endedTurns.delete(sessionId);
+    this.nativeLocks.delete(sessionId);
   }
 
   async stopAll(reason) {

@@ -2,16 +2,20 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { apply } from '../src/index.mjs';
 import { ERROR_CODES, UnifiedError } from '../src/shared/errors.mjs';
+import { PerSessionPool, SingleOwnerPool } from '../src/shared/pools.mjs';
 
 const makeExec = (id = 'session-a') => ({
   agent: { session: { id, turn: 1 } }, signal: new AbortController().signal, callId: 'call-1', name: 'codex_computer_read',
 });
 
-function fixture({ computerCall } = {}) {
+function fixture({
+  computerCall, userQuestions, approveBrowserAccess = async () => ({ allowed: true }),
+  computerPool: injectedComputerPool, browserPool: injectedBrowserPool,
+} = {}) {
   const tools = new Map();
   const events = new Map();
   const effects = [];
-  const computerPool = {
+  const computerPool = injectedComputerPool ?? {
     calls: 0, stops: [], releases: [], ended: [], disposed: 0,
     async call(...args) { this.calls += 1; if (computerCall) return computerCall(...args); return { windows: [] }; },
     getStatus: () => ({ running: false, owner: null }),
@@ -20,7 +24,7 @@ function fixture({ computerCall } = {}) {
     async release(id, turn) { this.releases.push([id, turn]); return true; },
     async dispose() { this.disposed += 1; },
   };
-  const browserPool = {
+  const browserPool = injectedBrowserPool ?? {
     calls: [], stops: [], ended: [], disposed: 0,
     async call(...args) { this.calls.push(args); return { ok: true, screenshots: [] }; },
     getSessionStatus: id => ({ running: false, sessionId: id }),
@@ -30,13 +34,11 @@ function fixture({ computerCall } = {}) {
   };
   const approveApp = async () => true;
   approveApp.clear = () => {};
-  const approveBrowserAccess = async () => ({ allowed: true });
-  approveBrowserAccess.clearTurn = () => {};
-  approveBrowserAccess.clearSession = () => {};
   const ctx = {
     baseDir: 'D:\\cxu-lifecycle-test', tools: { get: name => tools.get(name), register: tool => tools.set(tool.name, tool) },
     on: (event, callback) => events.set(event, callback), effect: callback => effects.push(callback),
-    get: () => undefined, sandboxPolicy: { resolve: () => ({ mode: 'danger-full-access' }) },
+    get: name => name === 'userQuestions' ? userQuestions : undefined,
+    sandboxPolicy: { resolve: () => ({ mode: 'danger-full-access' }) },
     attachments: { saveImages: async () => [] },
   };
   const runtime = apply(ctx, { __test: { computerPool, browserPool, approveApp, approveBrowserAccess, handleElicitation: async () => ({ action: 'cancel' }) } });
@@ -144,6 +146,113 @@ test('agent and session disposal stop both runtimes without touching other sessi
   assert(!computerPool.stops.includes('other'));
 });
 
+test('session disposal forgets pool turn records only after both workers stop', async () => {
+  const computerPool = new SingleOwnerPool();
+  const browserPool = new PerSessionPool();
+  const { events, runtime } = fixture({ computerPool, browserPool });
+  for (const id of ['closed', 'open']) {
+    await computerPool.endTurn(id, 'turn-1');
+    await browserPool.endTurn(id, 'turn-1');
+    computerPool.nativeLocks.set(id, new Set(['turn-2']));
+  }
+
+  const computerStopped = Promise.withResolvers();
+  const browserStopped = Promise.withResolvers();
+  computerPool.owner = { sessionId: 'closed', channel: { stop: () => computerStopped.promise } };
+  browserPool.slots.set('closed', {
+    sessionId: 'closed', queue: { invalidate() {} }, channel: { stop: () => browserStopped.promise },
+  });
+  const records = [computerPool.endedTurns, computerPool.nativeLocks, browserPool.endedTurns];
+  computerPool.forgetSession('closed');
+  browserPool.forgetSession('closed');
+  assert(records.every(record => record.has('closed')));
+
+  events.get('session/disposed')({ id: 'closed' });
+  browserStopped.resolve();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(browserPool.slots.has('closed'), false);
+  assert(records.every(record => record.has('closed')));
+
+  computerStopped.resolve();
+  await runtime.lifecycle.flush();
+  assert.equal(computerPool.owner, null);
+  for (const record of records) assert.deepEqual([...record.keys()], ['open']);
+});
+
+test('session disposal cancels Browser Access even when its approver resolves late', async () => {
+  const approvalStarted = Promise.withResolvers();
+  const approval = Promise.withResolvers();
+  const { events, tools, browserPool, runtime } = fixture({
+    approveBrowserAccess: ({ signal }) => {
+      approvalStarted.resolve(signal);
+      return approval.promise;
+    },
+  });
+  const exec = makeExec();
+  const id = exec.agent.session.id;
+  const sessionSignal = runtime.lifecycle.getSessionSignal(id);
+  const otherSignal = runtime.lifecycle.getSessionSignal('other');
+  const pending = tools.get('codex_browser_setup').execute({}, exec);
+  const rejected = assert.rejects(pending, { name: 'AbortError' });
+  const approvalSignal = await approvalStarted.promise;
+  assert.equal(approvalSignal.aborted, false);
+
+  events.get('session/disposed')({ id });
+  assert.equal(approvalSignal.aborted, true);
+  assert.equal(sessionSignal.aborted, true);
+  assert.equal(otherSignal.aborted, false);
+  assert.equal(exec.signal.aborted, false);
+  await runtime.lifecycle.flush();
+  approval.resolve({ allowed: true });
+  await rejected;
+  assert.equal(browserPool.calls.length, 0);
+  assert.notEqual(runtime.lifecycle.getSessionSignal(id), sessionSignal);
+});
+
+test('agent disposal cancels a pending computer confirmation before pool dispatch', async () => {
+  const questionAsked = Promise.withResolvers();
+  const response = Promise.withResolvers();
+  const { events, tools, computerPool, runtime } = fixture({
+    userQuestions: { ask(request) { questionAsked.resolve(request); return response.promise; } },
+  });
+  const exec = makeExec();
+  const pending = tools.get('codex_computer_action').execute({ action: 'press_key', confirm: true }, exec);
+  const rejected = assert.rejects(pending, { code: ERROR_CODES.CALL_ABORTED });
+  const { signal, questions: [question] } = await questionAsked.promise;
+  assert.equal(signal.aborted, false);
+
+  events.get('agent/disposed')({ agent: exec.agent });
+  assert.equal(signal.aborted, true);
+  response.resolve({ answers: [{ id: question.id, selected: [question.intent.approve] }] });
+  await rejected;
+  await runtime.lifecycle.flush();
+  assert.equal(computerPool.calls, 0);
+});
+
+test('a late native stop cannot recreate a disposed session turn lock', async () => {
+  const started = Promise.withResolvers();
+  const worker = Promise.withResolvers();
+  const { events, tools, computerPool, runtime } = fixture({
+    computerCall: (_sessionId, _action, _args, { signal }) => {
+      started.resolve(signal);
+      return worker.promise;
+    },
+  });
+  const exec = makeExec();
+  const id = exec.agent.session.id;
+  const pending = tools.get('codex_computer_read').execute({ action: 'list_windows' }, exec);
+  const rejected = assert.rejects(pending, { code: ERROR_CODES.CODEX_COMPUTER_USE_STOPPED });
+  const workerSignal = await started.promise;
+
+  events.get('session/disposed')({ id });
+  assert.equal(workerSignal.aborted, true);
+  await runtime.lifecycle.flush();
+  worker.reject(new UnifiedError('Computer Use has been stopped for this turn.', { code: ERROR_CODES.CODEX_COMPUTER_USE_STOPPED }));
+  await rejected;
+  assert.equal(runtime.lifecycle.isComputerStopped(id, 'turn-1'), false);
+  assert.deepEqual(computerPool.stops, [id]);
+});
+
 test('browser stop and session disposal prune live channels; plugin unload releases the rest', async () => {
   const { runtime: { liveFeed, lifecycle }, events, effects } = fixture();
   for (const sessionId of ['stopped', 'disposed', 'other']) liveFeed.beginCall(sessionId, 'call');
@@ -188,10 +297,37 @@ test('session disposal clears shared permissions and plugin unload drains remain
 
 test('ctx.effect aborts execution and disposes both pools exactly once', async () => {
   const { effects, runtime, computerPool, browserPool } = fixture();
+  const signals = ['a', 'b'].map(id => runtime.lifecycle.getSessionSignal(id));
   assert.equal(effects.length, 1);
   await effects[0]()();
   await effects[0]()();
   assert.equal(runtime.lifecycle.disposal.signal.aborted, true);
+  assert(signals.every(signal => signal.aborted));
+  assert.equal(runtime.lifecycle.getSessionSignal('a'), runtime.lifecycle.disposal.signal);
   assert.equal(computerPool.disposed, 1);
   assert.equal(browserPool.disposed, 1);
+});
+
+test('browser stop rejects cancelled calls and calls after unload', async t => {
+  const { tools, events, effects, browserPool, runtime, computerPool } = fixture();
+  const stop = tools.get('codex_browser_stop');
+  const exec = makeExec();
+  const id = exec.agent.session.id;
+  await assert.rejects(stop.execute({}, { ...exec, signal: AbortSignal.abort() }), { name: 'AbortError' });
+  assert.deepEqual(browserPool.stops, []);
+
+  const sessionSignal = runtime.lifecycle.getSessionSignal(id);
+  const getSessionSignal = t.mock.method(runtime.lifecycle, 'getSessionSignal');
+  events.get('session/disposed')({ id });
+  await runtime.lifecycle.flush();
+  assert.equal(sessionSignal.aborted, true);
+  assert.equal((await stop.execute({}, exec)).stopped, true);
+  const read = tools.get('codex_computer_read');
+  assert.equal((await read.execute({ action: 'stop' }, exec)).stopped, true);
+  assert.equal(getSessionSignal.mock.callCount(), 0);
+
+  await effects[0]()();
+  await assert.rejects(stop.execute({}, exec), { name: 'AbortError' });
+  assert.deepEqual(browserPool.stops, [id, id]);
+  assert.deepEqual(computerPool.stops, [id, id]);
 });

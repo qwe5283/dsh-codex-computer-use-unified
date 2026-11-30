@@ -1,10 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, open, readFile, readdir, symlink, writeFile } from 'node:fs/promises';
+import { link, mkdtemp, mkdir, open, readFile, readdir, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
-  buildOverlayConfig, deriveTextDirection, isForbiddenCodexHome, resolveEffectiveOverlay, validateWorkerCodexHome, writeOverlayConfig,
+  buildOverlayConfig, deriveTextDirection, ensureWorkerCodexConfig, isForbiddenCodexHome, resolveEffectiveOverlay,
+  validateWorkerCodexHome, writeOverlayConfig,
 } from '../src/computer/overlay-config.mjs';
 import { resolveConfig } from '../src/config.mjs';
 import { computerHomeFor } from '../src/host/tools.computer.mjs';
@@ -60,6 +61,49 @@ test('拒绝转向根目录外的 junction、symlink 和不可用 Windows 路径
       assert.throws(() => validateWorkerCodexHome(path, { homeDir }), invalid);
     }
   }
+});
+
+test('私有 TOML 并发初始化成功并清理临时文件，已有普通配置保留', async t => {
+  const f = await fixture(t);
+  const path = join(f.codexHome, 'config.toml');
+  assert.deepEqual(await Promise.all(Array.from({ length: 3 }, () => ensureWorkerCodexConfig(f.codexHome, f))),
+    [path, path, path]);
+  assert.equal(await readFile(path, 'utf8'), '[features]\nplugins = false\n');
+  assert.deepEqual(await readdir(f.codexHome), ['config.toml']);
+
+  const custom = '[features]\nplugins = true\n';
+  await writeFile(path, custom);
+  assert.equal(await ensureWorkerCodexConfig(f.codexHome, f), path);
+  assert.equal(await readFile(path, 'utf8'), custom);
+});
+
+test('私有 TOML 拦截默认目录、目录链接和配置硬链接', async t => {
+  const f = await fixture(t);
+  const forbidden = join(f.homeDir, '.codex');
+  await assert.rejects(ensureWorkerCodexConfig(forbidden, { homeDir: f.homeDir }), invalid);
+  assert.deepEqual(await readdir(f.temporary.path), []);
+
+  const outside = join(f.temporary.path, 'outside');
+  await mkdir(outside);
+  await mkdir(f.allowedRoot);
+  const redirected = join(f.allowedRoot, 'redirected');
+  await symlink(outside, redirected, 'junction');
+  await assert.rejects(ensureWorkerCodexConfig(redirected, f), invalid);
+  assert.deepEqual(await readdir(outside), []);
+
+  await mkdir(f.codexHome);
+  const linked = join(f.codexHome, 'config.toml');
+  await symlink(outside, linked, 'junction');
+  await assert.rejects(ensureWorkerCodexConfig(f.codexHome, f), invalid);
+  assert.deepEqual(await readdir(outside), []);
+
+  const hardlinkedHome = join(f.allowedRoot, 'hardlinked');
+  await mkdir(hardlinkedHome);
+  const original = join(outside, 'unrelated.toml');
+  await writeFile(original, 'external content');
+  await link(original, join(hardlinkedHome, 'config.toml'));
+  await assert.rejects(ensureWorkerCodexConfig(hardlinkedHome, f), invalid);
+  assert.equal(await readFile(original, 'utf8'), 'external content');
 });
 
 test('默认中文与英文配置遵循原生分段文案及强调色契约', () => {

@@ -18,6 +18,8 @@ export const DEFAULT_CODEX_APP_VERSION = '26.1120.50957';
 const MAX_OUTPUT_ITEMS = 200;
 const MAX_NOTIFICATION_ITEMS = 64;
 const MAX_OUTPUT_CHAR_BUDGET = 120_000;
+const MAX_DISPOSE_HOOK_TIMEOUT_MS = 1500;
+const RUNNING_HOOK_GRACE_MS = 200;
 const ELICITATION_META_KEYS = [
   'codex_approval_kind', 'tool_name', 'origin', 'page_url', 'tool_title', 'connector_name', 'tool_description', 'persist',
 ];
@@ -521,11 +523,13 @@ export class NodeReplAdapter {
       return { ran: 0, errors: [] };
     }
     const turnKey = JSON.stringify([sessionId, turnId]);
-    if (this.turnRuns.has(turnKey)) {
-      await this.turnRuns.get(turnKey);
+    const previousRun = this.turnRuns.get(turnKey);
+    if (previousRun) {
+      await previousRun.promise;
       return { ran: 0, errors: [] };
     }
-    const run = Promise.resolve().then(async () => {
+    const run = { pending: true };
+    run.promise = Promise.resolve().then(async () => {
       const errors = [];
       const handlers = [...this.turnEndedHandlers];
       for (const handler of handlers) {
@@ -544,9 +548,9 @@ export class NodeReplAdapter {
         }
       }
       return { ran: handlers.length, errors };
-    });
+    }).finally(() => { run.pending = false; });
     this.turnRuns.set(turnKey, run);
-    return await run;
+    return await run.promise;
   }
 
   closeAllSockets() {
@@ -558,13 +562,24 @@ export class NodeReplAdapter {
     this.openSockets.clear();
   }
 
-  async dispose() {
+  async dispose({ hookTimeoutMs } = {}) {
     if (this.disposed) return;
     this.disposed = true;
+    let timer;
     try {
-      const { errors } = await this.runTurnEnded();
+      const { rawSessionId, rawTurnId } = this.currentTurn;
+      const currentRun = this.turnRuns.get(JSON.stringify([rawSessionId, rawTurnId]));
+      // Leave time for resource cleanup before the worker's 4500 ms exit deadline.
+      const maxWaitMs = currentRun?.pending ? RUNNING_HOOK_GRACE_MS : MAX_DISPOSE_HOOK_TIMEOUT_MS;
+      const waitMs = Number.isFinite(hookTimeoutMs) ? Math.max(1, Math.min(hookTimeoutMs, maxWaitMs)) : maxWaitMs;
+      const deadline = new Promise((_, reject) => {
+        timer = setTimeout(() => reject(new Error('关闭浏览器运行时时，轮结束钩子超时未完成。')), waitMs);
+        timer.unref?.();
+      });
+      const { errors } = await Promise.race([this.runTurnEnded(), deadline]);
       if (errors.length) throw new Error('关闭浏览器运行时时，轮结束钩子清理失败。');
     } finally {
+      clearTimeout(timer);
       this.closeAllSockets();
       this.turnEndedHandlers.clear();
       this.afterSubmittedCodeHooks.clear();

@@ -2,6 +2,7 @@ import { buildBrowserWireConfig } from '../config.mjs';
 import { authorizeToolCall } from '../shared/approval.mjs';
 import { ERROR_CODES, OUTCOMES, UnifiedError, describeBrowserError, formatModelHint } from '../shared/errors.mjs';
 import { inspectBrowserEnvironment } from '../shared/discovery.mjs';
+import { describeSessionWorkerError } from './lifecycle.mjs';
 import { buildTool } from './tools.computer.mjs';
 import { buildFrameRef, storeScreenshots } from './screenshots.mjs';
 import { buildCardMeta, getBrowserStatus } from './status.mjs';
@@ -53,21 +54,23 @@ function requireSession(exec) {
 async function runBrowserCall(exec, { action, args, defaultReason }, runtime) {
   const { ctx, config, browserPool, approveBrowserAccess, handleElicitation, lifecycle, liveFeed } = runtime;
   const sessionId = requireSession(exec);
-  const turnId = lifecycle.resolveTurnId(sessionId, exec.agent.session);
-  const signal = exec?.signal ? AbortSignal.any([exec.signal, lifecycle.disposal.signal]) : lifecycle.disposal.signal;
+  const sessionSignal = lifecycle.getSessionSignal(sessionId);
+  const signal = AbortSignal.any([exec?.signal, lifecycle.disposal.signal, sessionSignal].filter(Boolean));
   signal.throwIfAborted();
+  const turnId = lifecycle.resolveTurnId(sessionId, exec.agent.session);
   const runExec = { ...exec, signal };
   await authorizeToolCall(ctx, runExec, {
     surface: 'browser', action, reason: args.reason || defaultReason, confirm: args.confirm === true,
   }, config);
+  signal.throwIfAborted();
   await approveBrowserAccess(runExec, {
     sessionId, turnId, reason: args.reason, backends: config.browser.availableBackends,
   });
+  signal.throwIfAborted();
   const { confirm: _confirm, reason: _reason, timeout_ms: timeoutMs, ...workerArgs } = args;
   const wireConfig = buildBrowserWireConfig(config, { timeoutMsOverride: timeoutMs });
   const { callId } = exec;
   const feed = typeof callId === 'string' && callId.trim() && callId.trim().length <= 256 ? liveFeed : undefined;
-  signal.throwIfAborted();
   feed?.beginCall(sessionId, callId);
   try {
     const value = await browserPool.call(sessionId, action, workerArgs, {
@@ -78,7 +81,7 @@ async function runBrowserCall(exec, { action, args, defaultReason }, runtime) {
     signal.throwIfAborted();
     return value;
   } catch (error) {
-    throw hinted(error);
+    throw hinted(describeSessionWorkerError(error, signal, sessionSignal));
   } finally {
     feed?.endCall(sessionId, callId);
   }
@@ -99,13 +102,17 @@ export function registerBrowserTools(ctx, runtime) {
     parameters: { type: 'object', properties: {}, additionalProperties: false },
     output: outputFor('status'), isConcurrencySafe: () => true,
     execute: async (_args, exec) => {
-      const signal = exec?.signal ? AbortSignal.any([exec.signal, runtime.lifecycle.disposal.signal]) : runtime.lifecycle.disposal.signal;
-      signal.throwIfAborted();
+      const { lifecycle } = runtime;
       const sessionId = exec?.agent?.session?.id ?? null;
-      return getBrowserStatus({
+      const sessionSignal = sessionId ? lifecycle.getSessionSignal(sessionId) : null;
+      const signal = AbortSignal.any([exec?.signal, lifecycle.disposal.signal, sessionSignal].filter(Boolean));
+      signal.throwIfAborted();
+      const status = await getBrowserStatus({
         config: runtime.config, browserPool: runtime.browserPool, sessionId,
         inspect: runtime.inspectBrowserEnvironment ?? inspectBrowserEnvironment,
       });
+      signal.throwIfAborted();
+      return status;
     },
   });
   ctx.tools.register(statusTool);
@@ -186,8 +193,11 @@ export function registerBrowserTools(ctx, runtime) {
     parameters: { type: 'object', properties: {}, additionalProperties: false },
     output: outputFor('stop'), isConcurrencySafe: () => false,
     execute: async (_args, exec) => {
+      const { lifecycle } = runtime;
+      const signal = AbortSignal.any([exec?.signal, lifecycle.disposal.signal].filter(Boolean));
+      signal.throwIfAborted();
       const sessionId = requireSession(exec);
-      const hadWorker = await runtime.lifecycle.stopBrowserSession(sessionId, '用户已调用 codex_browser_stop 停止本会话的 Browser Use。');
+      const hadWorker = await lifecycle.stopBrowserSession(sessionId, '用户已调用 codex_browser_stop 停止本会话的 Browser Use。');
       return { stopped: true, had_active_worker: hadWorker, note: '本会话的 Browser Runtime 工作进程与授权管道已关闭，会话授权缓存已清除。' };
     },
   });

@@ -6,6 +6,7 @@ import { authorizeToolCall } from '../shared/approval.mjs';
 import { ERROR_CODES, OUTCOMES, UnifiedError, describeNativeError, formatModelHint, isNativeStop } from '../shared/errors.mjs';
 import { resolveEffectiveOverlay, validateWorkerCodexHome, writeOverlayConfig } from '../computer/overlay-config.mjs';
 import { INPUT_ACTIONS, READ_ACTIONS } from '../computer/controller.mjs';
+import { describeSessionWorkerError } from './lifecycle.mjs';
 import { storeScreenshots } from './screenshots.mjs';
 import { buildCardMeta, getComputerStatus } from './status.mjs';
 
@@ -121,9 +122,10 @@ function requireSession(exec, action) {
 
 export async function executeComputer(args, exec, runtime) {
   const { ctx, config, computerPool, approveApp, lifecycle } = runtime;
-  const signal = exec?.signal ? AbortSignal.any([exec.signal, lifecycle.disposal.signal]) : lifecycle.disposal.signal;
-  signal.throwIfAborted();
   const sessionId = exec?.agent?.session?.id ?? null;
+  const sessionSignal = sessionId && args.action !== 'stop' ? lifecycle.getSessionSignal(sessionId) : null;
+  const signal = AbortSignal.any([exec?.signal, lifecycle.disposal.signal, sessionSignal].filter(Boolean));
+  signal.throwIfAborted();
   if (args.action === 'stop') {
     requireSession(exec, args.action);
     const stopped = await lifecycle.stopComputerSession(sessionId, '用户已调用 codex_computer stop。');
@@ -133,7 +135,9 @@ export async function executeComputer(args, exec, runtime) {
   if (args.action === 'status') {
     try { if (sessionId) lifecycle.assertComputerTurnActive(sessionId, turnId); }
     catch (error) { throw hinted(error); }
-    return getComputerStatus({ config, computerPool, sessionId, lifecycle });
+    const status = await getComputerStatus({ config, computerPool, sessionId, lifecycle });
+    signal.throwIfAborted();
+    return status;
   }
   requireSession(exec, args.action);
   try { lifecycle.assertComputerTurnActive(sessionId, turnId); }
@@ -144,19 +148,22 @@ export async function executeComputer(args, exec, runtime) {
     reason: args.reason || `通过 Codex Computer Use 执行 ${args.action}，访问本机 Windows 桌面。`,
     confirm: args.confirm === true,
   }, config);
+  signal.throwIfAborted();
   const { confirm: _confirm, reason: _reason, ...workerArgs } = args;
   let value;
   try {
+    const callConfig = await wireConfig(runtime);
+    signal.throwIfAborted();
     value = await computerPool.call(sessionId, args.action, workerArgs, {
-      turnId, callId: exec.callId, config: await wireConfig(runtime), signal,
+      turnId, callId: exec.callId, config: callConfig, signal,
       onApproval: (request, approvalSignal) => approveApp({ ...exec, signal: approvalSignal }, request),
     });
   } catch (error) {
-    if (isNativeStop(error)) {
+    if (!sessionSignal?.aborted && isNativeStop(error)) {
       lifecycle.lockComputerTurn(sessionId, turnId);
       await computerPool.stopSession(sessionId, 'Codex 原生运行时已停止本轮 Computer Use。').catch(() => {});
     }
-    throw hinted(error);
+    throw hinted(describeSessionWorkerError(error, signal, sessionSignal));
   }
   signal.throwIfAborted();
   try {

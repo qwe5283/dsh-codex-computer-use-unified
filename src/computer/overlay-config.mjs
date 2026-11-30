@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
-import { lstatSync, realpathSync } from 'node:fs';
-import { lstat, mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises';
+import { lstatSync, realpathSync, renameSync } from 'node:fs';
+import { lstat, mkdir, open, readFile, rename, unlink, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { isAbsolute, join, parse, resolve, sep } from 'node:path';
 import { ERROR_CODES, UnifiedError } from '../shared/errors.mjs';
@@ -63,6 +63,42 @@ export function validateWorkerCodexHome(codexHome, { allowedRoot, homeDir = home
   }
   checkDirectoryChain(directory, homeDir);
   return directory;
+}
+
+function hasWorkerConfig(path) {
+  const existing = lstatSync(path, { throwIfNoEntry: false });
+  if (!existing) return false;
+  if (!existing.isFile() || existing.nlink !== 1) throw invalid('私有 Codex 配置必须是无链接的普通文件。');
+  return true;
+}
+
+export async function ensureWorkerCodexConfig(codexHome, { allowedRoot, homeDir, logger = console } = {}) {
+  const directory = validateWorkerCodexHome(codexHome, { allowedRoot, homeDir });
+  const path = join(directory, 'config.toml');
+  let temporaryPath;
+  try {
+    if (hasWorkerConfig(path)) return path;
+    await mkdir(directory, { recursive: true });
+    checkDirectoryChain(directory, homeDir);
+    const stagingPath = join(directory, `config-${randomUUID()}.tmp`);
+    const stagingFile = await open(stagingPath, 'wx');
+    temporaryPath = stagingPath;
+    try {
+      // The Codex app server can start a marketplace Git process that outlives Sky.close().
+      await stagingFile.writeFile('[features]\nplugins = false\n');
+    } finally {
+      await stagingFile.close();
+    }
+    checkDirectoryChain(directory, homeDir);
+    if (!hasWorkerConfig(path)) renameSync(temporaryPath, path);
+    return path;
+  } catch (error) {
+    if (error instanceof UnifiedError) throw error;
+    logger?.warn?.('无法写入私有 Codex 配置，原生运行时将使用可用的配置。');
+    return null;
+  } finally {
+    if (temporaryPath) await unlink(temporaryPath).catch(() => {});
+  }
 }
 
 export function deriveTextDirection(locale) {
