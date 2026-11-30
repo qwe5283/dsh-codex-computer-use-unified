@@ -7,9 +7,13 @@ export type LocaleResources = Record<string, LocaleDictionary>
 export interface Slot {
   name: string
   key?: string
+  id?: string
+  order?: number
+  label?: string | (() => string)
   priority?: number
   locale?: string
-  inject?: (sessionId: string) => { sessionId: string }
+  select?: (props: any) => any
+  inject?: (...args: any[]) => any
 }
 
 export type SlotComponent<Props = Record<string, unknown>> = (props: Props) => unknown
@@ -25,6 +29,7 @@ export interface ClientContext {
     register(namespace: string, resources: LocaleResources): EffectResult
     getSnapshot(): { active: string }
     subscribe(listener: () => void): EffectCleanup
+    resolveText(text: { en: string; [locale: string]: string }): string
   }
   slots: ClientSlots
   inject?(services: readonly ['sidebarRight', 'sidebarRightTabs'], apply: (scope: ClientContext & SidebarRightServices) => void): void

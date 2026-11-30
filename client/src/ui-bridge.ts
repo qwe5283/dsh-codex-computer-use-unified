@@ -15,6 +15,11 @@ interface UiConfig {
 const defaults: UiConfig = { appearance: 'codex', useLocalCodexAssets: false, spriteUrl: defaultSpriteUrl, locale: 'en' }
 let snapshot = defaults
 const listeners = new Set<() => void>()
+let reloadConfig: (() => Promise<void>) | undefined
+
+export async function refreshUiConfig(): Promise<void> {
+  await reloadConfig?.()
+}
 
 function publish(changes: Partial<UiConfig>) {
   if (Object.entries(changes).every(([key, value]) => snapshot[key as keyof UiConfig] === value)) return
@@ -54,6 +59,7 @@ export function startUiBridge(localeService: ClientContext['locale']): () => voi
   accentProbe.width = accentProbe.height = 1
   const accentCanvas = accentProbe.getContext('2d', { willReadFrequently: true })
   let releaseAssets: (() => void) | undefined
+  let configRequest: AbortController | undefined
   let pending: string | undefined
   let previous: string | undefined
   let sending = false
@@ -98,20 +104,51 @@ export function startUiBridge(localeService: ClientContext['locale']): () => voi
   sync()
 
   async function loadConfig() {
-    const response = await fetch(new URL('cxu/ui-config/v1', document.baseURI), { credentials: 'same-origin', signal })
-    if (!response.ok) return
-    const config = await response.json()
-    if (signal.aborted || config?.version !== 1) return
-    const appearance = config.appearance === 'host' ? 'host' : 'codex'
-    const useLocalCodexAssets = config.useLocalCodexAssets === true
-    publish({ appearance, useLocalCodexAssets })
-    if (useLocalCodexAssets && config.localAssets && typeof config.localAssets === 'object') {
-      releaseAssets = loadLocalAssets(config.localAssets, signal, publish)
+    configRequest?.abort()
+    configRequest = new AbortController()
+    const { signal } = configRequest
+    const url = new URL('cxu/ui-config/v1', document.baseURI)
+    for (let attempt = 0; attempt <= 3 && !signal.aborted; attempt++) {
+      let response: Response | undefined
+      try {
+        response = await fetch(url, { credentials: 'same-origin', signal })
+      } catch (error) {
+        if (signal.aborted) return
+        if (attempt === 3) throw error
+      }
+      if (signal.aborted) return
+      if (response?.ok) {
+        const config = await response.json()
+        if (signal.aborted) return
+        if (config?.version !== 1) throw new Error('Unsupported UI config version')
+        const appearance = config.appearance === 'host' ? 'host' : 'codex'
+        const useLocalCodexAssets = config.useLocalCodexAssets === true
+        if (!useLocalCodexAssets) {
+          releaseAssets?.()
+          releaseAssets = undefined
+          publish({ appearance, useLocalCodexAssets, spriteUrl: defaultSpriteUrl, fontFamily: undefined })
+        } else {
+          publish({ appearance, useLocalCodexAssets })
+          if (!releaseAssets && config.localAssets && typeof config.localAssets === 'object') {
+            const assets = new AbortController()
+            const release = loadLocalAssets(config.localAssets, assets.signal, publish)
+            releaseAssets = () => { assets.abort(); release() }
+          }
+        }
+        return
+      }
+      if (response && (response.status !== 404 || attempt === 3)) {
+        throw new Error(`UI config unavailable (${response.status})`)
+      }
+      await new Promise(resolve => setTimeout(resolve, 250))
     }
   }
-  void loadConfig().catch(() => {})
+  reloadConfig = loadConfig
+  void refreshUiConfig().catch(() => {})
 
   return () => {
+    if (reloadConfig === loadConfig) reloadConfig = undefined
+    configRequest?.abort()
     controller.abort()
     theme.disconnect()
     stopLocale()

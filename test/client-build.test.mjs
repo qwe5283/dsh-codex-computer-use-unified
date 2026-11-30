@@ -32,7 +32,11 @@ function loadFactory(globals = {}) {
   const jsx = (type, props) => ({ type, props })
   const client = registration.factory(specifier => {
     requests.push(specifier)
-    if (specifier === 'react') return { useSyncExternalStore: (_subscribe, snapshot) => snapshot() }
+    if (specifier === 'react') return { useSyncExternalStore: (subscribe, snapshot) => {
+      const unsubscribe = subscribe(() => {})
+      unsubscribe()
+      return snapshot()
+    } }
     if (specifier === 'react/jsx-runtime') return { Fragment: Symbol('Fragment'), jsx, jsxs: jsx }
     throw new Error(`Unexpected client runtime dependency: ${specifier}`)
   })
@@ -45,6 +49,7 @@ function mountClient({ config = { version: 1, appearance: 'codex', useLocalCodex
   let active = 'zh'
   let accent = '#EC9010'
   const requests = []
+  const configFailures = []
   const observers = new Set()
   const stores = new Set()
   const styles = new Set()
@@ -53,6 +58,7 @@ function mountClient({ config = { version: 1, appearance: 'codex', useLocalCodex
   const slots = new Map()
   const tabSlots = new Map()
   const definitions = new Map()
+  const featureSlots = new Map()
   const localeRegistrations = new Map()
   const cleanup = []
   class BrowserURL extends URL {
@@ -74,7 +80,7 @@ function mountClient({ config = { version: 1, appearance: 'codex', useLocalCodex
     },
   }
   const { client } = loadFactory({
-    AbortController, URL: BrowserURL, document,
+    AbortController, URL: BrowserURL, document, setTimeout,
     CSS: { supports: () => true },
     getComputedStyle: () => ({ getPropertyValue: key => key === '--dsw-alias-border-selected' ? accent : '' }),
     MutationObserver: class {
@@ -90,7 +96,12 @@ function mountClient({ config = { version: 1, appearance: 'codex', useLocalCodex
     async fetch(url, options) {
       const kind = url.searchParams.get('kind')
       requests.push({ pathname: url.pathname, kind, options })
-      if (url.pathname.endsWith('/ui-config/v1')) return { ok: true, async json() { return config } }
+      if (url.pathname.endsWith('/ui-config/v1')) {
+        const failure = configFailures.shift()
+        if (failure instanceof Error) throw failure
+        if (failure) return { ok: false, status: failure }
+        return { ok: true, async json() { return config } }
+      }
       if (url.pathname.endsWith('/local-asset/v1')) {
         if (rejectFonts.includes(kind)) return { ok: false, status: 404 }
         return { ok: true, async blob() { return { url: 'blob:https://dsh.test/local-sprite' } }, async arrayBuffer() { return new ArrayBuffer(1) } }
@@ -107,24 +118,27 @@ function mountClient({ config = { version: 1, appearance: 'codex', useLocalCodex
         return () => assert.ok(localeRegistrations.delete(namespace))
       },
       getSnapshot: () => ({ active }),
+      resolveText: text => text[active] ?? text.en,
       subscribe(listener) {
+        assert.equal(this, ctx.locale)
         stores.add(listener)
         return () => assert.ok(stores.delete(listener))
       },
     },
     slots: {
       inject(name, register) {
-        assert.ok(['tool.call.toolview', 'sidebar.right.pane.tab', 'sidebar.right.pane.tab.title'].includes(name))
+        assert.ok(['tool.call.toolview', 'sidebar.right.pane.tab', 'sidebar.right.pane.tab.title', 'conversation.composer', 'settings.section', 'settings.section.icon'].includes(name))
         return register()
       },
       register(options, view) {
         const isTool = options.name === 'tool.call.toolview'
-        const registry = isTool ? slots : tabSlots
-        const key = isTool ? options.key : options.name
+        const isTab = options.name.startsWith('sidebar.right.pane.tab')
+        const registry = isTool ? slots : isTab ? tabSlots : featureSlots
+        const key = isTool ? options.key : options.id ? `${options.name}:${options.id}` : options.name
         registry.set(key, { options, view })
         const close = () => assert.ok(registry.delete(key))
-        if (isTool) cleanup.push(close)
-        return isTool ? undefined : close
+        if (!isTab) cleanup.push(close)
+        return isTab ? close : undefined
       },
     },
   }
@@ -140,7 +154,12 @@ function mountClient({ config = { version: 1, appearance: 'codex', useLocalCodex
   assert.equal(client.apply(ctx), undefined)
 
   return {
-    requests, styles, localeRegistrations, slots, tabSlots, definitions, observers, stores, urls, fonts,
+    requests, styles, localeRegistrations, slots, tabSlots, featureSlots, definitions, observers, stores, urls, fonts,
+    refreshConfig(next, ...failures) {
+      config = next
+      configFailures.push(...failures)
+      return featureSlots.get('settings.section:cxu-computer').view({}).props.onConfigSaved()
+    },
     switchLocale(locale) { active = locale; stores.forEach(listener => listener()) },
     switchTheme(color) { dark = !dark; accent = color; observers.forEach(listener => listener()) },
     dispose() { cleanup.reverse().forEach(dispose => dispose()) },
@@ -162,6 +181,9 @@ test('build emits a valid external-React DSH client module with only original sp
   run(['--check', outfile])
   const { source } = loadFactory()
   assert.match(source, /window\.__ModuleLoader__\.load\(/)
+  for (const key of ['conversation.composer', 'conversation.approval.card', 'settings.section', 'settings.section.icon', 'cxu-computer', 'cxu-browser']) {
+    assert.ok(source.includes(`"${key}"`), `Missing Client registration: ${key}`)
+  }
   assert.match(source, /\.cxu-root/)
   assert.match(source, /@keyframes cxu-computer-hold/)
   assert.doesNotMatch(source, /react\.production|react\.development|__SECRET_INTERNALS|--dsw-[\w-]+\s*:/)
@@ -242,14 +264,30 @@ test('client registers six wire keys at priority -1 and disposes styles, subscri
   assert.deepEqual(Object.keys(en), Object.keys(zh))
   assert.equal(en['activity.click.active'], 'Clicking')
   assert.equal(zh['activity.click.active'], '正在点击')
+  const composer = client.featureSlots.get('conversation.composer')
+  assert.equal(composer.options.priority, -1)
+  assert.equal(composer.options.select({ pendingInteraction: null }), null)
+  const { resolveText } = composer.options.inject()
+  assert.equal(resolveText({ en: 'yes', zh: '是' }), '是')
+  assert.equal(composer.view({ resolveText }).props.locale, 'zh')
+  for (const [id, order, label] of [['cxu-computer', 60, '电脑操控'], ['cxu-browser', 61, '浏览器操控']]) {
+    const section = client.featureSlots.get(`settings.section:${id}`)
+    assert.equal(section.options.order, order)
+    assert.equal(section.options.label(), label)
+    assert.equal(section.view({}).props.locale, 'zh')
+    assert.equal(client.featureSlots.get(`settings.section.icon:${id}`).view({}).type, 'svg')
+  }
   assert.equal(client.styles.size, 1)
   const [style] = client.styles
   assert.equal(style.dataset.cxuStyles, 'unified')
   assert.match(style.textContent, /\.cxu-activity-details/)
+  assert.match(style.textContent, /\.cxu-settings-panel/)
   await tick()
   const [initial] = client.requests.filter(request => request.options.method === 'POST')
   assert.deepEqual(JSON.parse(initial.options.body), { locale: 'zh-CN', colorScheme: 'light', hostAccentColor: '#ec9010' })
   client.switchLocale('en')
+  assert.equal(composer.view({ resolveText }).props.locale, 'en')
+  assert.equal(client.featureSlots.get('settings.section:cxu-browser').options.label(), 'Browser use')
   client.switchTheme('rgb(15, 110, 32)')
   await tick()
   assert.deepEqual(JSON.parse(client.requests.at(-1).options.body), { locale: 'en', colorScheme: 'dark', hostAccentColor: '#0f6e20' })
@@ -257,7 +295,7 @@ test('client registers six wire keys at priority -1 and disposes styles, subscri
   assert.ok(client.requests.every(request => request.kind === null))
   client.dispose()
   assert.ok(client.requests.every(request => request.options.signal.aborted))
-  for (const resource of [client.styles, client.slots, client.observers, client.stores, client.localeRegistrations]) assert.equal(resource.size, 0)
+  for (const resource of [client.styles, client.slots, client.featureSlots, client.observers, client.stores, client.localeRegistrations]) assert.equal(resource.size, 0)
 })
 
 test('optional sidebar registers the preview type and both tab seats without contributing to the guide', () => {
@@ -290,6 +328,21 @@ test('local sprite and successful font loads are conditional and released on dis
   assert.equal(row.appearance, 'host')
   assert.equal(row.spriteUrl, 'blob:https://dsh.test/local-sprite')
   assert.equal(row.fontFamily, 'CXU Local Sans')
+
+  await client.refreshConfig({ version: 1, appearance: 'codex', useLocalCodexAssets: false }, 404, new TypeError('network'), 404)
+  assert.equal(client.requests.filter(request => request.pathname.endsWith('/ui-config/v1')).length, 5)
+  const restored = viewProps(client)
+  assert.equal(restored.appearance, 'codex')
+  assert.match(restored.spriteUrl, /^data:image\/png/)
+  assert.equal(restored.fontFamily, undefined)
+  assert.equal(client.urls.size, 0)
+  assert.equal(client.fonts.size, 0)
+  assert.ok(client.requests.filter(request => request.kind).every(request => request.options.signal.aborted))
+
+  await client.refreshConfig({ version: 1, appearance: 'host', useLocalCodexAssets: true, localAssets: { sprite: true, fonts: ['regular'] } })
+  await tick()
+  assert.equal(viewProps(client).spriteUrl, 'blob:https://dsh.test/local-sprite')
+  assert.equal(viewProps(client).fontFamily, 'CXU Local Sans')
   client.dispose()
   assert.equal(client.urls.size, 0)
   assert.equal(client.fonts.size, 0)

@@ -1,3 +1,6 @@
+import { approvalMessages } from './approval/messages'
+import { settingsMessages } from './settings/messages'
+
 export type ComputerLocale = 'en' | 'zh'
 
 export const namespace = 'cxu-unified'
@@ -94,7 +97,10 @@ function buildDictionary(language: 0 | 1): Record<string, string> {
   return dictionary
 }
 
-export const messages = { en: buildDictionary(0), zh: buildDictionary(1) }
+export const messages: Record<ComputerLocale, Record<string, string>> = {
+  en: { ...buildDictionary(0), ...approvalMessages.en, ...settingsMessages.en },
+  zh: { ...buildDictionary(1), ...approvalMessages.zh, ...settingsMessages.zh },
+}
 
 export function computerLocale(locale: string): ComputerLocale {
   return /^zh(?:[-_]|$)/i.test(locale) ? 'zh' : 'en'

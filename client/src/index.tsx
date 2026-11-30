@@ -1,4 +1,6 @@
 import { useSyncExternalStore } from 'react'
+import { CxuApprovalCard } from './approval/CxuApprovalCard'
+import { selectCxuApproval } from './approval/select'
 import { ComputerToolView } from './computer/ComputerToolView'
 import activityStyles from './computer/activity-row.css'
 import { BrowserPreviewPane, BrowserPreviewPaneTitle } from './browser/BrowserPreviewPane'
@@ -7,9 +9,13 @@ import browserStyles from './browser/browser-card.css'
 import { BROWSER_PREVIEW_ID, BROWSER_PREVIEW_KIND, browserPanelStore } from './browser/panel-store'
 import { messages, namespace, translateComputer as translate } from './locale'
 import primitiveStyles from './primitives/primitives.css'
+import { BrowserSettingsSection } from './settings/BrowserSettingsSection'
+import { ComputerSettingsSection, type SettingsSectionProps } from './settings/ComputerSettingsSection'
+import { BrowserSettingsIcon, ComputerSettingsIcon } from './settings/SettingsIcons'
+import settingsStyles from './settings/settings.css'
 import tokens from './tokens.css'
 import type { ClientContext, ToolViewProps } from './types'
-import { startUiBridge } from './ui-bridge'
+import { refreshUiConfig, startUiBridge } from './ui-bridge'
 
 export const inject = ['slots', 'locale'] as const
 
@@ -18,11 +24,37 @@ export function apply(ctx: ClientContext): void {
   ctx.effect(() => {
     const style = document.createElement('style')
     style.dataset.cxuStyles = 'unified'
-    style.textContent = [tokens, primitiveStyles, activityStyles, browserStyles].join('\n')
+    style.textContent = [tokens, primitiveStyles, activityStyles, browserStyles, settingsStyles].join('\n')
     document.head.append(style)
     return () => style.remove()
   }, 'cxu: unified client styles')
   ctx.effect(() => startUiBridge(ctx.locale), 'cxu: computer UI bridge')
+
+  const getLocale = () => ctx.locale.getSnapshot().active
+  const subscribeLocale = (notify: () => void) => ctx.locale.subscribe(notify)
+  const useLocale = () => useSyncExternalStore(subscribeLocale, getLocale, getLocale)
+  const composer = 'conversation.composer'
+  ctx.slots.inject(composer, () => ctx.slots.register({
+    name: composer, priority: -1, locale: namespace,
+    select: ({ pendingInteraction }) => selectCxuApproval(pendingInteraction),
+    inject: () => ({ resolveText: (text: Parameters<ClientContext['locale']['resolveText']>[0]) => ctx.locale.resolveText(text) }),
+  }, function CxuApproval(props: Omit<Parameters<typeof CxuApprovalCard>[0], 'locale'>) {
+    return <CxuApprovalCard {...props} locale={useLocale()} />
+  }))
+
+  const section = 'settings.section'
+  const iconSlot = 'settings.section.icon'
+  for (const [id, order, title, Section, Icon] of [
+    ['cxu-computer', 60, 'settings.computer.title', ComputerSettingsSection, ComputerSettingsIcon],
+    ['cxu-browser', 61, 'settings.browser.title', BrowserSettingsSection, BrowserSettingsIcon],
+  ] as const) {
+    ctx.slots.inject(section, () => ctx.slots.register({
+      name: section, id, order, label: () => translate(getLocale(), title), locale: namespace,
+    }, function CxuSettings(props: SettingsSectionProps) {
+      return <Section {...props} locale={useLocale()} onConfigSaved={refreshUiConfig} />
+    }))
+    ctx.slots.inject(iconSlot, () => ctx.slots.register({ name: iconSlot, id, locale: namespace }, Icon))
+  }
 
   const slot = 'tool.call.toolview'
   for (const key of ['codex_computer_read', 'codex_computer_action']) {
