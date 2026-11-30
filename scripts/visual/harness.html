@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>ActivityRow visual fixtures</title>
+  <link rel="stylesheet" href="/harness.bundle.css">
+  <style>
+    body { margin: 0; background: #eee; color: #282828; font: 16px/1.5 system-ui; }
+    main { width: max-content; margin: 24px auto; }
+    h1 { margin: 0 0 16px; font-size: 23px; }
+    .matrix { display: flex; gap: 16px; }
+    .panel {
+      width: 480px;
+      padding: 16px;
+      background: white;
+      --dsw-alias-label-primary: #173850;
+      --dsw-alias-label-secondary: #4a6474;
+      --dsw-alias-label-tertiary: #617d90;
+      --dsw-alias-bg-base: #eff6fc;
+      --dsw-alias-bg-layer-1: #e7f1f9;
+      --dsw-alias-bg-layer-2: #ddeaf5;
+      --dsw-alias-card-fill: #f5fafd;
+      --dsw-alias-border-l1: #17385033;
+      --dsw-alias-bg-mask-1: #00000033;
+      --dsw-alias-border-selected: #2078a8;
+      --dsw-focus-ring-color: #2078a8;
+    }
+    .panel[data-panel="dark"] {
+      color-scheme: dark;
+      color: #dcdcdc;
+      background: #212121;
+      --dsw-alias-label-primary: #cde8fb;
+      --dsw-alias-label-secondary: #abc3d6;
+      --dsw-alias-label-tertiary: #88a5bd;
+      --dsw-alias-bg-base: #182630;
+      --dsw-alias-bg-layer-1: #1e2d39;
+      --dsw-alias-bg-layer-2: #2b3c49;
+      --dsw-alias-card-fill: #263743;
+      --dsw-alias-border-l1: #cde8fb33;
+      --dsw-alias-border-selected: #60bbeb;
+      --dsw-focus-ring-color: #60bbeb;
+    }
+    h2 { font-size: 16px; margin: 0 0 10px; }
+    .fixture { margin: 0 0 10px; }
+    .fixture-label { color: #5d5d5d; font: 11px/1.5 ui-monospace, monospace; }
+    .panel[data-panel="dark"] .fixture-label { color: #afafaf; }
+    .fixture .cxu-root, #motion-probe .cxu-root {
+      font-family: system-ui;
+      line-height: 1.5;
+      --cxu-chat-size: 16px;
+      --cxu-space: 4px;
+      --cxu-activity-shimmer-base: color-mix(in srgb, var(--cxu-text) 55%, transparent);
+      --cxu-activity-shimmer-highlight: #ffffffbf;
+    }
+    .fixture .cxu-root[data-theme="dark"] { --cxu-activity-shimmer-highlight: var(--cxu-text); }
+    .fixture-accessory { font: 12px/1.25 system-ui; padding: 1px 6px; }
+    #motion-probe { position: fixed; top: 8px; left: 8px; width: 480px; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1 data-park>ActivityRow visual fixtures</h1>
+    <div id="fixtures"></div>
+  </main>
+  <div id="motion-probe"></div>
+  <script src="/harness.bundle.js" defer></script>
+</body>
+</html>

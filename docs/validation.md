@@ -220,3 +220,30 @@ $cli = 'D:\Program Files\DeepSeek Harness\resources\runtime\cli\bin\dsh.cmd'
   - `seq 23` `tool/call` `codex_computer_read` → `seq 24` `tool/result` `meta.cxu = {"version":1,"surface":"computer","action":"status","status":"completed"}`（`@oai/sky 0.7.26`，`runtime_found: true`）
   - `seq 25` `tool/call` `codex_browser_status` → `seq 26` `tool/result` `meta.cxu = {"version":1,"surface":"browser","action":"status","status":"completed"}`（`@oai/browser-desktop 0.1.1`，`runtimeFound: true`，`readyBrowsers: ["edge"]`）
 - **清理**：验证完成后已关闭 Chrome DevTools 测试页、停止受管 web 后台任务并清理 3080 子进程（PID `27932`），零残留进程。
+
+---
+
+## P6-01（视觉回归脚手架与 A-01..A-15 浏览器断言）
+
+**通过（2026-11-30）。** 搭建 [harness.html](../scripts/visual/harness.html)、[fixtures.tsx](../scripts/visual/fixtures.tsx)、[build-harness.mjs](../scripts/visual/build-harness.mjs) 与隔离无头 Chrome + Node 24 原生 `WebSocket` CDP 驱动 [run-activity-assertions.mjs](../scripts/visual/run-activity-assertions.mjs)（`react` / `react-dom` `18.3.1` 仅作 `devDependencies`，保持运行时零 `dependencies`）。
+
+- 在独立临时 `--user-data-dir` 无头 Chrome（1× DPR、`--cxu-chat-size: 16px`、容器 480px）中执行 [S7-static-spec.md](spikes/S7-static-spec.md) §4.2 全部 **A-01..A-15** 断言，**15/15 全部通过**，全矩阵截图见 [P2 视觉矩阵](validation-assets/p2-harness-activity.png)：
+  - **A-01**：27 个可见夹具均核验 authored CSS `display: inline-flex`、computed `display: flex`（CSS Flexbox §4 对 `flex-direction: column` 子项的规范 blockification，lead 裁定保持与 Codex 一致的 `flex-col > self-start` 层级）、`align-self: flex-start`、shrink-to-fit 宽 `94–291.78px`（< 480px）、自然高 `24px`、padding/border `0px`、背景透明。
+  - **A-02–A-04**：图标—文字实测 `gap: 8px`；图标 `16×16px`（active 为 `alternate`，reduced-motion 与终态为 `static`）；字号 `16px`，亮/暗默认均为 `rgba(143,143,143,0.9)`，真实 hover 后为 `#282828` / `#dcdcdc`；Host 双主题 10 项 `--dsw-alias-*` 映射全匹配且与 Codex 几何一致（`191.67×24px`）。
+  - **A-05–A-07**：chevron `14×14px`（收起 `opacity: 0; rotate(0°)`；真实 Tab 焦点 `opacity: 1`；展开 `opacity: 1; rotate(90°); 0.3s`）；hit 与 header 盒差 `0px`、圆角 `8px`、`:focus-visible` 2px inset ring；accessory 真实点击不误触展开；无详情夹具不渲染 hit/chevron。
+  - **A-08–A-10**：收起 reveal 高 `0px`、`opacity: 0`、`overflow: hidden`、`inert=true`；真实点击展开 `0 → 27.625 → 268px`（等于详情实测 `268px`）、曲线 `0.3s cubic-bezier(0.19,1,0.22,1)`、终态 `overflow: visible`；详情区 `padding-top: 12px`、`padding-inline-start: 24px`、`gap: 12px`、无默认 steps 竖线。
+  - **A-11–A-13**：CadencedShimmer 实测 `441.8ms` 无 mask、`602.0ms` 触发、`793.6ms` 两条 `1s steps(48,end)` 单次动画运行中、`1605.6ms` 结束、`4604.5ms` 二次触发（完整匹配 600ms/1s/4s），隐藏/reduced 属性/CDP reduced 媒体查询动画数均为 `0`；原创自绘 90×2 雪碧图（`2880×64` 2× PNG，9,552 B）16×16 viewport / 1440×32 strip / `1500ms` 换行 / `3000ms` `cxu-computer-hold` 8 关键帧与 `43/40/77` 分段步数全匹配；终态动画数为 `0`。
+  - **A-14–A-15**：浏览器端 formatter 退化链、49→48+`…` 截断、非法方向退化全匹配；测试图片仅在 `.cxu-activity-details` 内呈现，不存在任何内嵌电脑预览卡或 18:11 preview。
+
+## P2-G（设计系统、电脑使用活动行与 Overlay 跟随验收）
+
+**通过（2026-11-30，lead 审阅与实机验证）。**
+
+- **静态与全量单元测试**：`npm run build:client`（[lib/client.js](../lib/client.js) 44,924 B）、`npm run build:harness`、`npm run check` exit 0、`npm test` **198/198 通过，0 失败，0 跳过**（新增 44 项测试：文案格式化 24/24、Client 构建与 180 帧雪碧图校验 5/5、Overlay 方向/跟随/串行写入 4 项、零依赖只读 ASAR 解析含 Electron `process.noAsar` 同步恢复与 UI 路由鉴权 10 项、Host 集成 3 项，覆盖率零回退）。
+- **本机 Codex 资源只读核实（D2）**：默认关闭时 `GET /cxu/local-asset/v1` 返回 `404` 且零读盘；在 Node `24.14.0` 与安装版 Electron `44.7.0` 只读自检中均成功定位 4 项本机资源（`computer.*.webp` 83,528 B、`OpenAISans-{Regular,Medium,Semibold}.woff2`），未触碰 `~/.codex` 或写入 Codex 目录，未打包任何专有资源。
+- **DSH `web` profile 实机渲染与交互验收**（复跑脚本 [run-web-activity.mjs](../scripts/visual/run-web-activity.mjs)）：
+  - 隔离会话 `session-5fd81976-8b3c-4a23-a580-006e568fea10`，审计 `seq 21` 调用只读 `codex_computer_read({"action":"status"})` → `seq 22` 返回 `meta.cxu = {"version":1,"surface":"computer","action":"status","status":"completed"}` → `seq 28` 轮次完成；用户桌面未被访问。
+  - `tool.call.toolview` 成功渲染 `[data-cxu="activity-row"]`（中文「已检查电脑操控状态」/ 英文 `Checked computer use status`），真实点击展开/收起详情高度 `0 → 554 → 0px`；刷新页面后重新展开宿主两层工具组，活动行、参数与 717 字符状态 JSON 完整重放。实机截图见 [Web 亮色收起态](validation-assets/p2-web-activity-light.png)、[Web 暗色展开态](validation-assets/p2-web-activity-dark.png)。
+  - 主题与接口：`body[data-ds-dark-theme]` 切换后 `.cxu-root` 前景/底色由 `#282828 / #ffffff` 切至 `#dcdcdc / #212121`；`GET /cxu/ui-config/v1`（200×2，`appearance: "codex"`, `useLocalCodexAssets: false`）与 `POST /cxu/ui-state/v1`（200×4，覆盖 `zh-CN/en × light/dark`）全部正常，控制台 0 报错。
+  - 宿主折叠组诊断记录：宿主未展开外层工具组时，`DIV.BE0jCW_body` 为 `height: 0; overflow: auto`，会裁切内部仍保持 `190×24px` 布局尺寸的 `.cxu-activity-hit`；展开宿主「已完成」与「已调用工具」后该容器高 164px、点击命中栈顶 `BUTTON.cxu-activity-hit`（可复跑 `node scripts/visual/run-web-activity.mjs --group-geometry`）。
+- **清理与边界**：临时静态服务、Web Host（端口 `3080` 监听数为 0）与隔离 Chrome 进程/临时 profile 均已清空，未干扰本机既有外部 Chrome 进程（PID `20952`）。本次完成开发期自动化几何/颜色/动效与 Web 实机验收；Desktop 3 档 DPI 与原生顶栏最终观感验收按 D8/D14 由用户后续执行。

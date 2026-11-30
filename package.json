@@ -18,6 +18,7 @@
   "files": ["src", "lib", "bin", "locale/*.json", "assets", "cordis.patch.yml", "icon.svg", "README.md", "LICENSE", "docs/DETAIL.md", "docs/third-party-notices.md"],
   "scripts": {
     "build:client": "node scripts/build-client.mjs",
+    "build:harness": "node scripts/visual/build-harness.mjs",
     "check": "node scripts/check.mjs",
     "test": "node --test test/*.test.mjs",
     "doctor": "node bin/cli.mjs doctor"
@@ -32,5 +33,5 @@
       "inject": ["@deepseek-ai/dsh-client-ui-tool", "@deepseek-ai/dsh-client-ui-approval"]
     }
   },
-  "devDependencies": { "esbuild": "^0.25.0" }
+  "devDependencies": { "esbuild": "^0.25.0", "react": "^18.3.1", "react-dom": "^18.3.1" }
 }

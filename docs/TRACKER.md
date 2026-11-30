@@ -6,10 +6,10 @@
 
 | 项 | 值 |
 |---|---|
-| 当前阶段 | **P1 已全部完成（P1-G 通过）→ 准备进入 P2 · 设计系统与电脑使用活动行（WP-4）** |
-| 下一步 | 启动 P2（`P2-01..06`：`tokens.css`、基础原语、自绘雪碧图与本机资源开关、`activity-map` + locale、`ActivityRow` 三态、overlay 跟随）及 `P2-G` 视觉核对；同时可结合 `S7-static-spec.md` 同步搭建 WP-6 视觉测试脚手架 |
+| 当前阶段 | **P2 已全部完成（P2-G 与 P6-01 通过）→ 准备进入 P3 · 浏览器使用卡片与 LiveFeed（WP-1/3/4）** |
+| 下一步 | 启动 P3（`P3-01..07`：browser worker 动作截帧与点击坐标 hook、LiveFeed Host/Client 实现、`BrowserUseCard` + Preview、`AgentCursor` 光标浮层、handoff CTA、summary 形态、右侧栏预览面板）及 `P3-G`（S7 `B-01..B-22` 断言 + Web 实机验证） |
 | 阻塞 | 无 |
-| 最后更新 | 2026-11-29 · lead |
+| 最后更新 | 2026-11-30 · lead |
 
 ## 更新规则
 
@@ -59,13 +59,13 @@
 
 ## P2 · 设计系统与电脑使用活动行（WP-4）
 
-- [ ] **P2-01** `tokens.css`：Codex 与 host 两套映射（D1），亮/暗主题，`.cxu-root` 作用域
-- [ ] **P2-02** 基础组件：Shimmer、Reveal、Disclosure、IconCrossfade
-- [ ] **P2-03** 自绘 computer 雪碧图 + SpriteIcon；支持本机 Codex 资源开关（D2，默认关）
-- [ ] **P2-04** `activity-map.ts` + locale 文案（含 `launch_app`、`activate_window` 自写文案）
-- [ ] **P2-05** ActivityRow：active / completed / failed 三态，展开显示参数、结果和截图
-- [ ] **P2-06** overlay 配置：按 S4 结论实现 accent 与 locale 跟随
-- [ ] **P2-G** 验收：与 golden 对比，布局盒偏差 ≤1px，颜色 ΔE<2（文字区域除外）
+- [x] **P2-01** `tokens.css`：Codex 与 host 两套映射（D1），亮/暗主题，`.cxu-root` 作用域 · 证据：[tokens.css](../client/src/tokens.css)；Codex/Host 双映射 + `body[data-ds-dark-theme]` / `[data-theme="dark"]` 切换，零 `--dsw-*` 覆盖；浏览器 A-04 与 Host 10 项 alias 映射全通过，见 [validation.md §P6-01](validation.md#p6-01视觉回归脚手架与-a-01a-15-浏览器断言)
+- [x] **P2-02** 基础组件：Shimmer、Reveal、Disclosure、IconCrossfade · 证据：`client/src/primitives/{Shimmer,Reveal,Disclosure,IconCrossfade,motion}.ts*`、[primitives.css](../client/src/primitives/primitives.css)；600ms/1s/steps(48)/4s 节奏扫光与三态抑制（A-11）、2s 持续扫光、0→268px `Reveal` + `inert`（A-08/09）、整行 `Disclosure` + 14×14 chevron（A-05–07）、16×16 `IconCrossfade`（A-03）全通过
+- [x] **P2-03** 自绘 computer 雪碧图 + SpriteIcon；支持本机 Codex 资源开关（D2，默认关） · 证据：[generate-computer-sprite.mjs](../scripts/generate-computer-sprite.mjs)、[computer-sprite.png](../assets/computer-sprite.png)（原创 2880×64 RGBA 9,552 B，180 帧校验通过）、[SpriteIcon.tsx](../client/src/primitives/SpriteIcon.tsx)（A-12 8 关键帧与 43/40/77 分段步数全匹配）、[local-assets.ts](../client/src/local-assets.ts)、[asar-reader.mjs](../src/shared/asar-reader.mjs)（零依赖只读 ASAR + Electron `process.noAsar` 同步恢复）、[ui-assets.mjs](../src/host/ui-assets.mjs)、[host-ui-assets.test.mjs](../test/host-ui-assets.test.mjs)（10/10 通过，默认关零读盘）
+- [x] **P2-04** `activity-map.ts` + locale 文案（含 `launch_app`、`activate_window` 自写文案） · 证据：[activity-map.ts](../client/src/computer/activity-map.ts)、[locale.ts](../client/src/locale.ts)、[activity-map.test.mjs](../test/activity-map.test.mjs)（**24/24 通过**）及浏览器端 A-14 实测全通过
+- [x] **P2-05** ActivityRow：active / completed / failed 三态，展开显示参数、结果和截图 · 证据：[ActivityRow.tsx](../client/src/computer/ActivityRow.tsx)、[ComputerToolView.tsx](../client/src/computer/ComputerToolView.tsx)、[activity-row.css](../client/src/computer/activity-row.css)、[client/src/index.tsx](../client/src/index.tsx)（`codex_computer_read`/`codex_computer_action` 以 `priority: -1` 注册）、[client-build.test.mjs](../test/client-build.test.mjs)（5/5 通过）及 A-01..A-15（含 A-15 仅详情内显示截图）
+- [x] **P2-06** overlay 配置：按 S4 结论实现 accent 与 locale 跟随 · 证据：[overlay-config.mjs](../src/computer/overlay-config.mjs)（`deriveTextDirection`/`resolveEffectiveOverlay`/同路径写入串行化）、[tools.computer.mjs](../src/host/tools.computer.mjs)（`codexHome` 指纹随有效配置自动切换）、[ui-bridge.ts](../client/src/ui-bridge.ts)（向 `/cxu/ui-state/v1` 同步 locale/theme/hostAccent）、[computer-overlay.test.mjs](../test/computer-overlay.test.mjs) 与 [host-tools.test.mjs](../test/host-tools.test.mjs) 全绿
+- [x] **P2-G** 验收：与 golden 对比，布局盒偏差 ≤1px，颜色 ΔE<2（文字区域除外） · 证据：按 D14 执行 S7 §4.2 全部 **A-01..A-15（15/15 通过）**、`npm run check` exit 0、`npm test` **198/198 通过**；DSH `web` profile 实机只读 `status`（`session-5fd81976-8b3c-4a23-a580-006e568fea10`）展收、刷新重放、中/英、亮/暗与 `/cxu/ui-config|ui-state/v1` 全通过，控制台 0 报错、3080 零残留；截图 [矩阵](validation-assets/p2-harness-activity.png)、[Web 亮色](validation-assets/p2-web-activity-light.png)、[Web 暗色](validation-assets/p2-web-activity-dark.png)，详见 [validation.md §P2-G](validation.md#p2-g设计系统电脑使用活动行与-overlay-跟随验收)（Desktop 观感待用户 U4 终验）
 
 ## P3 · 浏览器使用卡片与 LiveFeed（WP-1/3/4）
 
@@ -89,7 +89,7 @@
 
 ## P6 · 视觉回归与 QA（WP-6，贯穿各阶段）
 
-- [ ] **P6-01** `scripts/visual/harness.html` + fixture props
+- [x] **P6-01** `scripts/visual/harness.html` + fixture props · 证据：[harness.html](../scripts/visual/harness.html)、[fixtures.tsx](../scripts/visual/fixtures.tsx)、[build-harness.mjs](../scripts/visual/build-harness.mjs)、[run-activity-assertions.mjs](../scripts/visual/run-activity-assertions.mjs)、[run-web-activity.mjs](../scripts/visual/run-web-activity.mjs)；独立无头 Chrome CDP 驱动 A-01..A-15 **15/15 通过**，见 [validation.md §P6-01](validation.md#p6-01视觉回归脚手架与-a-01a-15-浏览器断言)
 - [ ] **P6-02** pixelmatch 与 golden 对比，文字区域 mask
 - [ ] **P6-03** 实机校验：zh/en × 亮/暗 × 3 档 DPI
 - [ ] **P6-04** 生命周期回归：取消、超时、turn/end、会话切换、插件停用后 worker、管道、overlay 都已清理
@@ -134,6 +134,7 @@
 | U1 | 在 web profile 探针中亲手点击：①授权卡「允许一次」→ 结果 `allowed-once`；②确认卡「确认执行」→ 结果 `confirmed` | spike 探针已装（`dsh-cxu-p0-probe`） | ✅ 已完成（2026-11-28，审计 `261–264` / `287–288`） |
 | U2 | P0-S4b：原生蓝色顶栏使用插件私有 `CODEX_HOME` 后显示中文（含用户肉眼核实） | `spike-s4b` 已通过（Win32/UIA 实证中文与蓝/紫光晕，顶栏像素观感并入 P2 Desktop 实机验收） | ✅ 已通过（2026-11-28） |
 | ~~U3~~ | ~~P0-S7：在 Codex 中跑固定剧本采集 golden 截图~~ → 已由 D14 改为静态代码推演，最终视觉验收并入 P2/P3/P6 | — | 已替代（D14） |
+| U4 | P2/P3/P6 视觉与 Desktop 实机验收：在 `desktop` profile 下核对 ActivityRow（及后续 BrowserUseCard）在 3 档 DPI、亮/暗主题与原生顶栏下的最终观感（D8/D14） | P2-G 已通过（可单独验 P2 或待 P3 后合并验） | ⏳ 待用户验收 |
 
 ## 待定问题
 
@@ -156,3 +157,4 @@
 | 2026-11-28 | lead + 用户 | 确认 D13（选项 A：所有授权/确认卡统一复用 DSH 原生 `conversation.approval.card`）；同步 PLAN P4/§8、TRACKER（新增 P0-S6c、合并 P4-02）与精简 S7 剧本 | 下一步：web-only 验证 P0-S6c；待用户 S7 与 S4b 授权 |
 | 2026-11-28 | lead + spike-s6c / spike-s4b / spike-s7-static | 确认 D14（S7 改静态推演）；S6c（原生提权卡复用）、S4b（`activate_window` 触发 `CodexComputerUseCursorOverlay` 中文化/改配/退化）、S7（449 行静态开发规格 + 37 条断言 + 4 项关键像素校正）全部通过；P0-G 评审通过并正式冻结 `ipc.md`、`livefeed.md`、`card-meta.md` v1 | **P0 全面收官**；下一步进入 P1 骨架与双运行时迁移 |
 | 2026-11-29 | lead + wp1-core / wp1-client-shell / wp2-computer-finish / wp3-browser-verify / wp1-host-impl | 完成 P1 全部 12 项（`P1-01..11` + `P1-G`）：骨架/配置/共享 IPC 与池/发现/审批、双运行时迁移（补齐 `markDeliverable`/`markHandoff` 与 `approvals_reviewer` 原生 `RJ(e)` 核实裁定）、Host 6 工具+2 命令+A/B/C 冲突检测+`check`/`doctor`、esbuild Client 空壳；修复审阅 5 项细节及 `web` profile 实机挂载暴露的 Cordis 严格 Proxy `baseDir` 问题；`npm run check` exit 0、`npm test` **154/154 通过**、`doctor` 双探针通过、`web` profile 实测 `[cxu] client shell mounted` 与 `codex_computer_read(status)` + `codex_browser_status({})` 成功并落盘 `meta.cxu` | **P1 全面收官**（`web` profile 已链接统一插件并清理 3080 进程）；下一步进入 **P2 · 设计系统与电脑使用活动行（WP-4）** |
+| 2026-11-30 | lead + wp2-overlay-assets / wp4-design-activity / wp6-visual-harness | 完成 P2 全部 7 项（`P2-01..06` + `P2-G`）及 `P6-01` 视觉回归脚手架：`.cxu-root` 双外观/亮暗 Token、四原语（600ms/1s/4s 节奏扫光、2s 持续扫光、Reveal/`inert`、Disclosure、IconCrossfade）、原创 90×2 雪碧图与非匀速 8 关键帧、D2 零依赖只读 ASAR 本机资源桥（含 Electron `process.noAsar` 同步恢复，默认关零读盘）、`activity-map` 四级退化与双语、`ActivityRow` + `codex_computer_*` `priority:-1` toolview、overlay 方向/accent/locale 跟随与指纹换 worker；审阅收口 4 项细节；独立无头 Chrome CDP 跑通 **A-01..A-15（15/15）**，`npm run check` exit 0，`npm test` **198/198 通过**，`web` profile 实机只读 `status` 展收/刷新重放/中英/亮暗与 `/cxu/ui-config|ui-state/v1` 全通过且零残留 | **P2 全面收官**（工作区待按需提交，Desktop 观感记入 U4）；下一步进入 **P3 · 浏览器使用卡片与 LiveFeed（WP-1/3/4）** |
