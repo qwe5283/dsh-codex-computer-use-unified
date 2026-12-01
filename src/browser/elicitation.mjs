@@ -8,7 +8,7 @@ const allowSession = '允许本次会话';
 const allowAlways = '始终允许';
 const reject = '拒绝';
 
-/** True only for danger-full-access with an effective approval=never policy. */
+/** @deprecated approval=never no longer bypasses application, browser-access or site consent. */
 export function isFullAccessNoApproval(ctx, exec) {
   const session = exec?.agent?.session;
   if (!session) return false;
@@ -32,7 +32,6 @@ export function createBrowserAccessApprover(ctx, config = {}, { permissionStore 
     if ((config.autoApprove?.browserAccess ?? config.autoApproveBrowserAccess) === true) {
       return { allowed: true, scope: 'config' };
     }
-    if (isFullAccessNoApproval(ctx, exec)) return { allowed: true, scope: 'policy' };
     const scope = await permissionStore.checkBrowserAccess(sessionId, turnId);
     signal?.throwIfAborted();
     if (scope) return { allowed: true, scope };
@@ -96,7 +95,7 @@ export function createElicitationHandler(ctx, config = {}, { permissionStore = c
     const sessionId = exec?.agent?.session?.id;
     const origin = canonicalOrigin(meta.origin);
     try {
-      if (isSite && isFullAccessNoApproval(ctx, exec)) return { action: 'accept' };
+      if (isSite && (config.autoApprove?.sites === true || config.autoApproveSites === true)) return { action: 'accept' };
       if (isSite && origin && sessionId) {
         const scope = await permissionStore.checkSite(sessionId, origin);
         if (signal?.aborted) return { action: 'cancel' };

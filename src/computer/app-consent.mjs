@@ -1,6 +1,7 @@
 import { askUserChoice, SUBJECT_ICONS } from '../shared/approval.mjs';
 import { ERROR_CODES, UnifiedError } from '../shared/errors.mjs';
 import { canonicalAppKey, createPermissionStore } from '../shared/permission-store.mjs';
+import { assertNotSensitiveApp } from '../shared/security-policy.mjs';
 
 const supportedApp = app => canonicalAppKey(app) !== null;
 
@@ -39,15 +40,11 @@ export function createAppApprover(ctx, config = {}, { permissionStore = createPe
     const sessionId = session?.id;
     if (typeof sessionId !== 'string' || !sessionId.trim()) throw new UnifiedError('应用授权需要 DSH 会话。', { code: ERROR_CODES.APPROVAL_UNAVAILABLE });
     if (!supportedApp(app)) throw new UnifiedError('应用授权需要有效的应用标识。', { code: ERROR_CODES.INVALID_ARGUMENT });
+    assertNotSensitiveApp({ app, displayName });
     const scope = await permissionStore.checkApp(sessionId, app);
     checkAbort();
     if (scope === 'always' || scope === 'session') return true;
     if (config.autoApprove?.apps === true || config.autoApproveApps === true) return true;
-    if (ctx?.sandboxPolicy?.resolve?.({ session })?.mode === 'danger-full-access') {
-      const approval = ctx.get?.('approval');
-      const policy = approval?.overrideOf?.(session) ?? approval?.config?.policy;
-      if (policy === 'never') return true;
-    }
 
     const name = typeof displayName === 'string' && displayName.trim() && !displayName.includes('\0') ? displayName : app;
     const allow = '允许本次会话';

@@ -9,6 +9,8 @@
           codexPath: null
           allowedApps: []
           observationTtlMs: 120000
+          legacyTools: false
+          warmHelper: false
           overlay:
             enabled: true
             accentColor: null
@@ -21,6 +23,8 @@
         autoApprove:
           browserAccess: false
           apps: false
+          sites: false
+        toolActivation: skill
         appearance: codex
         assets:
           useLocalCodexAssets: false

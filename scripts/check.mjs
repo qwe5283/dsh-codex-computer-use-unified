@@ -1,6 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import { readdir, readFile, stat } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
+import { parseSkillMarkdown } from '../src/host/skills.mjs';
 
 const root = new URL('../', import.meta.url);
 const path = relative => fileURLToPath(new URL(relative, root));
@@ -31,10 +32,31 @@ assert(manifest.name === 'dsh-codex-computer-use-unified', 'package.json name �
 assert(Array.isArray(manifest.os) && manifest.os.includes('win32'), 'package.json os 必须包含 win32。');
 assert(!manifest.dependencies || Object.keys(manifest.dependencies).length === 0, '运行时不允许外部 dependencies。');
 assert(Array.isArray(manifest.files) && manifest.files.includes('lib'), 'package.json files 必须包含 lib。');
+assert(manifest.files.includes('skills'), 'package.json files 必须包含 skills。');
 assert(!manifest.files.some(entry => /\.research|golden/.test(entry)), 'package.json files 不得包含 .research 或 golden。');
 assert(manifest.dsh?.bundle?.patch, 'package.json 缺少 dsh.bundle.patch。');
 assert(manifest.dsh?.client?.platform === 'web', 'dsh.client.platform 必须为 web。');
 for (const key of ['.', './client', './locale/*.json', './icon']) assert(manifest.exports?.[key], `package.json exports 缺少 ${key}。`);
+
+const bundledSkills = [
+  { name: 'codex-computer-use', docs: ['guidance.md', 'api.md', 'confirmations.md'] },
+  { name: 'codex-browser-use', docs: ['guidance.md', 'confirmations.md'] },
+];
+const proprietaryResidue = /SPDX-License-Identifier|Copyright\s*(?:\(c\)|©)?\s*OpenAI|©\s*OpenAI|OpenAI[^\r\n]*(?:all rights reserved|proprietary|confidential)/i;
+for (const skill of bundledSkills) {
+  const skillFile = `skills/${skill.name}/SKILL.md`;
+  const skillMarkdown = await readFile(path(skillFile), 'utf8');
+  const parsed = parseSkillMarkdown(skillMarkdown, skillFile);
+  assert(parsed.name === skill.name, `${skillFile} 的 name 必须为 ${skill.name}。`);
+  for (const doc of skill.docs) {
+    const docFile = `skills/${skill.name}/docs/${doc}`;
+    const markdown = await readFile(path(docFile), 'utf8');
+    assert(markdown.trim().length > 0, `${docFile} 不能为空。`);
+    assert(skillMarkdown.includes(`](docs/${doc})`), `${skillFile} 必须按需链接 ${docFile}。`);
+    assert(!proprietaryResidue.test(markdown), `${docFile} 含专有许可证或原文件头残留。`);
+  }
+  assert(!proprietaryResidue.test(skillMarkdown), `${skillFile} 含专有许可证或原文件头残留。`);
+}
 
 const patch = await readFile(path('cordis.patch.yml'), 'utf8');
 assert(patch.includes(manifest.name), 'cordis.patch.yml 必须引用本包名。');
@@ -73,4 +95,4 @@ const clientStats = await stat(path('lib/client.js'));
 assert(clientStats.size > 0, 'lib/client.js 为空。');
 const client = await readFile(path('lib/client.js'), 'utf8');
 assert(client.includes(manifest.name), 'lib/client.js 未包含本插件标识。');
-console.log('JavaScript 语法、插件清单、本地化、图标与 Client 构建检查通过。');
+console.log('JavaScript 语法、插件清单、内置 Skill、本地化、图标与 Client 构建检查通过。');

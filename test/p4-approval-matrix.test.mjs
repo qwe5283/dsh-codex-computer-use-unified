@@ -74,7 +74,6 @@ for (const mode of ['workspace-write', 'danger-full-access']) {
     test(`P4 approval matrix: ${mode}, ${policy}`, async t => {
       const f = await fixture(t, mode, policy);
       const runtime = f.load();
-      const automatic = mode === 'danger-full-access' && policy === 'never';
       const exec = run('one');
       const broker = new BrowserAccessBroker();
       assert.equal(broker.hasValidGrant('one', 'turn-1'), false);
@@ -100,21 +99,14 @@ for (const mode of ['workspace-write', 'danger-full-access']) {
       const riskPrompts = f.prompts.length;
       f.choose('always');
       assert.equal(await approveApp(exec, app), true);
-      if (!automatic) checkCard(f.prompts.at(-1), 'cxu-app', SUBJECT_ICONS.app, true);
-      assert.deepEqual(await handleElicitation(exec, site), automatic ? { action: 'accept' } : reviewedSession);
-      if (!automatic) checkCard(f.prompts.at(-1), 'cxu-site', SUBJECT_ICONS.site, true);
-      assert.deepEqual(await approveBrowserAccess(exec, browserIdentity('one')), { allowed: true, scope: automatic ? 'policy' : 'always' });
-      if (!automatic) checkCard(f.prompts.at(-1), 'cxu-browser-access', SUBJECT_ICONS.browser, true);
-      assert.equal(f.prompts.length, riskPrompts + (automatic ? 0 : 3));
+      checkCard(f.prompts.at(-1), 'cxu-app', SUBJECT_ICONS.app, true);
+      assert.deepEqual(await handleElicitation(exec, site), reviewedSession);
+      checkCard(f.prompts.at(-1), 'cxu-site', SUBJECT_ICONS.site, true);
+      assert.deepEqual(await approveBrowserAccess(exec, browserIdentity('one')), { allowed: true, scope: 'always' });
+      checkCard(f.prompts.at(-1), 'cxu-browser-access', SUBJECT_ICONS.browser, true);
+      assert.equal(f.prompts.length, riskPrompts + 3);
       assert.equal(broker.hasValidGrant('one', 'turn-1'), false);
 
-      if (automatic) {
-        assert.equal(f.state, undefined);
-        assert.equal(await permissionStore.checkApp('one', app.app), null);
-        assert.equal(await permissionStore.checkSite('one', site.meta.origin), null);
-        assert.equal(await permissionStore.checkBrowserAccess('one'), null);
-        return;
-      }
       const beforeReload = f.prompts.length;
       const reload = f.load();
       const other = run('two');

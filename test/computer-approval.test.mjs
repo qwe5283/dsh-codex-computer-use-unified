@@ -98,7 +98,7 @@ test('缺少审批入口或会话时报错，应用授权失败关闭', async ()
   await assert.rejects(automatic(exec('a'), { ...app, app: 'computer-audio' }), { code: ERROR_CODES.INVALID_ARGUMENT });
 });
 
-test('完全权限的 never 和新旧自动批准键只放行常规应用许可', async () => {
+test('完全权限的 never 仍需人工授权，新旧自动批准键只放行常规应用许可', async () => {
   let mode = 'danger-full-access';
   let policy = 'never';
   let requests = 0;
@@ -108,17 +108,32 @@ test('完全权限的 never 和新旧自动批准键只放行常规应用许可'
       : { ask: async ({ questions: [prompt] }) => { requests++; return response(prompt.id, ['拒绝']); } },
   };
   const approve = createAppApprover(ctx);
-  assert.equal(await approve(exec('a'), app), true);
-  assert.equal(requests, 0);
+  assert.equal(await approve(exec('a'), app), false);
+  assert.equal(requests, 1);
   policy = 'ask';
-  assert.equal(await approve(exec('a'), app), false, '自动放行不能为以后缓存许可');
+  assert.equal(await approve(exec('a'), app), false);
   mode = 'read-only';
   policy = 'never';
   assert.equal(await approve(exec('a'), app), false);
   for (const config of [{ autoApproveApps: true }, { autoApprove: { apps: true } }]) {
     assert.equal(await createAppApprover(ctx, config)(exec('a'), app), true);
   }
-  assert.equal(requests, 2);
+  assert.equal(requests, 3);
+});
+
+test('敏感应用优先于持久授权与自动批准，普通应用不误杀', async () => {
+  const permissionStore = {
+    persistentAvailable: true,
+    async checkApp() { return 'always'; },
+  };
+  const approve = createAppApprover(undefined, { autoApprove: { apps: true } }, { permissionStore });
+  for (const sensitive of ['1Password.exe', 'KeePassXC.exe', 'CredentialUIBroker.exe', 'LockApp.exe', 'consent.exe']) {
+    await assert.rejects(approve(exec('a'), { app: sensitive, displayName: sensitive }), { code: ERROR_CODES.INVALID_ARGUMENT });
+  }
+  await assert.rejects(approve(exec('a'), { app: 'safe.exe', displayName: 'Microsoft Authenticator' }), { code: ERROR_CODES.INVALID_ARGUMENT });
+  for (const ordinary of ['mspaint.exe', 'notepad.exe', 'Code.exe']) {
+    assert.equal(await approve(exec('a'), { app: ordinary, displayName: ordinary }), true);
+  }
 });
 
 test('原生 hook 只转发应用请求，且只接受字面值 true', async () => {

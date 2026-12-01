@@ -12,12 +12,15 @@ test('default and namespaced config match the two wire projections', () => {
   assert.deepEqual(warnings, []);
   const config = resolveConfig({
     computer: { timeoutMs: 1111, approvalTimeoutMs: 8, skyDir: 'C:\\sky', codexPath: 'C:\\codex.exe', allowedApps: ['app'],
-      observationTtlMs: 1500, overlay: { enabled: false, accentColor: '#9fba0e', locale: 'zh-CN' } },
+      observationTtlMs: 1500, legacyTools: true, warmHelper: true, overlay: { enabled: false, accentColor: '#9fba0e', locale: 'zh-CN' } },
     browser: { timeoutMs: 3333, approvalTimeoutMs: 7, browserDesktopDir: 'C:\\browser', availableBackends: ' , edge, iab, IAB ,chrome' },
-    autoApprove: { browserAccess: true, apps: false }, appearance: 'host', assets: { useLocalCodexAssets: true },
+    autoApprove: { browserAccess: true, apps: false, sites: true }, toolActivation: 'always', appearance: 'host', assets: { useLocalCodexAssets: true },
   });
   assert.deepEqual(config.computer.overlay, { enabled: false, accentColor: '#9fba0e', locale: 'zh-CN' });
-  assert.deepEqual(config.autoApprove, { browserAccess: true, apps: false });
+  assert.deepEqual(config.autoApprove, { browserAccess: true, apps: false, sites: true });
+  assert.equal(config.computer.legacyTools, true);
+  assert.equal(config.computer.warmHelper, true);
+  assert.equal(config.toolActivation, 'always');
   assert.equal(config.appearance, 'host');
   assert.equal(config.assets.useLocalCodexAssets, true);
   assert.deepEqual(buildBrowserWireConfig(config, { timeoutMsOverride: 4444 }), {
@@ -25,27 +28,30 @@ test('default and namespaced config match the two wire projections', () => {
   });
   assert.deepEqual(buildComputerWireConfig(config, { codexCliPathHint: 'C:\\hint.exe', codexHome: 'C:\\private' }), {
     timeoutMs: 1111, approvalTimeoutMs: 8, skyDir: 'C:\\sky', codexPath: 'C:\\codex.exe', allowedApps: ['app'],
-    observationTtlMs: 1500, codexCliPathHint: 'C:\\hint.exe', codexHome: 'C:\\private',
+    observationTtlMs: 1500, warmHelper: true, codexCliPathHint: 'C:\\hint.exe', codexHome: 'C:\\private',
+  });
+  assert.deepEqual(buildComputerWireConfig(resolveConfig()), {
+    timeoutMs: 30_000, approvalTimeoutMs: 120_000, allowedApps: [], observationTtlMs: 120_000, warmHelper: false,
   });
   assert.throws(() => buildBrowserWireConfig(config, { timeoutMsOverride: 1000.5 }), invalid);
   assert.throws(() => buildBrowserWireConfig(config, { timeoutMsOverride: null }), invalid);
 });
 
 test('all legacy aliases fill both namespaces and explicit values take precedence', () => {
-  const raw = { timeoutMs: 2000.7, approvalTimeoutMs: 55, autoApproveBrowserAccess: true, autoApproveApps: true,
+  const raw = { timeoutMs: 2000.7, approvalTimeoutMs: 55, autoApproveBrowserAccess: true, autoApproveApps: true, autoApproveSites: true,
     browserDesktopDir: 'desktop', availableBackends: 'edge, iab', skyDir: 'sky', codexPath: 'codex.exe', allowedApps: ['id'], observationTtlMs: 3456 };
   const legacy = resolveConfig(raw);
   assert.deepEqual(legacy.computer, { ...DEFAULT_CONFIG.computer, timeoutMs: 2001, approvalTimeoutMs: 55, skyDir: 'sky', codexPath: 'codex.exe', allowedApps: ['id'], observationTtlMs: 3456 });
   assert.deepEqual(legacy.browser, { timeoutMs: 2001, approvalTimeoutMs: 55, browserDesktopDir: 'desktop', availableBackends: 'edge' });
-  assert.deepEqual(legacy.autoApprove, { browserAccess: true, apps: true });
+  assert.deepEqual(legacy.autoApprove, { browserAccess: true, apps: true, sites: true });
   const explicit = resolveConfig({ ...raw, browser: { availableBackends: '', timeoutMs: 6000 },
-    computer: { allowedApps: [], codexPath: null }, autoApprove: { apps: false } });
+    computer: { allowedApps: [], codexPath: null }, autoApprove: { apps: false, sites: false } });
   assert.equal(explicit.browser.availableBackends, '');
   assert.equal(explicit.browser.timeoutMs, 6000);
   assert.equal(explicit.computer.timeoutMs, 2001);
   assert.equal(explicit.computer.codexPath, null);
   assert.deepEqual(explicit.computer.allowedApps, []);
-  assert.deepEqual(explicit.autoApprove, { browserAccess: true, apps: false });
+  assert.deepEqual(explicit.autoApprove, { browserAccess: true, apps: false, sites: false });
 });
 
 test('D11 warns independently when a rounded legacy timeout crosses a limit', () => {
@@ -73,7 +79,8 @@ test('explicit malformed settings fail with INVALID_ARGUMENT even with valid ali
     { timeoutMs: 3000, browser: { timeoutMs: 300001 } }, { approvalTimeoutMs: 10, browser: { approvalTimeoutMs: 0 } },
     { browser: { availableBackends: 3 } }, { computer: { allowedApps: [''] } }, { computer: { skyDir: '' } },
     { computer: { overlay: { accentColor: 'red' } } }, { autoApprove: { apps: 'false' } },
-    { appearance: 'other' }, { assets: { useLocalCodexAssets: 1 } }]) {
+    { autoApprove: { sites: 'false' } }, { computer: { legacyTools: 0 } }, { computer: { warmHelper: 'false' } },
+    { toolActivation: 'sometimes' }, { appearance: 'other' }, { assets: { useLocalCodexAssets: 1 } }]) {
     assert.throws(() => resolveConfig(raw), invalid);
   }
   assert.equal(normalizeAvailableBackends(' ,iab,IAB,, '), '');
@@ -87,6 +94,11 @@ test('fixed fingerprints change for initialization and observation settings only
   assert.equal(getFixedConfigFingerprint('computer', computer), getFixedConfigFingerprint('computer', { ...computer, approvalTimeoutMs: 12 }));
   assert.notEqual(getFixedConfigFingerprint('computer', computer), getFixedConfigFingerprint('computer', { ...computer, allowedApps: ['new'] }));
   assert.notEqual(getFixedConfigFingerprint('computer', computer), getFixedConfigFingerprint('computer', { ...computer, codexHome: 'private-overlay-settings' }));
+  // P9-04: toggling the warm helper must rebuild the worker instead of reusing the old helper process.
+  assert.notEqual(getFixedConfigFingerprint('computer', computer), getFixedConfigFingerprint('computer', { ...computer, warmHelper: true }));
+  const warm = buildComputerWireConfig(resolveConfig({ computer: { warmHelper: true } }));
+  assert.equal(warm.warmHelper, true);
+  assert.equal(getFixedConfigFingerprint('computer', warm), getFixedConfigFingerprint('computer', { ...warm, timeoutMs: 1500 }));
 });
 
 test('image normalization handles data URLs and limits bytes and count', () => {
