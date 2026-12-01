@@ -245,10 +245,11 @@ test('sprite PNG has valid chunks, 180 populated white-alpha frames, and distinc
   assert.deepEqual(frame(1, 82), frame(0, 0))
 })
 
-test('client registers six wire keys at priority -1 and disposes styles, subscriptions and slots without a sidebar', async () => {
+test('client registers nine wire keys at priority -1 and disposes styles, subscriptions and slots without a sidebar', async () => {
   const client = mountClient()
   assert.deepEqual([...client.slots.keys()], [
-    'codex_computer_read', 'codex_computer_action', 'codex_browser_setup', 'codex_browser_status', 'codex_browser_stop', 'codex_browser_js',
+    'codex_computer_read', 'codex_computer_action', 'codex_computer_js', 'codex_computer_status', 'codex_computer_stop',
+    'codex_browser_setup', 'codex_browser_status', 'codex_browser_stop', 'codex_browser_js',
   ])
   assert.equal(client.slots.get('codex_browser_js').options.inject('example-session').sessionId, 'example-session')
   assert.equal(client.tabSlots.size, 0)
@@ -378,11 +379,41 @@ test('toolview maps streamed and replayed calls, preserves errors and deduplicat
     error: { code: 'denied', reason: 'Site denied' },
   } })
   assert.equal(error.state, 'failed')
-  assert.equal(error.summary, '已查看')
+  assert.equal(error.summary, '查看失败')
   assert.equal(error.details.errorText, 'Site denied')
   assert.equal(error.details.images.length, 0)
   const cancelled = viewProps(client, { block: { error: { code: 'interrupted' } }, t: key => key === 'activity.stopped' ? '已停止' : key })
   assert.equal(cancelled.state, 'cancelled')
   assert.equal(cancelled.summary, '已停止')
+  client.dispose()
+})
+
+test('computer toolviews read semantic titles in every phase and derive new wire actions', () => {
+  const client = mountClient()
+  for (const phase of ['preparing', 'start']) {
+    const row = viewProps(client, { phase, toolName: 'codex_computer_js', block: { args: {
+      text: key => key === 'title' ? '  整理发布说明  ' : undefined,
+    } } })
+    assert.equal(row.state, 'active')
+    assert.equal(row.summary, '整理发布说明')
+    assert.equal(row.details.args.title, '  整理发布说明  ')
+  }
+  const replay = viewProps(client, { toolName: 'codex_computer_js', block: { meta: { cxu: {
+    version: 1, surface: 'computer', action: 'js', status: 'completed', title: '整理发布说明',
+  } } } })
+  assert.equal(replay.summary, '整理发布说明')
+  assert.equal(replay.state, 'completed')
+  const failed = viewProps(client, { toolName: 'codex_computer_js', block: { args: { title: '整理发布说明' }, isError: true } })
+  assert.equal(failed.summary, '整理发布说明（失败）')
+  assert.equal(failed.state, 'failed')
+  const objectTitle = viewProps(client, { phase: 'start', toolName: 'codex_computer_js', block: { args: { title: 'Check files' } } })
+  client.switchLocale('en')
+  assert.equal(objectTitle.summary, 'Check files')
+  const status = viewProps(client, { phase: 'preparing', toolName: 'codex_computer_status', block: {} })
+  assert.equal(status.summary, 'Checking computer use status')
+  const stop = viewProps(client, { phase: 'start', toolName: 'codex_computer_stop', block: {} })
+  assert.equal(stop.summary, 'Stopping computer use')
+  const js = viewProps(client, { phase: 'start', toolName: 'codex_computer_js', block: {} })
+  assert.equal(js.summary, 'Using the computer')
   client.dispose()
 })

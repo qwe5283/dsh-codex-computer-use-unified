@@ -499,6 +499,16 @@ export async function runBrowserAssertions(show: ReturnType<typeof mountBrowserP
     }
     return output(errors, widths)
   })
+  await check('4.4-7', () => {
+    const errors = {}
+    const streaming = probe('browser-title')
+    measure(errors, 'browser streamed title', text(within(streaming, 'title')), 'Review release notes')
+    const replayed = probe('browser-title-result')
+    measure(errors, 'browser replayed title', text(within(replayed, 'title')), 'Review release notes')
+    const computer = show('computer-title')
+    measure(errors, 'computer streamed title', text($(computer, '.cxu-activity-summary')), 'Review release notes')
+    return output(errors)
+  })
   return { passed: results.filter(v => v.ok).length, total: results.length, results,
     regressionPassed: regressions.filter(v => v.ok).length, regressionTotal: regressions.length, regressions }
 }

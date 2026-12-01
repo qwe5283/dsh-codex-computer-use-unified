@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useState } from 'react'
 import { ActivityRow } from '../computer/ActivityRow'
 import type { ActivityState } from '../computer/activity-map'
+import { readToolTitle } from '../computer/tool-title'
 import { browserCallKey, cursorPosition, handoffReason, isImageType, isPositive, record, text, useLiveFeed } from '../feed'
 import { computerLocale, translateComputer as translate } from '../locale'
 import type { BrowserPanelSnapshot, CardMetaV1, ToolViewProps } from '../types'
@@ -102,7 +103,9 @@ export function BrowserJsToolView({ phase, block, sessionId, callId, loadImage, 
       }
     } : undefined
   const state = snapshot.state
-  const title = snapshot.resultDetail ?? translate(ui.locale, `browser.title.${state === 'handoff' ? (running ? 'active' : 'completed') : state}`)
+  const semanticTitle = readToolTitle(block)
+  const title = semanticTitle && (state === 'active' || state === 'completed') ? semanticTitle
+    : snapshot.resultDetail ?? translate(ui.locale, `browser.title.${state === 'handoff' ? (running ? 'active' : 'completed') : state}`)
   return <BrowserUseCard key={key ?? callId} state={state} title={title} subtitle={settled?.app ?? feed.app}
     turnEnded={!running} frame={snapshot.frame} cursor={snapshot.cursor} handoff={snapshot.handoff}
     attachmentError={snapshot.frameError} action={open ? { onClick: open } : undefined} openTarget={open}

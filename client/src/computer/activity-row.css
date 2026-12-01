@@ -31,6 +31,21 @@
   color: inherit;
 }
 
+.cxu-root[data-state="failed"] {
+  --cxu-activity-error: var(--dsw-alias-state-error-primary, #b42318);
+  --cxu-activity-summary-color: var(--cxu-activity-error);
+}
+
+:where(body[data-ds-dark-theme]) .cxu-root[data-state="failed"]:not([data-theme="light"]),
+.cxu-root[data-state="failed"][data-theme="dark"] {
+  --cxu-activity-error: var(--dsw-alias-state-error-primary, #f97066);
+}
+
+.cxu-root[data-state="failed"] .cxu-activity-icon,
+.cxu-root[data-state="failed"] .cxu-activity-header:is(:hover, :focus-within) .cxu-activity-content {
+  color: var(--cxu-activity-error);
+}
+
 .cxu-root .cxu-activity-details {
   display: flex;
   flex-direction: column;

@@ -31,23 +31,38 @@ export async function storeScreenshots(value, attachments, { surface = 'computer
   };
 }
 
-export function buildFrameRef(screenshots) {
+export function buildFrameRef(screenshots, { surface } = {}) {
   if (!Array.isArray(screenshots)) return undefined;
-  for (let i = screenshots.length - 1; i >= 0; i--) {
-    const ref = screenshots[i]?.attachment;
+  const valid = screenshots.flatMap(shot => {
+    const ref = shot?.attachment;
     if (!ref || typeof ref.attachmentId !== 'string' || !ref.attachmentId
       || !['image/png', 'image/jpeg', 'image/webp'].includes(ref.mediaType)
       || !Number.isSafeInteger(ref.bytes) || ref.bytes <= 0
       || !Number.isFinite(ref.width) || ref.width <= 0
-      || !Number.isFinite(ref.height) || ref.height <= 0) continue;
-    return {
-      attachmentId: ref.attachmentId,
-      mediaType: ref.mediaType,
-      bytes: ref.bytes,
-      width: ref.width,
-      height: ref.height,
-      ...(typeof ref.name === 'string' && ref.name ? { name: ref.name.slice(0, 160) } : {}),
+      || !Number.isFinite(ref.height) || ref.height <= 0) return [];
+    return [{ shot, ref }];
+  });
+  if (!valid.length) return undefined;
+
+  let selected = valid.at(-1);
+  if (surface === 'computer') {
+    const area = ({ shot, ref }) => {
+      const width = Number.isFinite(shot?.width) && shot.width > 0 ? shot.width : ref.width;
+      const height = Number.isFinite(shot?.height) && shot.height > 0 ? shot.height : ref.height;
+      return width * height;
     };
+    const main = valid.filter(({ shot }) => shot?.zIndex === 0);
+    const candidates = main.length || valid.every(({ shot }) => !Object.hasOwn(shot ?? {}, 'zIndex')) ? (main.length ? main : valid) : [];
+    if (candidates.length) selected = candidates.reduce((best, item) => area(item) > area(best) ? item : best);
   }
-  return undefined;
+
+  const { ref } = selected;
+  return {
+    attachmentId: ref.attachmentId,
+    mediaType: ref.mediaType,
+    bytes: ref.bytes,
+    width: ref.width,
+    height: ref.height,
+    ...(typeof ref.name === 'string' && ref.name ? { name: ref.name.slice(0, 160) } : {}),
+  };
 }

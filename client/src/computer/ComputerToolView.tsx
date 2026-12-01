@@ -5,8 +5,10 @@ import { ActivityRow } from './ActivityRow'
 import type { ActivityDetails, ActivityImage } from './ActivityRow'
 import { activityAppKeys, formatComputerActivity } from './activity-map'
 import type { ActivityState } from './activity-map'
+import { readToolTitle } from './tool-title'
 
-const argumentKeys = ['action', ...activityAppKeys, 'direction', 'scroll_x', 'scroll_y', 'value', 'targetValue', 'target_value', 'text']
+const argumentKeys = ['action', 'title', ...activityAppKeys, 'direction', 'scroll_x', 'scroll_y', 'value', 'targetValue', 'target_value', 'text']
+const toolActions: Record<string, string> = { codex_computer_js: 'js', codex_computer_status: 'status', codex_computer_stop: 'stop' }
 const stoppedCodes = new Set(['interrupted', 'call_aborted', 'worker_stopped', 'abort_err', 'codex_computer_use_stopped', 'sandbox_escalation_cancelled'])
 
 function record(value: unknown): Record<string, unknown> | undefined {
@@ -92,7 +94,7 @@ function computerMeta(value: unknown): Partial<CardMetaV1> | undefined {
   if (meta?.version !== 1 || meta.surface !== 'computer') return undefined
   const frame = record(meta.frameRef)
   return {
-    action: text(meta.action), app: text(meta.app), detail: text(meta.detail),
+    action: text(meta.action), app: text(meta.app), detail: text(meta.detail), title: text(meta.title),
     status: meta.status === 'completed' || meta.status === 'failed' || meta.status === 'cancelled' || meta.status === 'handoff' ? meta.status : undefined,
     frameRef: frame && text(frame.attachmentId) && (frame.mediaType === 'image/png' || frame.mediaType === 'image/jpeg' || frame.mediaType === 'image/webp')
       && dimensions(frame.width) && dimensions(frame.height) && dimensions(frame.bytes) ? frame as unknown as CardMetaV1['frameRef'] : undefined,
@@ -113,9 +115,12 @@ export function ComputerToolView({ phase, block, callId, toolName, useDisclosure
   const { args, details: input } = readArguments(block)
   const meta = phase === 'result' ? computerMeta(block.meta) : undefined
   const state = phase === 'result' ? resultState(block, meta?.status) : 'active'
-  const action = meta?.action ?? text(args.action) ?? ''
-  const summary = formatComputerActivity({ toolKey: action, state, args, locale, app: meta?.app, detail: meta?.detail })
-    ?? (state === 'cancelled' ? t?.('activity.stopped') ?? translateComputer(locale, 'activity.stopped') : action || toolName || callId)
+  const action = meta?.action ?? text(args.action) ?? toolActions[toolName] ?? ''
+  const title = readToolTitle(block)
+  const summary = title && state !== 'cancelled'
+    ? state === 'failed' ? translateComputer(locale, 'activity.titleFailed', { title }) : title
+    : formatComputerActivity({ toolKey: action, state, args, locale, app: meta?.app, detail: meta?.detail })
+      ?? (state === 'cancelled' ? t?.('activity.stopped') ?? translateComputer(locale, 'activity.stopped') : action || toolName || callId)
   const details = phase === 'result' ? { args: input, ...resultDetails(block, meta?.frameRef) } : { args: input }
 
   return <ActivityRow state={state} summary={summary} locale={locale} appearance={ui.appearance}

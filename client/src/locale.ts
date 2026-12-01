@@ -30,20 +30,63 @@ const actions = {
   typeWithApp: [['Typing text in {appName}', 'Typed text in {appName}'], ['正在 {appName} 中输入文本', '已在 {appName} 中输入文本']],
   typeWithDetail: [['Typing text “{detail}”', 'Typed text “{detail}”'], ['正在输入文本“{detail}”', '已输入文本“{detail}”']],
   typeWithDetailAndApp: [['Typing text “{detail}” in {appName}', 'Typed text “{detail}” in {appName}'], ['正在 {appName} 中输入文本“{detail}”', '已在 {appName} 中输入文本“{detail}”']],
+  paste: [['Pasting text', 'Pasted text'], ['正在粘贴文本', '已粘贴文本']],
+  pasteWithApp: [['Pasting text in {appName}', 'Pasted text in {appName}'], ['正在 {appName} 中粘贴文本', '已在 {appName} 中粘贴文本']],
   apps: [['List apps', 'List apps'], ['列出应用', '列出应用']],
   windows: [['Checking open windows', 'Checked open windows'], ['正在查看窗口列表', '已查看窗口列表']],
   launch: [['Opening', 'Opened'], ['正在打开应用', '已打开应用']],
   launchWithApp: [['Opening {appName}', 'Opened {appName}'], ['正在打开 {appName}', '已打开 {appName}']],
   activate: [['Switching window', 'Switched window'], ['正在切换窗口', '已切换窗口']],
   activateWithApp: [['Switching to {appName}', 'Switched to {appName}'], ['正在切换到 {appName}', '已切换到 {appName}']],
+  js: [['Using the computer', 'Used the computer'], ['正在操作电脑', '已操作电脑']],
+  jsWithApp: [['Using {appName}', 'Used {appName}'], ['正在操作 {appName}', '已操作 {appName}']],
   status: [['Checking computer use status', 'Checked computer use status'], ['正在检查电脑操控状态', '已检查电脑操控状态']],
   stop: [['Stopping computer use', 'Stopped computer use'], ['正在停止电脑操控', '已停止电脑操控']],
+} as const
+
+const failedActions = {
+  click: ['Failed to click', '点击失败'],
+  clickWithApp: ['Failed to click in {appName}', '在 {appName} 中点击失败'],
+  drag: ['Failed to drag', '拖动失败'],
+  dragWithApp: ['Failed to drag in {appName}', '在 {appName} 中拖动失败'],
+  look: ['Failed to read the screen', '查看失败'],
+  lookWithApp: ['Failed to read {appName}', '查看 {appName} 失败'],
+  accessibility: ['Accessibility action failed', '辅助功能操作失败'],
+  accessibilityWithApp: ['Accessibility action failed in {appName}', '在 {appName} 中执行辅助功能操作失败'],
+  key: ['Failed to press key', '按键失败'],
+  keyWithApp: ['Failed to press key in {appName}', '在 {appName} 中按键失败'],
+  scroll: ['Failed to scroll', '滚动失败'],
+  scrollWithApp: ['Failed to scroll in {appName}', '在 {appName} 中滚动失败'],
+  scrollWithDetail: ['Failed to scroll {detail}', '向{detail}滚动失败'],
+  scrollWithDetailAndApp: ['Failed to scroll {detail} in {appName}', '在 {appName} 中向{detail}滚动失败'],
+  set: ['Failed to set value', '设置值失败'],
+  setWithApp: ['Failed to set value in {appName}', '在 {appName} 中设置值失败'],
+  setWithDetail: ['Failed to set “{detail}”', '设置“{detail}”失败'],
+  setWithDetailAndApp: ['Failed to set “{detail}” in {appName}', '在 {appName} 中设置“{detail}”失败'],
+  type: ['Failed to type text', '输入文本失败'],
+  typeWithApp: ['Failed to type text in {appName}', '在 {appName} 中输入文本失败'],
+  typeWithDetail: ['Failed to type text “{detail}”', '输入文本“{detail}”失败'],
+  typeWithDetailAndApp: ['Failed to type text “{detail}” in {appName}', '在 {appName} 中输入文本“{detail}”失败'],
+  paste: ['Failed to paste text', '粘贴文本失败'],
+  pasteWithApp: ['Failed to paste text in {appName}', '在 {appName} 中粘贴文本失败'],
+  apps: ['Failed to list apps', '列出应用失败'],
+  windows: ['Failed to check open windows', '查看窗口列表失败'],
+  launch: ['Failed to open app', '打开应用失败'],
+  launchWithApp: ['Failed to open {appName}', '打开 {appName} 失败'],
+  activate: ['Failed to switch window', '切换窗口失败'],
+  activateWithApp: ['Failed to switch to {appName}', '切换到 {appName} 失败'],
+  js: ['Computer operation failed', '电脑操作失败'],
+  jsWithApp: ['Operation failed in {appName}', '操作 {appName} 失败'],
+  status: ['Failed to check computer use status', '检查电脑操控状态失败'],
+  stop: ['Failed to stop computer use', '停止电脑操控失败'],
 } as const
 
 const copy = {
   'shell.title': ['Codex Computer Use', 'Codex 电脑使用'],
   'shell.description': ['Unified computer and browser use for DeepSeek Harness.', '为 DeepSeek Harness 提供统一的电脑与浏览器使用体验。'],
   'activity.stopped': ['Stopped', '已停止'],
+  'activity.failed': ['Computer operation failed', '电脑操作失败'],
+  'activity.titleFailed': ['{title} (failed)', '{title}（失败）'],
   'activity.unknownApp': ['App', '应用'],
   'activity.up': ['up', '上'],
   'activity.down': ['down', '下'],
@@ -94,6 +137,7 @@ function buildDictionary(language: 0 | 1): Record<string, string> {
     dictionary[`activity.${action}.active`] = active
     dictionary[`activity.${action}.completed`] = completed
   }
+  for (const [action, templates] of Object.entries(failedActions)) dictionary[`activity.${action}.failed`] = templates[language]
   return dictionary
 }
 

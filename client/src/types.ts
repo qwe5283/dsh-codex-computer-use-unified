@@ -60,6 +60,7 @@ export interface CardMetaV1 {
   surface: 'computer' | 'browser'
   action: string
   app?: string
+  title?: string
   detail?: string
   status: 'completed' | 'failed' | 'cancelled' | 'handoff'
   handoff?: {

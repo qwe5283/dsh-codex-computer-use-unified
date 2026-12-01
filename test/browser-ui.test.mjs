@@ -25,7 +25,7 @@ const { outputFiles: [{ text: source }] } = await build({
 const bundle = { exports: {} }
 new Function('require', 'module', source)(createRequire(import.meta.url), bundle)
 const {
-  AgentCursor, AgentCursorMotion, applyLiveFeedBatch, browserCallKey, BrowserUseCard, browserResultSnapshot,
+  AgentCursor, AgentCursorMotion, applyLiveFeedBatch, browserCallKey, BrowserJsToolView, BrowserUseCard, browserResultSnapshot,
   createBrowserPanelStore, createLiveFeedStore, cursorMovement, CURSOR_SPRINGS, CURSOR_STEP,
   handoffCtaKey, initialLiveFeed, projectCursor, resolveBrowserCardState,
 } = bundle.exports
@@ -296,6 +296,33 @@ test('server markup keeps no-frame loading separate from summary and does not em
   assert.match(cursor, /data-testid="browser-agent-cursor-overlay"/)
   assert.match(cursor, /<img[^>]*width="23" height="24"/)
   assert.doesNotMatch(cursor, /ripple|click-circle/)
+})
+
+test('browser JS semantic title wins during preparing, start and replayed result', () => {
+  const render = props => {
+    const warn = console.error
+    console.error = (message, ...args) => { if (!message.startsWith('Warning: useLayoutEffect does nothing on the server')) warn(message, ...args) }
+    try {
+      return renderToStaticMarkup(h(BrowserJsToolView, {
+        block: {}, callId: 'title-call', toolName: 'codex_browser_js', sessionId: undefined,
+        useDisclosure: () => ({ expanded: false, toggle() {} }), loadImage: async () => '', ...props,
+      }))
+    } finally { console.error = warn }
+  }
+  for (const phase of ['preparing', 'start']) {
+    const html = render({ phase, block: { args: { text: key => key === 'title' ? 'Review release notes' : undefined } } })
+    assert.match(html, /Review release notes/)
+    assert.doesNotMatch(html, /Using the browser/)
+  }
+  const replay = render({ phase: 'result', block: { meta: { cxu: {
+    version: 1, surface: 'browser', action: 'js', status: 'completed', title: 'Review release notes',
+  } } } })
+  assert.match(replay, /Review release notes/)
+  assert.doesNotMatch(replay, /Used the browser/)
+  const fallback = render({ phase: 'result', block: { meta: { cxu: {
+    version: 1, surface: 'browser', action: 'js', status: 'completed',
+  } } } })
+  assert.match(fallback, /Used the browser/)
 })
 
 test('replay validates durable metadata and falls back to recorded content and tool errors', () => {

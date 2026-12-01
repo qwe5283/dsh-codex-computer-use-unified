@@ -121,7 +121,7 @@ export async function runActivityAssertions(
   }), v => near(v.width, 16) && near(v.height, 16) && v.mode === v.expected))
 
   await check('A-04', async () => {
-    const defaults = rows.filter(node => node.dataset.appearance === 'codex').map(node => {
+    const defaults = rows.filter(node => node.dataset.appearance === 'codex' && node.dataset.state !== 'failed').map(node => {
       const css = style(within(node, 'summary'))
       return { fixture: idOf(node), size: css.fontSize, rgba: color(css.color), ok: px(css.fontSize, 16) && sameColor(css.color, [143, 143, 143, 0.9]) }
     })
@@ -422,6 +422,23 @@ export async function runActivityAssertions(
       && v.inline && v.size[0] === 192 && v.size[1] === 96) && forbidden.length === 0
       && sections.every(v => v.blocks[0]?.includes('"action": "click"') && v.blocks[1] === 'Click completed.'),
     detail: { images, forbidden, sections } }
+  })
+
+  await check('A-16', () => {
+    const failed = ['failed-light', 'failed-dark', 'failed-host-light', 'failed-host-dark', 'semantic-title-failed-light', 'semantic-title-failed-zh'].map(id => {
+      const node = row(id), summary = within(node, 'summary'), icon = within(node, 'icon')
+      const dark = node.dataset.theme === 'dark', expected = dark ? [249, 112, 102, 1] : [180, 35, 24, 1]
+      const text = summary.textContent
+      const expectedText = id === 'semantic-title-failed-light' ? 'Review release notes (failed)'
+        : id === 'semantic-title-failed-zh' ? '整理发布说明（失败）' : 'Failed to click in Notepad'
+      return { id, text, summary: color(style(summary).color), icon: color(style(icon).color),
+        ok: text === expectedText && sameColor(style(summary).color, expected) && sameColor(style(icon).color, expected)
+          && !/Clicked|已点击|Set to|已设为/.test(text ?? '') }
+    })
+    const titles = ['readable-app-light', 'semantic-title-light'].map(id => ({ id, text: within(row(id), 'summary').textContent }))
+    const copy = formatComputerActivity({ toolKey: 'set_value', state: 'failed', locale: 'zh', args: { value: '示例' } })
+    return { ok: failed.every(item => item.ok) && titles[0].text === 'Clicked in Paint' && titles[1].text === 'Review release notes' && copy === '设置“示例”失败',
+      detail: { failed, titles, copy } }
   })
 
   return { passed: results.filter(result => result.ok).length, total: results.length, results }

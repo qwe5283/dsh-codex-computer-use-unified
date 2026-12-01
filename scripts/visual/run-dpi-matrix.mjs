@@ -403,8 +403,8 @@ async function main() {
   }
   console.log(JSON.stringify({ emulationOnly, runs, cleanup, failure }))
   const passes = (section, total) => section?.total === total && section.passed === total && section.geometry.every(panel => panel.ok)
-  if (failure || runs.length !== scales.length || runs.some(row => !passes(row.activity, 15) || !passes(row.browser, 22)
-    || row.browser.regressionTotal !== 6 || row.browser.regressionPassed !== 6 || !row.handoff?.every(panel => panel.ok))
+  if (failure || runs.length !== scales.length || runs.some(row => !passes(row.activity, 16) || !passes(row.browser, 22)
+    || row.browser.regressionTotal !== 7 || row.browser.regressionPassed !== 7 || !row.handoff?.every(panel => panel.ok))
     || cleanup.processTree.length || cleanup.chromeProfiles.length) process.exitCode = 1
 }
 

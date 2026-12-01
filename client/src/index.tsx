@@ -57,7 +57,7 @@ export function apply(ctx: ClientContext): void {
   }
 
   const slot = 'tool.call.toolview'
-  for (const key of ['codex_computer_read', 'codex_computer_action']) {
+  for (const key of ['codex_computer_read', 'codex_computer_action', 'codex_computer_js', 'codex_computer_status', 'codex_computer_stop']) {
     ctx.slots.inject(slot, () => ctx.slots.register({ name: slot, key, priority: -1, locale: namespace }, ComputerToolView))
   }
   for (const key of ['codex_browser_setup', 'codex_browser_status', 'codex_browser_stop']) {

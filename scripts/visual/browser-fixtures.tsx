@@ -63,13 +63,19 @@ export function BrowserFixtureMatrix() {
 export function mountBrowserProbes(container: HTMLElement) {
   const root = createRoot(container)
   let key = 0
-  function show(props: Partial<BrowserUseCardProps> | 'preparing' | 'computer' | 'activity' | null, { fresh = true, width = 480 } = {}) {
+  function show(props: Partial<BrowserUseCardProps> | 'preparing' | 'computer' | 'computer-title' | 'activity' | 'browser-title' | 'browser-title-result' | null, { fresh = true, width = 480 } = {}) {
     if (fresh) key++
     const frameRef = { attachmentId: 'qa-artwork', mediaType: 'image/png', bytes: 1000, width: 320, height: 180 }
     const view = props === null ? null : props === 'preparing' ? <BrowserJsToolView {...ordinaryToolProps} />
       : props === 'computer' ? <ComputerToolView {...ordinaryToolProps} phase="result" toolName="codex_computer_read"
         block={{ argsRaw: '{"action":"get_window_state"}', content: [{ type: 'image', attachment: frameRef }],
           meta: { cxu: { surface: 'computer', version: 1, action: 'get_window_state', status: 'completed', frameRef } } }} />
+      : props === 'computer-title' ? <ComputerToolView {...ordinaryToolProps} toolName="codex_computer_js"
+        block={{ args: { text: (key: string) => key === 'title' ? 'Review release notes' : undefined } }} />
+      : props === 'browser-title' ? <BrowserJsToolView {...ordinaryToolProps}
+        block={{ args: { text: (key: string) => key === 'title' ? 'Review release notes' : undefined } }} />
+      : props === 'browser-title-result' ? <BrowserJsToolView {...ordinaryToolProps} phase="result"
+        block={{ meta: { cxu: { version: 1, surface: 'browser', action: 'js', status: 'completed', title: 'Review release notes' } } }} />
       : props === 'activity' ? <ActivityRow {...activityProps({ state: 'active' })} />
       : <BrowserUseCard title="Fixture browser" state="active" {...props} />
     flushSync(() => root.render(<div className="fixture" key={key} style={{ width }}>{view}</div>))

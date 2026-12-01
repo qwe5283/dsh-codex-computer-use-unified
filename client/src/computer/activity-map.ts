@@ -16,9 +16,9 @@ const actionKeys = {
   click: 'click', drag: 'drag',
   get_app_state: 'look', get_state: 'look', get_window_state: 'look',
   perform_accessibility_action: 'accessibility', perform_secondary_action: 'accessibility',
-  press_key: 'key', scroll: 'scroll', set_value: 'set', type_text: 'type',
+  press_key: 'key', scroll: 'scroll', set_value: 'set', type_text: 'type', paste: 'paste',
   list_apps: 'apps', list_mac_apps: 'apps', list_windows: 'windows',
-  launch_app: 'launch', activate_window: 'activate', status: 'status', stop: 'stop',
+  launch_app: 'launch', activate_window: 'activate', js: 'js', status: 'status', stop: 'stop',
 } as const
 
 const displayKeys = ['displayName', 'display_name']
@@ -72,7 +72,7 @@ function textDetail(value: unknown): string {
 }
 
 export function formatComputerActivity({ toolKey, state, args = {}, locale = 'en', platform = 'windows', app, detail }: ComputerActivity): string | null {
-  if (!Object.hasOwn(actionKeys, toolKey)) return null
+  if (!Object.hasOwn(actionKeys, toolKey)) return state === 'failed' ? translateComputer(locale, 'activity.failed') : null
   if (state === 'cancelled') return translateComputer(locale, 'activity.stopped')
 
   const action = actionKeys[toolKey as keyof typeof actionKeys]
@@ -95,7 +95,7 @@ export function formatComputerActivity({ toolKey, state, args = {}, locale = 'en
     '',
   ]
   for (const suffix of suffixes) {
-    const key = `activity.${action}${suffix}.${state === 'active' ? 'active' : 'completed'}`
+    const key = `activity.${action}${suffix}.${state}`
     if (Object.hasOwn(messages[computerLocale(locale)], key)) {
       return translateComputer(locale, key, { appName, detail: actionDetail })
     }

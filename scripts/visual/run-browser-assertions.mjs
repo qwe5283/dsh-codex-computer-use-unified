@@ -35,4 +35,4 @@ try {
 }
 const compact = entries => entries.map(({ id, ok, detail }) => ({ id, ok, detail: !ok || ['B-05', 'B-07', 'B-17', 'B-22', '4.4-6'].includes(id) ? detail : undefined }))
 console.log(JSON.stringify(process.argv.includes('--summary') ? { ...report, results: compact(report.results), regressions: compact(report.regressions) } : report))
-if (report.total !== 22 || report.passed !== 22 || report.regressionTotal !== 6 || report.regressionPassed !== 6) process.exitCode = 1
+if (report.total !== 22 || report.passed !== 22 || report.regressionTotal !== 7 || report.regressionPassed !== 7) process.exitCode = 1

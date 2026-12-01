@@ -51,7 +51,7 @@ try {
         await page.evaluate(`${api}.finishAction(${action.id}, ${JSON.stringify(error)})`)
       }
       return report
-    }, 'A-01 through A-15', 20000)
+    }, 'A-01 through A-16', 20000)
     await load()
     await delay(250)
     await page.screenshot('p2-harness-activity.png', true)
@@ -65,4 +65,4 @@ const output = process.argv.includes('--summary')
     detail: !ok || ['A-09', 'A-11', 'A-12'].includes(id) ? detail : undefined })) }
   : report
 console.log(JSON.stringify(output))
-if (report.total !== 15 || report.passed !== report.total) process.exitCode = 1
+if (report.total !== 16 || report.passed !== report.total) process.exitCode = 1
