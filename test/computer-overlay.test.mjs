@@ -184,16 +184,16 @@ test('overlay 按完整语言推导中英与阿语和希伯来语方向，非法
   assert.equal(buildOverlayConfig({ accentColor: ' #F1A2B3\n' }).accentColor, '#f1a2b3');
 });
 
-test('有效 overlay 跟随 Host UI，显式覆盖优先，保留完整 locale 并按基础语言选择文案', () => {
+test('有效 overlay 默认保持 Codex 蓝，仅显式 accentColor 覆盖，保留完整 locale 并按基础语言选择文案', () => {
   const codex = resolveConfig();
   const host = resolveConfig({ appearance: 'host' });
   const uiState = { locale: 'ZH-cn', hostAccentColor: '#A1B2C3' };
   assert.deepEqual(resolveEffectiveOverlay(codex, uiState), { enabled: true, ...buildOverlayConfig() });
-  assert.deepEqual(resolveEffectiveOverlay(host, uiState), { enabled: true, ...buildOverlayConfig({ accentColor: '#a1b2c3' }) });
+  assert.deepEqual(resolveEffectiveOverlay(host, uiState), { enabled: true, ...buildOverlayConfig() });
   assert.deepEqual(resolveEffectiveOverlay(host, { locale: 'ar-sa', hostAccentColor: '#bad\n' }), {
     enabled: true, ...buildOverlayConfig({ locale: 'ar-SA', direction: 'rtl' }),
   });
-  for (const hostAccentColor of [null, ' #aabbcc', '#aabbcc\n', '#aabbccdd']) {
+  for (const hostAccentColor of [null, '#aabbcc', ' #aabbcc', '#aabbcc\n', '#aabbccdd']) {
     assert.equal(resolveEffectiveOverlay(host, { hostAccentColor }).accentColor, '#339cff');
   }
   const fallback = Intl.DateTimeFormat().resolvedOptions().locale || 'zh-CN';
@@ -229,8 +229,10 @@ test('私有 CODEX_HOME 指纹取有效的开关、强调色、完整 locale 和
   const config = resolveConfig({ appearance: 'host' });
   const initial = resolveEffectiveOverlay(config, { locale: 'en-US', hostAccentColor: '#a1b2c3' });
   const home = overlay => computerHomeFor('plugin-data', overlay);
+  assert.equal(initial.accentColor, '#339cff');
   assert.equal(home(initial), home(resolveEffectiveOverlay(config, { locale: 'en-us', hostAccentColor: '#A1B2C3', colorScheme: 'dark' })));
-  for (const override of [{ enabled: false }, { accentColor: '#339cff' }, { locale: 'en-GB' }, { direction: 'rtl' }]) {
+  assert.equal(home(initial), home(resolveEffectiveOverlay(config, { locale: 'en-US', hostAccentColor: '#ff0000' })));
+  for (const override of [{ enabled: false }, { accentColor: '#ff0000' }, { locale: 'en-GB' }, { direction: 'rtl' }]) {
     assert.notEqual(home(initial), home({ ...initial, ...override }));
   }
 });

@@ -17,7 +17,7 @@
   - **电脑操控活动行（ActivityRow）**：紧凑单行展示操作摘要、动画图标与可展开参数/结果/截图详情，运行态标题按 `title` 流式更新，失败态单独标注，支持 `codex` / `host` 双外观与亮暗主题。
   - **浏览器操控卡片（BrowserUseCard）**：执行期间实时推送页面预览帧、代理光标平滑移动、登录/验证码/OTP 人工接管态（`handoff`）、完成后自适应摘要卡（54×36 缩略图）以及右侧栏实时预览面板。
   - **统一审批与设置**：全部应用授权、站点授权、外部浏览器访问授权与 `confirm: true` 敏感操作确认统一复用 DSH 原生审批卡片（带风险提示、防合成点击守卫及按 profile 持久化的「始终允许」/即时撤销），并提供 **设置 → 电脑操控 / 浏览器操控** 双面板。
-- **原生桌面状态条中文化**：通过插件数据目录内的私有 `CODEX_HOME` 写入 `computer-use/config.json`，使原生蓝色状态条跟随 DSH 语言与主题强调色，**运行时不读写用户的 `~/.codex`**。
+- **原生桌面状态条中文化**：通过插件数据目录内的私有 `CODEX_HOME` 写入 `computer-use/config.json`，使原生蓝色状态条跟随 DSH 语言（强调色默认保持 Codex 蓝 `#339cff`，仅显式配置时覆盖），**运行时不读写用户的 `~/.codex`**。
 
 ---
 
@@ -102,7 +102,7 @@ dsh plugin --profile desktop remove dsh-codex-computer-use-unified
 
 ## 安全模型与权限边界
 
-1. **授权独立于完全权限（D20）**：应用授权、外部浏览器访问授权与站点授权不再因为会话处于 `danger-full-access` 且审批策略为 `never` 而自动放行——与原生 Codex 和官方 `dsh-cua` 一致。免询问只有两条途径：已有会话级/持久授权（授权卡上的「始终允许」），或显式配置 `autoApprove.{ apps, browserAccess, sites }: true`。
+1. **授权自动放行仅限完全权限（D22）**：会话处于 `danger-full-access` 且审批策略为 `never` 时，应用授权、外部浏览器访问授权与站点授权自动放行（回归 v1.0 体验）；其他权限模式下仍需人工授权，也可显式配置 `autoApprove.{ apps, browserAccess, sites }: true`，或在授权卡上点击「始终允许」。
 2. **敏感应用硬拦截**：内置敏感应用规则表（Windows 锁屏/登录界面、UAC 与凭据对话框、Windows 安全中心、任务管理器、密码管理器、认证器）在 Host 侧同步 `ctx.tools.guard()` 与 worker 受控 facade 两层硬拒绝，`confirm: true` 与 `autoApprove` 均不能绕过。
 3. **敏感操作强制人工确认**：凡设置 `confirm: true`（付款、删除、提交、账号/安全变更、对外发送等），在包括「完全权限」在内的**所有权限模式下**都强制弹出原生确认卡且不提供「始终允许」，并在捕获期拦截非可信（`isTrusted: false`）合成点击。
 4. **凭据与验证码 fail-closed**：遇到登录认证、验证码、一次性口令（OTP）或含表单输入字段的原生 elicitation，一律拒绝自动代填并切换为人工接管（`handoff`）。
@@ -128,7 +128,7 @@ dsh plugin --profile desktop remove dsh-codex-computer-use-unified
 | `computer.legacyTools` | `false` | 是否额外注册旧离散工具 `codex_computer_read` / `codex_computer_action` |
 | `computer.warmHelper` | `false` | 预留的 helper 暖连接保活开关（由 `P9-04` 生命周期回归决定启用策略） |
 | `computer.overlay.enabled` | `true` | 是否写入插件私有 `CODEX_HOME` 的原生状态条配置 |
-| `computer.overlay.accentColor` | `null` | 状态条强调色（`#rrggbb`）；`null` 时随主题派生 |
+| `computer.overlay.accentColor` | `null` | 状态条强调色（`#rrggbb`）；`null` 时始终使用 Codex 蓝 `#339cff`（不跟随宿主主题色） |
 | `computer.overlay.locale` | `null` | 状态条语言（如 `zh-CN` / `en-US`）；`null` 时跟随 DSH |
 | `browser.timeoutMs` | `60000` | 浏览器工具单次执行超时（`1000–300000` ms） |
 | `browser.approvalTimeoutMs` | `120000` | 浏览器侧审批等待上限（`1–600000` ms） |

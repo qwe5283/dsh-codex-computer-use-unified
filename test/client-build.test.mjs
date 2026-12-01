@@ -185,6 +185,10 @@ test('build emits a valid external-React DSH client module with only original sp
     assert.ok(source.includes(`"${key}"`), `Missing Client registration: ${key}`)
   }
   assert.match(source, /\.cxu-root/)
+  const hostBlock = /\.cxu-root\[data-appearance="host"\]\s*\{([^}]*)\}/.exec(source)
+  assert.ok(hostBlock, 'Missing host appearance token block')
+  assert.doesNotMatch(hostBlock[1], /--cxu-accent/, 'D22: host appearance must keep the plugin blue')
+  assert.match(source, /--cxu-accent:\s*#0285ff/)
   assert.match(source, /@keyframes cxu-computer-hold/)
   assert.doesNotMatch(source, /react\.production|react\.development|__SECRET_INTERNALS|--dsw-[\w-]+\s*:/)
   assert.doesNotMatch(source, /tool\.call\.images|ComputerUseCard|click-circle|ripple/)

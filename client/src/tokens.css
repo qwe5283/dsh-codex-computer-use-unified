@@ -60,6 +60,5 @@
   --cxu-surface-elevated-secondary: var(--dsw-alias-bg-layer-2, #f9f9f9);
   --cxu-border: var(--dsw-alias-border-l1, #0d0d0d1a);
   --cxu-handoff-mask: var(--dsw-alias-bg-mask-1, #00000033);
-  --cxu-accent: var(--dsw-alias-border-selected, #0285ff);
   --cxu-default-chat-size: var(--dsh-content-font-size, 16px);
 }

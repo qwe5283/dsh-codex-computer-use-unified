@@ -504,7 +504,7 @@ test('P6 timed-out browser turn hook closes the pipe and leaves no adapter direc
 test('P6 computer session and overlay fingerprint switches close the old worker before the next fork', { timeout }, () => withPlugin(async f => {
   const previous = await f.read('get_window_state', { window_id: 7, include_screenshot: false });
   const pa = f.child('computer').pid;
-  const home = await assertOverlay(f, pa, 'zh-CN', '#123abc');
+  const home = await assertOverlay(f, pa, 'zh-CN', '#339cff');
   await f.js('1');
   let mustExit = pa;
   f.forkChecks.push(surface => { if (surface === 'computer' && mustExit) assertDead(mustExit); });
@@ -514,7 +514,7 @@ test('P6 computer session and overlay fingerprint switches close the old worker 
   const pb = f.child('computer').pid;
   assert.notEqual(pb, pa);
   await assertComputerClean(f, pa);
-  assert.equal(await assertOverlay(f, pb, 'zh-CN', '#123abc'), home);
+  assert.equal(await assertOverlay(f, pb, 'zh-CN', '#339cff'), home);
   assert.ok(!(await journal(f.root, pb)).some(entry => entry.event === 'unexpected-input'));
   assert.equal(f.computerPool.getStatus().owner, B);
   mustExit = pb;
@@ -523,7 +523,7 @@ test('P6 computer session and overlay fingerprint switches close the old worker 
   const pc = f.child('computer').pid;
   assert.notEqual(pc, pb);
   await assertComputerClean(f, pb);
-  assert.notEqual(await assertOverlay(f, pc, 'en-US', '#ac43fa'), home);
+  assert.notEqual(await assertOverlay(f, pc, 'en-US', '#339cff'), home);
   assert.notEqual(next.observation_id, previous.observation_id);
   await assertPipeApproved(f.broker(), A);
 }));
@@ -660,7 +660,7 @@ test('P6 native workers clean up after readonly status/list_windows and empty-ba
     const codexHome = join(f.pluginDataDir, homes[0]);
     assert.equal(isForbiddenCodexHome(codexHome), false);
     const overlay = JSON.parse(await readFile(join(codexHome, 'computer-use', 'config.json'), 'utf8'));
-    assert.deepEqual({ locale: overlay.locale, accentColor: overlay.accentColor }, { locale: 'zh-CN', accentColor: '#123abc' });
+    assert.deepEqual({ locale: overlay.locale, accentColor: overlay.accentColor }, { locale: 'zh-CN', accentColor: '#339cff' });
     const cliHintKey = Object.keys(process.env).find(key => key.toLowerCase() === 'codex_cli_path');
     const status = await f.computerPool.call(A, 'status', {}, {
       turnId: 'turn-1', callId: 'native-status', config: buildComputerWireConfig(f.config, {

@@ -253,20 +253,24 @@ test('all UI routes check authentication before method, body, state changes or d
   assertStatus(await call(ASSET_PATH, { method: 'POST' }), 405);
 });
 
-test('POST UI state merges validated fields and updates effective overlay for subsequent GET config', async t => {
+test('POST UI state merges validated fields while the effective overlay keeps the default Codex blue', async t => {
   const { call, post, uiState } = await httpFixture(t, { config: { appearance: 'host' } });
   const ar = await post({ locale: 'ar-sa', colorScheme: 'dark', hostAccentColor: '#A9B8C7', unknown: true });
   assertStatus(ar, 200);
-  assert.deepEqual(ar.json(), { overlay: { enabled: true, accentColor: '#a9b8c7', locale: 'ar-SA', direction: 'rtl' } });
+  assert.deepEqual(ar.json(), { overlay: { enabled: true, accentColor: '#339cff', locale: 'ar-SA', direction: 'rtl' } });
   assert.deepEqual(uiState.get(), { locale: 'ar-SA', colorScheme: 'dark', hostAccentColor: '#a9b8c7' });
   const en = await post({ locale: 'en-US' });
-  assert.deepEqual(en.json().overlay, { enabled: true, accentColor: '#a9b8c7', locale: 'en-US', direction: 'ltr' });
+  assert.deepEqual(en.json().overlay, { enabled: true, accentColor: '#339cff', locale: 'en-US', direction: 'ltr' });
   const clear = await post({ hostAccentColor: null });
-  assert.deepEqual(clear.json().overlay, { ...en.json().overlay, accentColor: '#339cff' });
+  assert.deepEqual(clear.json().overlay, en.json().overlay);
   const after = await call(CONFIG_PATH);
   assertStatus(after, 200);
   assert.equal(after.json().appearance, 'host');
   assert.deepEqual(after.json().overlay, clear.json().overlay);
+  const explicit = await httpFixture(t, { config: { appearance: 'host', computer: { overlay: { accentColor: '#ab12cd' } } } });
+  const overridden = await explicit.post({ locale: 'en-US', hostAccentColor: '#A9B8C7' });
+  assertStatus(overridden, 200);
+  assert.deepEqual(overridden.json().overlay, { enabled: true, accentColor: '#ab12cd', locale: 'en-US', direction: 'ltr' });
 });
 
 test('POST UI state rejects invalid JSON, invalid fields and oversized streams without partial updates', async t => {

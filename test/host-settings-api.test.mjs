@@ -89,7 +89,7 @@ test('settings snapshots project probe, effective overlay, diagnostics and grant
   const browser = await f.send('browser', 'GET');
   assert.equal(computer.status, 200);
   assert.deepEqual(computer.body.config, { appearance: 'host', useLocalCodexAssets: false, allowedAppsFilter: ['Notes.exe'],
-    overlay: { enabled: true, accentColor: null, effectiveAccentColor: '#b98ac1', locale: null, effectiveLocale: 'ar', direction: 'rtl' } });
+    overlay: { enabled: true, accentColor: null, effectiveAccentColor: '#339cff', locale: null, effectiveLocale: 'ar', direction: 'rtl' } });
   assert.equal(computer.body.version, 1);
   assert.equal(computer.body.configWritable, false);
   assert.deepEqual(computer.body.permissions, { platform: 'win32', captureAvailable: true, sessionLocked: false, elevated: false, checkedAt: 42, error: null });

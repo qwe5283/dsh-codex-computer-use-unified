@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "Codex 电脑与浏览器操控",
-    "description": "在 Windows 上复用本机已安装的 Codex 运行时，为 DeepSeek Harness 提供电脑操控与外部浏览器操控：内置 codex-computer-use / codex-browser-use 渐进式 Skill，电脑侧与浏览器侧持久 JS REPL 工具（codex_computer_js/_status/_stop、codex_browser_js/_status/_setup/_stop），默认按 Skill 动态解锁、可配置为常驻；含对话流活动行、实时浏览器预览卡片、右侧栏预览与「设置 → 电脑操控 / 浏览器操控」。应用、浏览器与站点授权独立于完全权限，「始终允许」按 profile 持久保存，敏感应用由安全策略硬拦截，confirm=true 始终要求当次人工确认；停用插件会立即停止工作进程并移除工具。这是社区插件，非 OpenAI 或 DeepSeek 官方产品。",
+    "description": "在 Windows 上复用本机已安装的 Codex 运行时，为 DeepSeek Harness 提供电脑操控与外部浏览器操控：内置 codex-computer-use / codex-browser-use 渐进式 Skill，电脑侧与浏览器侧持久 JS REPL 工具（codex_computer_js/_status/_stop、codex_browser_js/_status/_setup/_stop），默认按 Skill 动态解锁、可配置为常驻；含对话流活动行、实时浏览器预览卡片、右侧栏预览与「设置 → 电脑操控 / 浏览器操控」。应用、浏览器与站点授权在「完全权限 + approval=never」下自动放行（敏感应用仍硬拦截），「始终允许」按 profile 持久保存，confirm=true 始终要求当次人工确认；停用插件会立即停止工作进程并移除工具。这是社区插件，非 OpenAI 或 DeepSeek 官方产品。",
     "detail": "docs/DETAIL.zh.md"
   },
   "settings": {

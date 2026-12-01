@@ -305,8 +305,9 @@ dsh-codex-computer-use-unified/
 | D19 | Skill / Toolset 对齐与架构定案（2026-12-01，解决 `Q3`） | ① 原生 `cua_repl` 实为单进程多 service，本插件主动保留双独立 worker 进程隔离（修订 F5）并抽取共享 `NodeReplHost` + `ReplEvaluator`；② 通过子插件 `ctx.plugin({ inject: ['skills'] })` 注册原创内置 Skill `codex-computer-use` / `codex-browser-use`；③ 电脑主工具集升级为 `codex_computer_js`（前置 `title`、受控 `cua` facade）+ `codex_computer_status` + `codex_computer_stop`，旧 `codex_computer_read`/`_action` 经 `computer.legacyTools` 默认关闭（`false`）但永久保留历史 toolview 与冲突检测；④ 默认 `toolActivation: 'skill'`（复刻 `dsh-tool-office` `when` 动态解锁，缺 `skills`/`skill` 工具时自动降级为直接可用），全工具补齐结构化 `output.schema` | §1 F5、§4、P9-01/02 |
 | D20 | 审批边界与安全管线对齐（修订 D12，2026-12-01，解决 `Q4`） | 对齐原生 Codex 与 DSH 官方 `dsh-cua`：移除 `app-consent.mjs` 与 `elicitation.mjs` 中 `danger-full-access + approval=never` 的自动免审放行；应用、浏览器访问与站点授权严格依赖会话/持久授权或显式配置 `autoApprove.{apps,browserAccess,sites}: true`；新增敏感应用拦截表（密码管理器、UAC/安全中心、锁屏等）并通过 `ctx.tools.guard()` + worker 受控 facade 双层硬拒绝 | §4、P9-03 |
 | D21 | 电脑侧 REPL 方案定案与安全边界（基于 `P9-S1` 实证，2026-12-01） | 采纳**方案 A（原生 `@oai/cua/tinyskyAlt` + `@oai/sky/service` 于独立 computer worker 内）+ Host 受控 facade + 加固 VM/JSON 桥**（VM 内创建包装函数/Promise、JSON 字符串跨界、`codeGeneration: { strings: false, wasm: false }`、拒绝动态 `import()`，杜绝构造器逃逸）；按 `service_info`/`setup.methods` 动态协商 Window2 vs Window3 能力（实机当前为 Window2 fallback，不得硬假设 Window3 `paste`/`disable_diff`）；`@oai/sky/service` 无公开 `close()`，最终清理由 worker 正常退出触发（已实证零残留） | P9-02、P9-04、§4 |
+| D22 | 完全权限免审恢复与默认蓝色保留（用户实机验收拍板，修订 D20，2026-12-01） | ① 在 `danger-full-access + approval=never` 下恢复应用授权、浏览器访问与站点授权自动放行（回归 `b5c054c` 体验）；仍保留敏感应用硬拦截表（先于放行）、OTP/表单 fail-closed 与 `confirm:true` 永远询问；② `computer.overlay.accentColor` 未显式配置时**始终默认保留 Codex 经典蓝 `#339cff`**，DOM `--cxu-accent` 在 `appearance: host` 下亦保留 `#0285ff`，不再跟随 DSH 灰色的 `--dsw-alias-border-selected`（`#adb2b8`） | P9-03、P2-06、§4、§8 |
 
-新决策先追加到 [TRACKER.md](TRACKER.md) 的决策日志（D22 起编号），影响规格时再同步修改本文件对应章节。
+新决策先追加到 [TRACKER.md](TRACKER.md) 的决策日志（D23 起编号），影响规格时再同步修改本文件对应章节。
 
 ---
 

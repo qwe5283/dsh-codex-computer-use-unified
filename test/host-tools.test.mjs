@@ -402,7 +402,7 @@ test('status tools are read-only and worker configuration is namespaced and priv
   assert.equal(browserCall.options.grantAccess, true);
 });
 
-test('computer calls use the synced UI overlay and rotate the worker fingerprint on locale or host accent changes', async t => {
+test('computer calls keep the default Codex blue across host accent changes and rotate the worker fingerprint on locale changes', async t => {
   const { tools, computerPool, runtime } = await fixture(t, { appearance: 'host', computer: { legacyTools: true } });
   const exec = makeExec();
   const call = async () => {
@@ -413,18 +413,16 @@ test('computer calls use the synced UI overlay and rotate the worker fingerprint
   };
   runtime.uiState.update({ locale: 'en-US', hostAccentColor: '#F1A2B3' });
   const first = await call();
-  assert.deepEqual(first.overlay, { locale: 'en-US', direction: 'ltr', accentColor: '#f1a2b3',
+  assert.deepEqual(first.overlay, { locale: 'en-US', direction: 'ltr', accentColor: '#339cff',
     strings: { usingComputer: 'Codex is using your computer', escToCancel: 'Esc to cancel' } });
   runtime.uiState.update({ colorScheme: 'dark' });
+  assert.deepEqual(await call(), first);
+  runtime.uiState.update({ hostAccentColor: '#A1B2C3' });
   assert.deepEqual(await call(), first);
   runtime.uiState.update({ locale: 'ar-SA' });
   const second = await call();
   assert.notEqual(first.fingerprint, second.fingerprint);
   assert.deepEqual(second.overlay, { ...first.overlay, locale: 'ar-SA', direction: 'rtl' });
-  runtime.uiState.update({ hostAccentColor: '#A1B2C3' });
-  const third = await call();
-  assert.notEqual(second.fingerprint, third.fingerprint);
-  assert.deepEqual(third.overlay, { ...second.overlay, accentColor: '#a1b2c3' });
 });
 
 test('Host activation applies explicit overlay settings and skips writing disabled native configs', async t => {

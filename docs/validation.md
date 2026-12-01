@@ -400,3 +400,11 @@ Windows 安装版 DSH `0.2.2-rc.5` 通过 `dsh --profile web --patch <临时启�
   - `node bin/cli.mjs doctor`：exit `0`（`browser.ok=true`、`computer.ok=true`、`sky 0.7.26`、`cua 0.2.8`、`window_count=9`、零残留）。
   - `npm pack --pack-destination .tmp` 产出 `.tmp/dsh-codex-computer-use-unified-0.1.0.tgz`（**65 文件 / 207.0 kB**，解包 **663.0 kB**，SHA-1 `9ea3da502f58cf0e9fac55a8cef594e02a6eb11a`）；`tar -tzf` 核实包含 `package/lib/client.js`（136.1 kB）与全部 7 份 `package/skills/**` 文档，**零** `.research/`、`golden/`、`spikes/`、`test/`、`docs/research/`。
 - **留待用户 Desktop 终验（`U4/U5`）**：在卸载 `desktop` profile 下旧包 `dsh-codex-browser-use` / `dsh-codex-computer-use` 后安装新 `.tgz`，由用户实机验收 Skill 按需加载、`codex_computer_js` 画图同剧本对话流、原生蓝色顶栏在 `warmHelper: true` 下的视觉消失、以及真实外部浏览器扩展多步任务与人工接管（若本机 Codex 未来升级为真 Window3 helper，再复核 Window3 `paste`/`disable_diff` 矩阵）。
+
+## P9-hotfix（D22：恢复完全权限免审、默认蓝色保留与 Skill 文档修正）
+
+**通过（2026-12-01）。** 基于用户 Desktop 实机画图验收反馈完成定向修复：
+- **完全权限免审恢复**：[src/computer/app-consent.mjs](../src/computer/app-consent.mjs) 与 [src/browser/elicitation.mjs](../src/browser/elicitation.mjs) 恢复 `danger-full-access + approval=never` 下常规应用、浏览器访问与站点自动放行；敏感应用硬拦截表、OTP/表单 fail-closed 与 `confirm:true` 永远询问全部保持不变。
+- **默认蓝色保留**：定位 `appearance: host` 读取 DSH 灰色变量 `--dsw-alias-border-selected: #adb2b8` 导致原生顶栏和光标光晕变灰的问题；[src/computer/overlay-config.mjs](../src/computer/overlay-config.mjs) 默认 `accentColor` 固定保留 `#339cff`（仅显式 `computer.overlay.accentColor` 覆盖），[client/src/tokens.css](../client/src/tokens.css) 在 `appearance: host` 下保持 `--cxu-accent: #0285ff`。
+- **Skill 文档修正**：修正 [skills/codex-computer-use/docs/guidance.md](../skills/codex-computer-use/docs/guidance.md)（`state.apps[].windows`、`getAXState({ emit: false })`）与 [skills/codex-computer-use/docs/api.md](../skills/codex-computer-use/docs/api.md)（补齐 `cua.launchApp`），同步 `README.md`/`docs/MIGRATION.md`/`locale/{zh,en}.json`。
+- **验证**：`npm run build:client && npm run build:harness && npm run check` exit `0`；`npm test` **399/399 通过**；`node scripts/visual/run-dpi-matrix.mjs` 3 档 DPI（100%/125%/150%，A 16/16 + B 22/22 + §4.4 7/7）全绿零残留；重打 `.tmp/dsh-codex-computer-use-unified-0.1.0.tgz`。

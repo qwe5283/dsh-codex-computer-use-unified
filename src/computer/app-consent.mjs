@@ -45,6 +45,11 @@ export function createAppApprover(ctx, config = {}, { permissionStore = createPe
     checkAbort();
     if (scope === 'always' || scope === 'session') return true;
     if (config.autoApprove?.apps === true || config.autoApproveApps === true) return true;
+    // D22: danger-full-access + approval=never auto-allows ordinary apps; sensitive apps were rejected above.
+    if (ctx?.sandboxPolicy?.resolve?.({ session })?.mode === 'danger-full-access') {
+      const approval = ctx?.get?.('approval');
+      if ((approval?.overrideOf?.(session) ?? approval?.config?.policy ?? 'ask') === 'never') return true;
+    }
 
     const name = typeof displayName === 'string' && displayName.trim() && !displayName.includes('\0') ? displayName : app;
     const allow = '允许本次会话';

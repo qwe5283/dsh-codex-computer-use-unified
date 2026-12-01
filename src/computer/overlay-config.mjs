@@ -124,10 +124,10 @@ export function resolveEffectiveOverlay(config, uiState = {}) {
   const { enabled, locale, accentColor, direction } = config.computer.overlay;
   const language = locale ?? canonicalOverlayLocale(uiState.locale)
     ?? (Intl.DateTimeFormat().resolvedOptions().locale || 'zh-CN');
-  const hostAccent = config.appearance === 'host' ? normalizeOverlayAccent(uiState.hostAccentColor) : undefined;
+  // D22: keep the Codex blue unless computer.overlay.accentColor is set explicitly.
   return {
     enabled: enabled === true,
-    ...buildOverlayConfig({ locale: language, accentColor: accentColor ?? hostAccent, direction }),
+    ...buildOverlayConfig({ locale: language, accentColor, direction }),
   };
 }
 

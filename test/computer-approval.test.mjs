@@ -98,7 +98,7 @@ test('缺少审批入口或会话时报错，应用授权失败关闭', async ()
   await assert.rejects(automatic(exec('a'), { ...app, app: 'computer-audio' }), { code: ERROR_CODES.INVALID_ARGUMENT });
 });
 
-test('完全权限的 never 仍需人工授权，新旧自动批准键只放行常规应用许可', async () => {
+test('完全权限的 never 自动放行常规应用，敏感应用硬拦截且其他模式仍需人工授权', async () => {
   let mode = 'danger-full-access';
   let policy = 'never';
   let requests = 0;
@@ -108,13 +108,20 @@ test('完全权限的 never 仍需人工授权，新旧自动批准键只放行�
       : { ask: async ({ questions: [prompt] }) => { requests++; return response(prompt.id, ['拒绝']); } },
   };
   const approve = createAppApprover(ctx);
-  assert.equal(await approve(exec('a'), app), false);
-  assert.equal(requests, 1);
+  assert.equal(await approve(exec('a'), app), true);
+  assert.equal(requests, 0);
+  for (const sensitive of ['1Password.exe', 'LockApp.exe', 'consent.exe']) {
+    await assert.rejects(approve(exec('a'), { app: sensitive, displayName: sensitive }), { code: ERROR_CODES.INVALID_ARGUMENT });
+  }
+  assert.equal(requests, 0);
   policy = 'ask';
   assert.equal(await approve(exec('a'), app), false);
-  mode = 'read-only';
+  mode = 'workspace-write';
   policy = 'never';
   assert.equal(await approve(exec('a'), app), false);
+  mode = 'read-only';
+  assert.equal(await approve(exec('a'), app), false);
+  assert.equal(requests, 3);
   for (const config of [{ autoApproveApps: true }, { autoApprove: { apps: true } }]) {
     assert.equal(await createAppApprover(ctx, config)(exec('a'), app), true);
   }

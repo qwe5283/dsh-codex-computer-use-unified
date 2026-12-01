@@ -21,8 +21,9 @@
 
 常用入口：
 
-- `await cua.getState()`：获取应用、窗口和初始 UI 状态。
+- `await cua.getState()`：获取应用、窗口和初始 UI 状态（结构为 `{ apps, browsers }`，窗口在 `apps[].windows` 内）。
 - `await cua.getApp({ windowId })`：绑定清单中已有窗口，返回受控 `app`。
+- `await cua.launchApp('mspaint.exe')`：受控启动应用；返回启动后的窗口清单，敏感应用仍被硬拦截。
 - `cua.listApps()` / `cua.listWindows()`：运行时文档明确提供时用于补充清单；仍在 JS 中过滤输出。
 
 沙箱只开放受控接口。不要尝试取得原始 `sky`、原始电脑客户端、任意 RPC、原生管道或进程环境；这些不是模型 API。
@@ -31,7 +32,7 @@
 
 观察：
 
-- `await app.getAXState(options?)`：读取无障碍状态，默认尽可能返回增量 diff。
+- `await app.getAXState(options?)`：读取无障碍状态，默认尽可能返回增量 diff；在 JS 内过滤 AX 树时传 `{ emit: false }` 可避免整树输出刷屏。
 - `await app.getScreenshot()`：获取视觉状态。
 - `await app.getAXStateAndScreenshot(options?)`：确实同时需要两类信息时使用。
 - `disableDiffing: true`：仅在当前 diff 不足以定位问题、确需完整状态时传入。

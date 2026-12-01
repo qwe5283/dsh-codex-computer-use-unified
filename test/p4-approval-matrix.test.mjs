@@ -70,7 +70,8 @@ function checkCard(question, id, icon, persistent) {
 }
 
 for (const mode of ['workspace-write', 'danger-full-access']) {
-  for (const policy of ['ask', 'never']) {
+  // danger-full-access + never auto-approves ordinary consent (D22) and has a dedicated test below.
+  for (const policy of mode === 'danger-full-access' ? ['ask'] : ['ask', 'never']) {
     test(`P4 approval matrix: ${mode}, ${policy}`, async t => {
       const f = await fixture(t, mode, policy);
       const runtime = f.load();
@@ -141,3 +142,48 @@ for (const mode of ['workspace-write', 'danger-full-access']) {
     });
   }
 }
+
+test('P4 approval matrix: danger-full-access + never auto-approves ordinary consent and keeps hard blocks', async t => {
+  const f = await fixture(t, 'danger-full-access', 'never');
+  const runtime = f.load();
+  const exec = run('one');
+  const { approveApp, handleElicitation, approveBrowserAccess, permissionStore } = runtime;
+  assert.equal(approveApp.store, permissionStore);
+
+  for (const surface of ['computer', 'browser']) {
+    const start = f.execution.length;
+    await authorizeToolCall(f.ctx, exec, { surface, action: 'apply', confirm: true, reason: 'Confirm this operation' });
+    checkCard(f.prompts.at(-1), 'cxu-confirm', SUBJECT_ICONS.confirm, false);
+    assert.equal(f.prompts.at(-1).intent.display.approve.en, 'Confirm action');
+    assert.deepEqual(f.execution.slice(start), [f.prompts.at(-1).id]);
+  }
+  const confirmations = f.prompts.length;
+  for (const request of unsupported) assert.deepEqual(await handleElicitation(exec, request), {
+    action: 'cancel', meta: { 'openai/client_unsupported': true },
+  });
+  assert.equal(f.prompts.length, confirmations);
+
+  assert.equal(await approveApp(exec, app), true);
+  assert.deepEqual(await handleElicitation(exec, site), { action: 'accept' });
+  assert.deepEqual(await approveBrowserAccess(exec, browserIdentity('one')), { allowed: true, scope: 'policy' });
+  assert.equal(f.prompts.length, confirmations);
+  for (const sensitive of [{ app: '1Password.exe', displayName: '1Password' }, { app: 'LockApp.exe', displayName: 'Lock screen' }]) {
+    await assert.rejects(approveApp(exec, sensitive), { code: 'INVALID_ARGUMENT' });
+  }
+  assert.equal(f.prompts.length, confirmations);
+
+  assert.deepEqual(await handleElicitation(exec, highRisk), { action: 'accept', meta: { approvals_reviewer: 'user' } });
+  checkCard(f.prompts.at(-1), 'cxu-browser-confirm', SUBJECT_ICONS.confirm, false);
+  assert.equal(f.prompts.length, confirmations + 1);
+
+  const grants = await permissionStore.snapshot();
+  assert.equal(grants.apps.length + grants.sites.length, 0);
+  assert.equal(grants.browserAccess.always, false);
+
+  const reload = f.load();
+  const other = run('two');
+  assert.equal(await reload.approveApp(other, { ...app, app: 'case.EXE' }), true);
+  assert.deepEqual(await reload.handleElicitation(other, site), { action: 'accept' });
+  assert.deepEqual(await reload.approveBrowserAccess(other, browserIdentity('two')), { allowed: true, scope: 'policy' });
+  assert.equal(f.prompts.length, confirmations + 1);
+});

@@ -121,7 +121,7 @@ test('browser_auth, email OTP and form schemas return unsupported without asking
   assert.equal(ask.mock.callCount(), 0);
 });
 
-test('full access with approval=never still asks for browser access and sites; explicit site config may opt out', async t => {
+test('full access with approval=never auto-allows browser access and sites but keeps confirm and non-site prompts', async t => {
   let override = 'never';
   const policy = { config: { policy: 'never' }, overrideOf: () => override };
   const { ctx, ask } = questions(t, q => answer(q, [q.intent.reject]), policy);
@@ -130,27 +130,37 @@ test('full access with approval=never still asks for browser access and sites; e
   const handle = createElicitationHandler(ctx);
   assert.equal(isFullAccessNoApproval(ctx, exec()), true);
   assert.equal(isFullAccessNoApproval(ctx, {}), false);
-  await assert.rejects(approve(exec(), identity), { code: 'USER_DENIED' });
-  assert.deepEqual(await handle(exec(), originRequest), { action: 'decline', meta: { approvals_reviewer: 'user' } });
-  assert.equal(ask.mock.callCount(), 2);
-  assert.deepEqual(await handle(exec(), riskyRequest), { action: 'decline', meta: { approvals_reviewer: 'user' } });
+  assert.deepEqual(await approve(exec(), identity), { allowed: true, scope: 'policy' });
+  assert.deepEqual(await handle(exec(), originRequest), { action: 'accept' });
+  assert.equal(ask.mock.callCount(), 0);
+  for (const request of [
+    { meta: { ...originRequest.meta, codex_approval_kind: 'browser_auth' } },
+    { meta: { ...originRequest.meta, codex_approval_kind: 'browser_email_otp' } },
+    { ...originRequest, requestedSchema: { type: 'object', properties: { code: { type: 'string' } } } },
+  ]) assert.deepEqual(await handle(exec(), request), unsupported);
   await assert.rejects(authorizeToolCall(ctx, exec(), {
     surface: 'browser', action: 'js', confirm: true, reason: '确认提交',
   }), { code: 'USER_DENIED' });
   assert.match(ask.mock.calls.at(-1).arguments[0].questions[0].id, /^cxu-confirm-/);
-  assert.equal(ask.mock.callCount(), 4);
-  for (const config of [{ autoApprove: { sites: true } }, { autoApproveSites: true }]) {
-    assert.deepEqual(await createElicitationHandler(ctx, config)(exec(), originRequest), { action: 'accept' });
-  }
-  assert.equal(ask.mock.callCount(), 4);
+  assert.deepEqual(await handle(exec(), riskyRequest), { action: 'decline', meta: { approvals_reviewer: 'user' } });
+  assert.equal(ask.mock.callCount(), 2);
   override = 'ask';
   assert.equal(isFullAccessNoApproval(ctx, exec()), false);
   await assert.rejects(approve(exec(), identity), { code: 'USER_DENIED' });
   assert.deepEqual(await handle(exec(), originRequest), { action: 'decline', meta: { approvals_reviewer: 'user' } });
+  assert.equal(ask.mock.callCount(), 4);
   override = undefined;
   assert.equal(isFullAccessNoApproval(ctx, exec()), true);
-  const restricted = questions(t, () => assert.fail('unexpected question'), policy, 'workspace-write');
+  const restricted = questions(t, q => answer(q, [q.intent.reject]), policy, 'workspace-write');
   assert.equal(isFullAccessNoApproval(restricted.ctx, exec()), false);
+  await assert.rejects(createBrowserAccessApprover(restricted.ctx)(exec(), identity), { code: 'USER_DENIED' });
+  assert.deepEqual(await createElicitationHandler(restricted.ctx)(exec(), originRequest),
+    { action: 'decline', meta: { approvals_reviewer: 'user' } });
+  assert.equal(restricted.ask.mock.callCount(), 2);
+  for (const config of [{ autoApprove: { sites: true } }, { autoApproveSites: true }]) {
+    assert.deepEqual(await createElicitationHandler(restricted.ctx, config)(exec(), originRequest), { action: 'accept' });
+  }
+  assert.equal(restricted.ask.mock.callCount(), 2);
 });
 
 test('shared sandbox escalation preserves browser tool identity and rejects unavailable or denied approval', async () => {

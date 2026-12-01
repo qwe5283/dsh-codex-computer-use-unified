@@ -53,10 +53,12 @@ function chevron(node: HTMLElement) {
 }
 
 const hostColors = {
+  // D22: the last entry is --cxu-accent, which stays the plugin blue in host appearance
+  // instead of following the (grey) --dsw-alias-border-selected.
   light: [[23, 56, 80, 1], [74, 100, 116, 1], [97, 125, 144, 1], [239, 246, 252, 1], [231, 241, 249, 1],
-    [245, 250, 253, 1], [221, 234, 245, 1], [23, 56, 80, 0.2], [0, 0, 0, 0.2], [32, 120, 168, 1]],
+    [245, 250, 253, 1], [221, 234, 245, 1], [23, 56, 80, 0.2], [0, 0, 0, 0.2], [2, 133, 255, 1]],
   dark: [[205, 232, 251, 1], [171, 195, 214, 1], [136, 165, 189, 1], [24, 38, 48, 1], [30, 45, 57, 1],
-    [38, 55, 67, 1], [43, 60, 73, 1], [205, 232, 251, 0.2], [0, 0, 0, 0.2], [96, 187, 235, 1]],
+    [38, 55, 67, 1], [43, 60, 73, 1], [205, 232, 251, 0.2], [0, 0, 0, 0.2], [2, 133, 255, 1]],
 }
 const hostTokens = ['text', 'text-secondary', 'text-tertiary', 'surface', 'surface-secondary', 'surface-elevated',
   'surface-elevated-secondary', 'border', 'handoff-mask', 'accent']

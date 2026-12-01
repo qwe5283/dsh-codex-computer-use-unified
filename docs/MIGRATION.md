@@ -27,11 +27,11 @@ P9 把插件从 v1.0 的 6 个工具（电脑侧为离散 `codex_computer_read` 
 - 如需工具始终常驻（例如外部编排直接调用工具名），配置 `toolActivation: 'always'`。
 - 宿主缺少 `skills` 服务或 `skill` 工具时自动降级为常驻，无需额外配置。
 
-### 1.3 权限收紧（D20）
+### 1.3 权限边界（D20 → D22）
 
-- `danger-full-access` 且审批策略为 `never` 时，**不再**自动跳过应用授权、外部浏览器访问授权与站点授权（对齐原生 Codex 与官方 `dsh-cua`）。
-- 如确需全自动，请显式开启 `autoApprove.{ apps, browserAccess, sites }: true`，或在授权卡上点击「始终允许」（按 DSH profile 持久保存，可随时在设置页撤销）。
-- 敏感应用（锁屏/登录界面、UAC 与凭据对话框、Windows 安全中心、任务管理器、密码管理器、认证器）由 Host 同步 `ctx.tools.guard()` 与 worker 受控 facade 双层硬拒绝，任何配置都无法放行；`confirm: true` 仍始终要求当次人工确认。
+- `danger-full-access` 且审批策略为 `never` 时，应用授权、外部浏览器访问授权与站点授权**自动放行**（D22 回归 v1.0 与 `b5c054c` 体验）；其他权限模式下仍需人工授权。
+- 如希望在非完全权限下也全自动，请显式开启 `autoApprove.{ apps, browserAccess, sites }: true`，或在授权卡上点击「始终允许」（按 DSH profile 持久保存，可随时在设置页撤销）。
+- 敏感应用（锁屏/登录界面、UAC 与凭据对话框、Windows 安全中心、任务管理器、密码管理器、认证器）由 Host 同步 `ctx.tools.guard()` 与 worker 受控 facade 双层硬拒绝，先于任何自动放行，任何配置都无法通过；`confirm: true` 仍始终要求当次人工确认，OTP/表单仍 fail-closed。
 
 ---
 
@@ -96,7 +96,7 @@ dsh plugin --profile desktop add "C:\路径\dsh-codex-computer-use-unified" --ig
 | 新配置键 | 默认值 | 说明 |
 |---|---|---|
 | `computer.overlay.enabled` | `true` | 是否在插件私有 `CODEX_HOME` 写入原生桌面状态条配置（绝不读写 `~/.codex`） |
-| `computer.overlay.accentColor` | `null` | 原生状态条强调色（`#rrggbb`）；`null` 时随主题派生 |
+| `computer.overlay.accentColor` | `null` | 原生状态条强调色（`#rrggbb`）；`null` 时始终为 Codex 蓝 `#339cff`（不跟随宿主主题色） |
 | `computer.overlay.locale` | `null` | 原生状态条语言（如 `zh-CN` / `en-US`）；`null` 时跟随 DSH 界面语言 |
 | `toolActivation` | `'skill'` | `'skill'`：按内置 Skill 的 `when` 动态解锁工具（缺 `skills`/`skill` 时自动降级常驻）；`'always'`：工具始终注册 |
 | `computer.legacyTools` | `false` | 是否额外注册旧离散工具 `codex_computer_read` / `codex_computer_action`；历史会话 toolview 与冲突检测不受影响 |
@@ -172,4 +172,4 @@ dsh plugin --profile desktop add "C:\路径\dsh-codex-computer-use-unified" --ig
 4. **P9 升级检查**：
    - 默认 `toolActivation: 'skill'` 下，新会话先调用 `skill({ name: 'codex-computer-use' })`（或执行 `/codex-computer-use`），确认 `codex_computer_js` / `codex_computer_status` / `codex_computer_stop` 出现在工具表；未加载 Skill 时它们不可见属预期行为。
    - 若自动化脚本仍按 `codex_computer_read` / `codex_computer_action` 调用，请设置 `computer.legacyTools: true`。
-   - 若升级前依赖完全权限自动放行应用/浏览器/站点授权，升级后需改为在授权卡点击「始终允许」或显式配置 `autoApprove.{ apps, browserAccess, sites }`。
+   - 完全权限（`danger-full-access` + `approval=never`）下应用/浏览器/站点授权仍自动放行（D22），无需为升级额外配置；其他权限模式下才需要在授权卡点击「始终允许」或显式配置 `autoApprove.{ apps, browserAccess, sites }`。

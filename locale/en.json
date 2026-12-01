@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "Codex computer & browser use",
-    "description": "Reuses the locally installed Codex runtime on Windows for desktop and external browser control in DeepSeek Harness: bundled progressive skills (codex-computer-use / codex-browser-use) and persistent JS REPL tools on both surfaces (codex_computer_js/_status/_stop, codex_browser_js/_status/_setup/_stop), unlocked by skill by default or always-on, with conversation activity rows, live browser preview cards, side panel view, and Settings → Computer use / Browser use. App, browser-access and site grants stay independent of full-access mode, Always Allow persists per profile, sensitive apps are hard-blocked, confirm=true always asks for confirmation; turning the plugin off stops workers and removes tools. Unofficial community plugin, unaffiliated with OpenAI or DeepSeek.",
+    "description": "Reuses the locally installed Codex runtime on Windows for desktop and external browser control in DeepSeek Harness: bundled progressive skills (codex-computer-use / codex-browser-use) and persistent JS REPL tools on both surfaces (codex_computer_js/_status/_stop, codex_browser_js/_status/_setup/_stop), unlocked by skill by default or always-on, with conversation activity rows, live browser preview cards, side panel view, and Settings → Computer use / Browser use. App, browser-access and site grants auto-approve under danger-full-access with approval=never (sensitive apps stay hard-blocked), Always Allow persists per profile, confirm=true always asks for confirmation; turning the plugin off stops workers and removes tools. Unofficial community plugin, unaffiliated with OpenAI or DeepSeek.",
     "detail": "docs/DETAIL.md"
   },
   "settings": {

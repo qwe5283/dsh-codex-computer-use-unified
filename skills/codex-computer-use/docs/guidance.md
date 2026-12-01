@@ -23,10 +23,10 @@
 
 ```js
 const state = await cua.getState()
-const selected = state.windows.find(/* 按用户目标过滤 */)
+const selected = (state.apps ?? []).flatMap(a => a.windows ?? []).find(/* 按用户目标过滤 */)
 const app = await cua.getApp({ windowId: selected.id })
-// 先检查 AX 摘要，再做确定动作
-await app.getAXState()
+// 先检查 AX 摘要，再做确定动作；纯 JS 过滤时可传 { emit: false } 避免整树刷屏
+await app.getAXState({ emit: false })
 ```
 
 如果未命中，不要执行后续动作；重新列出少量候选或请求用户消歧。
