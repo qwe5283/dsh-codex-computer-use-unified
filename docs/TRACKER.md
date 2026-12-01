@@ -6,8 +6,8 @@
 
 | 项 | 值 |
 |---|---|
-| 当前阶段 | **P10 Wave 1 已审阅收官（`P10-01` + `P10-02`，422/422 全绿）→ Wave 2 进行中（`P10-03` + `P10-04` 并行派发中，D23）** |
-| 下一步 | 完成并审阅 Wave 2（`P10-03` + `P10-04`）→ `P10-G` 全量验收、3 档 DPI 与打包验证 → `desktop` profile `U4/U5` 实机终验 |
+| 当前阶段 | **P10（原生 Codex Skill 运行时复用与双侧兼容层，D23）全部开发与自动化总验收收官（436/436 单测、3 档 DPI 全绿、`doctor` 与 59 文件零 `skills/` `.tgz` 全绿）→ 待用户 Desktop 实机终验 `U4/U5`** |
+| 下一步 | 用户在 `desktop` profile 安装新版 `.tmp/dsh-codex-computer-use-unified-0.1.0.tgz` 执行 `U4/U5` 实机终验（验证原生 `computer-use` / `control-chrome` 镜像 Skill 加载、电脑侧 `import("@oai/sky")` 与外部浏览器原生流程）；其后按优先级推进 P5（IAB backend） |
 | 阻塞 | 无 |
 | 最后更新 | 2026-12-01 · lead |
 
@@ -37,7 +37,7 @@
 
 ---
 
-## P10 · 原生 Codex Skill 运行时复用与双侧兼容层（待派发，D23）
+## P10 · 原生 Codex Skill 运行时复用与双侧兼容层（已收官待 Desktop 终验，D23）
 
 > 前置实测证据（2026-12-01，本机 `DSH 0.2.2-rc.5` + `OpenAI.Codex 26.1120.6357.1` + `Node v24.14.0`）：
 > 1. `dsh-fs-sandbox/src/index.ts:7-8` 三档权限均不拦截 `read`；`dsh-tool-fs/src/read-render.ts:14` 单次读取上限 `50 KB / 2000 行`（原生 `computer-use` 单份 docs 最大 `13.9 KB / 260 行`）。
@@ -50,11 +50,11 @@
 - [x] **P10-01** 沙箱外原生 Skill 镜像器与 Provider 重构（唯一读取本机 Codex `computer-use` + `chrome` 镜像、无降级回退、注册名保持 `codex-computer-use`/`codex-browser-use`、顶部薄 DSH 适配头、移除仓库 `skills/` 与打包项，WP-1/7）· 证据：[native-skills.mjs](../src/host/native-skills.mjs)、[skills.mjs](../src/host/skills.mjs)、[discovery.mjs](../src/shared/discovery.mjs)、[check.mjs](../scripts/check.mjs)、[ticket](tickets/P10-01-native-skill-mirror.md)；Lead 复审补修 Windows 大小写无关路径拦截与持久读失败 `mirrorState` 自愈；`npm run check` exit 0、`discovery`+`host-skills`+`host-tools` **51/51**、真实本机 Codex `26.1120.6357.1` 只读镜像与 Provider 冒烟通过
 - [x] **P10-02** 受控动态 `import()` 词法拦截器与 REPL 持久化适配（`rewriteDynamicImports` + 白名单 `__cxuImport`、双模式通用 + VM 纵深防御，WP-1/2）· 证据：[repl-eval.mjs](../src/shared/repl-eval.mjs)、[repl-eval-import.test.mjs](../test/repl-eval-import.test.mjs)、[ticket](tickets/P10-02-repl-dynamic-import.md)；Lead 复审完善 Promise 语义与 hardened 兜底防 unhandled rejection；`repl-eval-import`+`browser-config-repl-images`+`computer-cua-repl` **24/24**、全量合并 **422/422** 通过
 
-### Wave 2（2 路不相交写域并行，依赖 Wave 1 审阅通过，进行中）
+### Wave 2（2 路不相交写域并行，依赖 Wave 1 审阅通过，已审阅收官）
 
-- [ ] **P10-03** 电脑侧受控 `sky` 兼容层（彻底统一为 `import("@oai/sky")` → 受控 `sky.*` Window2/3 契约、移除 `globalThis.cua` 双接口、截图自动发射附件 + 轻量化元数据、保留全部安全/D22/ActivityRow 行为，WP-2/1）· Ticket：[P10-03-computer-sky-bridge.md](tickets/P10-03-computer-sky-bridge.md)（进行中：`wp2-p10-03-sky-bridge`，2026-12-01）
-- [ ] **P10-04** 浏览器侧原生 `control-chrome` 衔接、输出预算提升（160K）与文档/验收（白名单拦截 `.../scripts/browser-client.mjs`、实测 `browser.documentation()`、更新 README/MIGRATION/notices/locale/validation 与全量回归，WP-3/1/7）· Ticket：[P10-04-browser-native-verify.md](tickets/P10-04-browser-native-verify.md)（进行中：`wp3-p10-04-browser-native`，2026-12-01）
-- [ ] **P10-G** 集成验收与发版（`build:client`+`build:harness`+`check`+`npm test`+3 档 DPI+`doctor`+验证 `.tgz` 零 `skills/` 文件，交付用户 Desktop 终验 `U4/U5`，WP-6/lead）
+- [x] **P10-03** 电脑侧受控 `sky` 兼容层（彻底统一为 `import("@oai/sky")` → 受控 `sky.*` Window2/3 契约、移除 `globalThis.cua` 双接口、截图自动发射附件 + 轻量化元数据、保留全部安全/D22/ActivityRow 行为，WP-2/1）· 证据：[computer-cua.mjs](../src/computer/computer-cua.mjs)、[tools.computer.mjs](../src/host/tools.computer.mjs)、[status.mjs](../src/host/status.mjs)、[ipc.md](contracts/ipc.md)、[ticket](tickets/P10-03-computer-sky-bridge.md)；定向 **89/89**（含原生 `P9-04` 冷/暖零残留回归）
+- [x] **P10-04** 浏览器侧原生 `control-chrome` 衔接、输出预算提升（160K）与文档/验收（白名单拦截 `.../scripts/browser-client.mjs`、实测 `browser.documentation()`、更新 README/MIGRATION/notices/locale/validation 与全量回归，WP-3/1/7）· 证据：[worker.mjs](../src/browser/worker.mjs)、[node-repl-adapter.mjs](../src/browser/node-repl-adapter.mjs)、[tools.browser.mjs](../src/host/tools.browser.mjs)、[README.md](../README.md)、[MIGRATION.md](MIGRATION.md)、[third-party-notices.md](third-party-notices.md)、[ticket](tickets/P10-04-browser-native-verify.md)；浏览器侧 **53/53** 通过、140K 文档完整/170K 正确截断、locale 中英 11/11 逐键一致
+- [x] **P10-G** 集成验收与发版（`build:client`+`build:harness`+`check`+`npm test`+3 档 DPI+`doctor`+验证 `.tgz` 零 `skills/` 文件，交付用户 Desktop 终验 `U4/U5`，WP-6/lead）· 证据：[validation.md §P10](validation.md#p10--原生-codex-skill-运行时复用与双侧兼容层)；`build:client`/`build:harness`/`check` exit 0、`npm test` **436/436**、`npm run doctor` exit 0、3 档 DPI（**A16/B22/§4.4 7/7**）全绿零残留、`.tmp/dsh-codex-computer-use-unified-0.1.0.tgz`（59 文件 / 213.5 kB，SHA-1 `935c3d7e356594361f89f5669d5aced57ec57f05`，含 `lib/client.js`，零 `skills/` 与禁入文件）
 
 ---
 
@@ -146,4 +146,5 @@
 | 2026-12-01 | lead + res-dsh-agentloop / res-codex-cua | 完成 DSH `0.2.2-rc.5`（`ctx.skills`/`when`/`output.schema`/`dsh-cua`/`toolview`）与原生 Codex CUA（`@oai/cua/tinyskyAlt`/`@oai/sky/service`/`turn_ended`）双路源码核实；定案 `D17–D20`（解决 `Q3–Q5`）；更新 `AGENTS.md`/`PLAN.md`/`TRACKER.md` 并生成 `docs/tickets/P9-*.md` 与修订 `P8-*.md` | 转入 Wave 1 派发 |
 | 2026-12-01 | lead + wp2-p9-s1-spike / wp1-p9-01-skills / wp1-p9-03-security / wp4-p8-03-ui / wp2-p9-02-runtime / wp1-p9-02-host / wp2-p9-04-lifecycle-r2 / wp7-p9-docs-r2 | **P9（含 P8 合并项）全面收官**：完成 Wave 1（`P9-S1` 定案 D21、`P9-01` 7 份原创 Skill 与 Provider、`P9-03` 审批解耦与敏感应用硬拦截、`P8-03` ActivityRow 修复与流式 `title`）与 Wave 2（`P9-02` 加固 VM/JSON 桥 REPL + Toolset/PTC 对齐 + `P8-01/02/04`、`P9-04` `warmHelper` 暖连接与零残留生命周期、WP-7 全套文档与 `cordis.patch.yml` 同步）；审阅并根治 Cordis `ctx.plugin` 签名、`title` 误杀、`ipc.mjs` `js`/`paste`/`warmHelper` 及 `config.toml` 原生 `notify` 重写 4 项关键问题；总复验 `build:client`+`build:harness`+`check` exit 0、`npm test` **399/399**、3 档 DPI（A16/B22/§4.4 7/7）全绿、`doctor` 双探针通过，产出 65 文件 207.0 kB `.tgz` | 4 笔提交已落 `master`（`9afa5bb`..`cec6f6c`） |
 | 2026-12-01 | lead + wp1-d22-fix | **D22 实机验收热修**：恢复 `danger-full-access + approval=never` 下常规应用/浏览器访问/站点自动放行（保留敏感应用硬拦截、OTP fail-closed 与 `confirm:true`）；默认 overlay 强调色固定保留 `#339cff`、DOM `--cxu-accent` 保留 `#0285ff`（根治 `appearance: host` 读取灰色 `--dsw-alias-border-selected: #adb2b8` 变灰问题）；同步修正 Skill 文档与测试；`build:client`/`build:harness`/`check` exit 0、`npm test` **399/399**、3 档 DPI 全绿、重打 `.tgz` 并提交 | 提交 `920abff` 已落 `master` |
-| 2026-12-01 | lead | **P10 前置实测与正式方案立项（D23）**：实地核验 DSH `0.2.2-rc.5`（`dsh-fs-sandbox` 三档放行 `read`、50 KB 单读上限、`dsh-tools` 无全局截断）、Node v24（排坑 `ERR_VM_DYNAMIC_IMPORT_CALLBACK_MISSING_FLAG`，验证词法重写 `import()` → 白名单 `__cxuImport()` 在 hardened VM 与 `node:repl` 均零 flag 通过）与本机 Codex `26.1120.6357.1` 原生 `computer-use` / `chrome` Skill 与文档；按用户拍板（双方案一、无降级回退、仅计章程暂不派发）更新 `AGENTS.md`/`PLAN.md`/`TRACKER.md` 并拆分 `docs/tickets/P10-01..04` | 4 份 P10 Ticket 已就绪，待用户指令派发 |
+| 2026-12-01 | lead | **P10 前置实测与正式方案立项（D23）**：实地核验 DSH `0.2.2-rc.5`（`dsh-fs-sandbox` 三档放行 `read`、50 KB 单读上限、`dsh-tools` 无全局截断）、Node v24（排坑 `ERR_VM_DYNAMIC_IMPORT_CALLBACK_MISSING_FLAG`，验证词法重写 `import()` → 白名单 `__cxuImport()` 在 hardened VM 与 `node:repl` 均零 flag 通过）与本机 Codex `26.1120.6357.1` 原生 `computer-use` / `chrome` Skill 与文档；按用户拍板（双方案一、无降级回退、仅计章程暂不派发）更新 `AGENTS.md`/`PLAN.md`/`TRACKER.md` 并拆分 `docs/tickets/P10-01..04` | 提交 `6605b29` 已落 `master` |
+| 2026-12-01 | lead + wp1-p10-01-native-skills / wp2-p10-02-repl-import / wp2-p10-03-sky-bridge / wp3-p10-04-browser-native | **P10 全面收官（D23）**：Wave 1（`P10-01` 沙箱外原生 Skill 镜像器 + 无回退 Provider + 删除仓库 `skills/`、`P10-02` 词法级 `rewriteDynamicImports` + 双模式只读 `__cxuImport`）审阅补修 3 处边界并提交 `78d5c3d`；Wave 2（`P10-03` 电脑侧彻底统一至受控 `import("@oai/sky")` → `sky.*` 并补齐 `ipc.md` `action?`、`P10-04` 浏览器侧白名单拦截 `browser-client.mjs` + 160K 预算 + 文档/locale 同步）审阅通过；`P10-G` 总复验 `build:client`/`build:harness`/`check` exit 0、`npm test` **436/436**、`npm run doctor` exit 0、3 档 DPI（A16/B22/§4.4 7/7）全绿零残留，产出 `.tmp/dsh-codex-computer-use-unified-0.1.0.tgz`（59 文件 / 213.5 kB，零 `skills/`） | 新 `.tgz` 已就绪，待用户 Desktop `U4/U5` 实机终验 |

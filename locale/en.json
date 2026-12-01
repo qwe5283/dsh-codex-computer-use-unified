@@ -1,13 +1,13 @@
 {
   "meta": {
     "title": "Codex computer & browser use",
-    "description": "Reuses the locally installed Codex runtime on Windows for desktop and external browser control in DeepSeek Harness: bundled progressive skills (codex-computer-use / codex-browser-use) and persistent JS REPL tools on both surfaces (codex_computer_js/_status/_stop, codex_browser_js/_status/_setup/_stop), unlocked by skill by default or always-on, with conversation activity rows, live browser preview cards, side panel view, and Settings → Computer use / Browser use. App, browser-access and site grants auto-approve under danger-full-access with approval=never (sensitive apps stay hard-blocked), Always Allow persists per profile, confirm=true always asks for confirmation; turning the plugin off stops workers and removes tools. Unofficial community plugin, unaffiliated with OpenAI or DeepSeek.",
+    "description": "Reuses the locally installed Codex runtime on Windows for desktop and external browser control in DeepSeek Harness: the codex-computer-use / codex-browser-use skills are loaded at runtime from a read-only mirror of the locally installed Codex Desktop plugins (never packaged, IAB excluded, no bundled fallback), codex_computer_js uses the native import(\"@oai/sky\") entry, and codex_browser_js runs the native control-chrome flow directly (whitelisted import with a 160,000-char output budget). Tools unlock by skill by default or always-on, with conversation activity rows, live browser preview cards, side panel view, and Settings → Computer use / Browser use. App, browser-access and site grants auto-approve under danger-full-access with approval=never (sensitive apps stay hard-blocked), Always Allow persists per profile, confirm=true always asks for confirmation; turning the plugin off stops workers and removes tools. Unofficial community plugin, unaffiliated with OpenAI or DeepSeek.",
     "detail": "docs/DETAIL.md"
   },
   "settings": {
     "toolActivation": {
       "label": "Tool activation",
-      "description": "skill (default): tools unlock through the bundled skill's when gate and fall back to always-on when the host has no skills/skill tool; always: tools are always registered."
+      "description": "skill (default): tools unlock through the when gate of the skill loaded from the read-only runtime mirror of the local Codex Desktop plugins, falling back to always-on when the host has no skills/skill tool; always: tools are always registered."
     },
     "computer": {
       "legacyTools": {

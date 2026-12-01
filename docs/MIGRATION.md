@@ -35,7 +35,32 @@ P9 把插件从 v1.0 的 6 个工具（电脑侧为离散 `codex_computer_read` 
 
 ---
 
-## 2. 迁移步骤
+## 2. 从 P9 升级到 P10（原生 Codex Skill 运行时复用与双侧兼容层）
+
+P10 按 **D23** 把两套 Skill 的来源从「插件自带副本」改为「本机 Codex Desktop 原生插件的运行期只读镜像」，并把电脑侧 REPL 统一到原生 `import("@oai/sky")`。升级同样无需手工迁移配置，但以下行为变化需要确认。
+
+### 2.1 Skill 改由本机 Codex 原生插件只读镜像提供
+
+- 仓库与 `.tgz` 不再包含任何 `skills/**` 文档；宿主进程在沙箱外只读镜像本机 Codex Desktop 的原生 `plugins/computer-use` 与 `plugins/chrome`（明确排除 `plugins/browser` IAB）到 `<pluginDataDir>/native-skills/<codexVersion>/`，磁盘镜像保持原生内容不变，仅在返回给模型的正文顶部拼接精简的 DSH 宿主适配头（工具名映射、`title`/`reset_repl`/`confirm` 约定）。
+- 注册名保持不变（`codex-computer-use` / `codex-browser-use`），`/codex-computer-use`、`/codex-browser-use` 命令与 `toolActivation: 'skill'` 的解锁行为不变。
+- **无降级回退**：未安装 Codex Desktop、原生插件目录缺失或本机版本不含目标文件时，插件只记录错误日志并跳过对应 Skill 注册，不再回退任何内置文案；此时可临时配置 `toolActivation: 'always'` 直接使用工具。
+- Codex 升级后镜像目录按新版本号重建，并自动清理 `<pluginDataDir>/native-skills/` 下的旧版本目录。
+
+### 2.2 电脑侧 `codex_computer_js` 统一为原生 `import("@oai/sky")`
+
+- P9 暴露的受控 `cua` facade 已移除，电脑侧 REPL 统一为原生入口 `await import("@oai/sky")` → 受控 `sky`（`sky.list_apps()` / `list_windows()` / `get_window_state()` / `click()` / `press_key()` / `type_text()` 等），与原生 `computer-use/SKILL.md`、`docs/guidance.md` 的示例逐行一致。
+- 旧脚本迁移对照：`cua.getState()` → `sky.list_apps()` + `sky.list_windows()`；`cua.getApp({ windowId })` → `sky.get_window({ id })`；窗口绑定动作 `await tab.click(...)` → `await sky.click({ window, element_index })`。`nodeRepl.write` / `nodeRepl.emitImage` 保持不变。
+- 除 `@oai/sky` 之外的模块名一律被安全拒绝；加固 VM（`codeGeneration: { strings: false, wasm: false }`）、JSON 桥、Window2/Window3 能力协商、`warmHelper` 暖连接与 D22 授权边界全部保持不变。
+
+### 2.3 浏览器侧 `codex_browser_js` 直接复用原生 `control-chrome`
+
+- REPL 提供白名单动态导入：`await import("<plugin root>/scripts/browser-client.mjs")` 返回冻结的 `{ setupBrowserRuntime }`，其中 `setupBrowserRuntime()` 返回当前会话**已初始化**的同一个 `agent`（已挂载 `decorateTab` 与受控 `NodeReplAdapter`），不重复初始化、不替换全局 `nodeRepl`、不绕过 `BrowserAccessBroker` 授权管道与 `LiveCaptureSession` 实时预览。
+- `node:fs`、相对路径、含 `..` 的穿越路径与其他任意 `.mjs` 路径一律抛出 `INVALID_ARGUMENT` 安全拒绝。
+- 单次输出预算由 `120_000` 提升至 `160_000` 字符，首次连接即可完整输出 `nodeRepl.write(await browser.documentation())`（原生 `control-chrome/SKILL.md` 的硬约束）。
+
+---
+
+## 3. 迁移步骤
 
 ### 第一步：记录旧配置（如有自定义）
 
@@ -70,7 +95,7 @@ dsh plugin --profile desktop add "C:\路径\dsh-codex-computer-use-unified" --ig
 
 ---
 
-## 3. 旧配置键 → 新配置键对照表
+## 4. 旧配置键 → 新配置键对照表
 
 本插件支持自动读取旧顶层配置键作为兼容回退，**但推荐迁移到新的命名空间配置**。
 
@@ -98,7 +123,7 @@ dsh plugin --profile desktop add "C:\路径\dsh-codex-computer-use-unified" --ig
 | `computer.overlay.enabled` | `true` | 是否在插件私有 `CODEX_HOME` 写入原生桌面状态条配置（绝不读写 `~/.codex`） |
 | `computer.overlay.accentColor` | `null` | 原生状态条强调色（`#rrggbb`）；`null` 时始终为 Codex 蓝 `#339cff`（不跟随宿主主题色） |
 | `computer.overlay.locale` | `null` | 原生状态条语言（如 `zh-CN` / `en-US`）；`null` 时跟随 DSH 界面语言 |
-| `toolActivation` | `'skill'` | `'skill'`：按内置 Skill 的 `when` 动态解锁工具（缺 `skills`/`skill` 时自动降级常驻）；`'always'`：工具始终注册 |
+| `toolActivation` | `'skill'` | `'skill'`：按 Skill（运行期从本机 Codex Desktop 只读镜像的原生 Skill）的 `when` 动态解锁工具（缺 `skills`/`skill` 时自动降级常驻）；`'always'`：工具始终注册 |
 | `computer.legacyTools` | `false` | 是否额外注册旧离散工具 `codex_computer_read` / `codex_computer_action`；历史会话 toolview 与冲突检测不受影响 |
 | `computer.warmHelper` | `false` | 预留的 helper 暖连接保活开关（由 `P9-04` 生命周期回归决定启用策略，默认关闭） |
 | `autoApprove.sites` | `false` | `true` 时跳过站点授权询问；OTP/表单输入仍 fail-closed（兼容旧别名 `autoApproveSites`） |
@@ -107,7 +132,7 @@ dsh plugin --profile desktop add "C:\路径\dsh-codex-computer-use-unified" --ig
 
 ---
 
-## 4. 配置迁移示例
+## 5. 配置迁移示例
 
 将旧的平铺配置：
 
@@ -158,7 +183,7 @@ dsh plugin --profile desktop add "C:\路径\dsh-codex-computer-use-unified" --ig
 
 ---
 
-## 5. 迁移后验证
+## 6. 迁移后验证
 
 1. **离线自检（零桌面操作、不接管真实标签页）**：
    ```powershell
@@ -173,3 +198,7 @@ dsh plugin --profile desktop add "C:\路径\dsh-codex-computer-use-unified" --ig
    - 默认 `toolActivation: 'skill'` 下，新会话先调用 `skill({ name: 'codex-computer-use' })`（或执行 `/codex-computer-use`），确认 `codex_computer_js` / `codex_computer_status` / `codex_computer_stop` 出现在工具表；未加载 Skill 时它们不可见属预期行为。
    - 若自动化脚本仍按 `codex_computer_read` / `codex_computer_action` 调用，请设置 `computer.legacyTools: true`。
    - 完全权限（`danger-full-access` + `approval=never`）下应用/浏览器/站点授权仍自动放行（D22），无需为升级额外配置；其他权限模式下才需要在授权卡点击「始终允许」或显式配置 `autoApprove.{ apps, browserAccess, sites }`。
+5. **P10 升级检查**：
+   - 加载 `codex-browser-use` 后，在 `codex_browser_js` 中直接执行原生初始化片段：`const { setupBrowserRuntime } = await import("<plugin root>/scripts/browser-client.mjs"); const agent = await setupBrowserRuntime();`，确认无需先调 `codex_browser_setup`；再执行 `const browser = await agent.browsers.get("extension"); nodeRepl.write(await browser.documentation());`，确认首次即可完整输出（≤ 160,000 字符不截断）。
+   - 在 `codex_computer_js` 中执行 `const { sky } = await import("@oai/sky"); await sky.list_apps()`，确认电脑侧只暴露原生 `sky` 入口；`import("node:fs")` 等非白名单模块必须被拒绝。
+   - 若 `<pluginDataDir>/native-skills/` 为空或缺失目标版本目录，说明本机 Codex Desktop 未被发现或原生插件文件缺失：查看插件日志中的镜像错误，确认 Codex 安装完整后重启 DSH 即可自动重新镜像。

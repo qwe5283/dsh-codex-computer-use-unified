@@ -291,7 +291,7 @@ function replFixture({ warmHelper = false } = {}) {
     async execute(code, options) {
       state.executed.push({ code, ...options });
       return {
-        ok: true, has_result: true, result: code, outputs: [], screenshots: [],
+        ok: true, has_result: true, result: code, outputs: [], screenshots: [], action: 'list_apps',
         capabilities: { protocol: 'window2', paste: false, disable_diff: false }, reset_performed: false,
       };
     },
@@ -305,10 +305,11 @@ function replFixture({ warmHelper = false } = {}) {
 test('P9-04 warmHelper=false：turn-ended 先跑 end_turn 再关闭 REPL，后续调用与关闭都幂等', async t => {
   const f = replFixture();
   const handle = memoryWorker(t, { loadCua: async () => f.repl, config: f.config });
-  const ran = await handle.call('js', { code: 'await cua.getState()' });
+  const ran = await handle.call('js', { code: 'const { sky } = await import("@oai/sky"); await sky.list_apps()' });
   assert.equal(ran.type, 'result');
   assert.equal(ran.value.ok, true);
-  assert.deepEqual(f.state.executed.map(entry => entry.code), ['await cua.getState()']);
+  assert.equal(ran.value.action, 'list_apps', '最近一次 sky 动作必须透传给 ActivityRow');
+  assert.deepEqual(f.state.executed.map(entry => entry.code), ['const { sky } = await import("@oai/sky"); await sky.list_apps()']);
 
   const ended = await handle.turnEnded();
   assert.equal(ended.type, 'turn-ended-result');

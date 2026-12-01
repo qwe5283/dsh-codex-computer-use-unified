@@ -1,12 +1,18 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { BrowserConfigStore, sanitizeCodexId } from '../src/browser/config-store.mjs';
-import { sanitizeResponseMeta } from '../src/browser/node-repl-adapter.mjs';
+import { MAX_OUTPUT_CHAR_BUDGET, NodeReplAdapter, sanitizeResponseMeta } from '../src/browser/node-repl-adapter.mjs';
 import { ReplEvaluator, rewriteTopLevelDeclarations, unwrapDisplayBridgeArg } from '../src/browser/repl-eval.mjs';
+import { createNativeBrowserImportResolver, normalizeModuleSpecifier } from '../src/browser/worker.mjs';
 import { detectImageMediaType, normalizeImageInput } from '../src/shared/images.mjs';
 
 const MINIMAL_JPEG = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00, 0xff, 0xd9]);
 const MINIMAL_PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x00]);
+const ACCESS_ENV = {
+  BROWSER_USE_ACCESS_EXECUTOR_ID: 'fixture-executor',
+  BROWSER_USE_ACCESS_PIPE_PATH: 'fixture-pipe',
+  BROWSER_USE_ACCESS_VERIFYING_IDENTITY: 'fixture-identity',
+};
 
 test('sanitizeCodexId preserves valid IDs and deterministically hashes invalid/long IDs', () => {
   assert.equal(sanitizeCodexId('session_123-abc'), 'session_123-abc');
@@ -252,4 +258,110 @@ test('images.mjs detects JPEG/PNG and rejects invalid or oversized payloads', ()
 
   assert.throws(() => normalizeImageInput(Buffer.from('plain text')), /无法识别截图/);
   assert.throws(() => normalizeImageInput(MINIMAL_JPEG, { maxImageBytes: 4 }), /超过上限/);
+});
+
+// --- P10-04: raised output budget, native `browser-client.mjs` whitelist --------------------------
+
+test('NodeReplAdapter output collector enforces the raised 160,000-char per-call budget', () => {
+  assert.equal(MAX_OUTPUT_CHAR_BUDGET, 160_000);
+  const adapter = new NodeReplAdapter({ accessEnv: ACCESS_ENV, browserService: { handleRpc() {} } });
+  const clippedMarker = '... [truncated]';
+
+  // A single native documentation dump below the ceiling is preserved byte for byte.
+  const collector = adapter.beginExecution();
+  adapter.recordOutput('a'.repeat(140_000));
+  assert.deepEqual([collector.outputs.length, collector.outputs[0].length, collector.outputsTruncated], [1, 140_000, false]);
+  // The remainder of the budget (20,000 chars) clips the next write and flags truncation.
+  adapter.recordOutput('b'.repeat(30_000));
+  assert.equal(collector.outputsTruncated, true);
+  assert.equal(collector.outputs[1].length, 20_000 + clippedMarker.length);
+  assert.ok(collector.outputs[1].endsWith(clippedMarker));
+  assert.equal(collector.outputChars, MAX_OUTPUT_CHAR_BUDGET + clippedMarker.length);
+  adapter.endExecution();
+
+  // Exactly the budget still fits; the next write is dropped as truncated.
+  const exact = adapter.beginExecution();
+  adapter.recordOutput('c'.repeat(MAX_OUTPUT_CHAR_BUDGET));
+  assert.deepEqual([exact.outputs.length, exact.outputs[0].length, exact.outputsTruncated], [1, MAX_OUTPUT_CHAR_BUDGET, false]);
+  adapter.recordOutput('d');
+  assert.deepEqual([exact.outputs.length, exact.outputsTruncated], [1, true]);
+  adapter.endExecution();
+
+  // A single write above the ceiling is clipped to the budget and flagged.
+  const oversized = adapter.beginExecution();
+  adapter.recordOutput('e'.repeat(MAX_OUTPUT_CHAR_BUDGET + 1_000));
+  assert.deepEqual([oversized.outputs[0].length, oversized.outputsTruncated], [MAX_OUTPUT_CHAR_BUDGET + clippedMarker.length, true]);
+  adapter.endExecution();
+  assert.equal(adapter.activeCollector, null);
+});
+
+test('NodeReplAdapter keeps excluding the IAB backend (D23)', () => {
+  const adapter = new NodeReplAdapter({ accessEnv: ACCESS_ENV, browserService: { handleRpc() {} }, availableBackends: ' edge, iab, IAB ,chrome ' });
+  assert.equal(adapter.env.BROWSER_USE_AVAILABLE_BACKENDS, 'edge,chrome');
+  assert.equal(new NodeReplAdapter({ accessEnv: ACCESS_ENV, browserService: { handleRpc() {} }, availableBackends: 'iab' })
+    .env.BROWSER_USE_AVAILABLE_BACKENDS, '');
+});
+
+test('normalizeModuleSpecifier accepts only absolute browser-client paths and file URLs', () => {
+  assert.equal(
+    normalizeModuleSpecifier('C:\\Program Files\\Codex\\plugins\\chrome\\scripts\\browser-client.mjs'),
+    'C:/Program Files/Codex/plugins/chrome/scripts/browser-client.mjs',
+  );
+  assert.equal(normalizeModuleSpecifier('/opt/codex/chrome/scripts/browser-client.mjs'), '/opt/codex/chrome/scripts/browser-client.mjs');
+  assert.equal(normalizeModuleSpecifier('file:///C:/codex/chrome/scripts/browser-client.mjs'), 'C:/codex/chrome/scripts/browser-client.mjs');
+  for (const rejected of [
+    'node:fs', 'node:child_process', 'data:text/javascript,1', 'https://example.test/x.mjs',
+    './scripts/browser-client.mjs', 'scripts/browser-client.mjs', '../scripts/browser-client.mjs',
+    'C:\\codex\\..\\evil\\scripts\\browser-client.mjs', 'file:///C:/codex/../evil/scripts/browser-client.mjs',
+    '', '   ', 42, null, undefined,
+  ]) {
+    assert.equal(normalizeModuleSpecifier(rejected), null, `expected null for ${String(rejected)}`);
+  }
+});
+
+test('createNativeBrowserImportResolver freezes the setupBrowserRuntime facade and rejects everything else', async () => {
+  const clientEntry = 'C:\\Program Files\\Codex\\plugins\\chrome\\scripts\\browser-client.mjs';
+  const agent = { browsers: { get: async id => ({ id }) } };
+  const resolve = createNativeBrowserImportResolver({ getAgent: () => agent, clientEntry });
+
+  for (const specifier of [
+    clientEntry,
+    clientEntry.replace(/\\/g, '/'),
+    clientEntry.toUpperCase(),
+    'file:///C:/mirror/native-skills/26.1120.6357.1/chrome/scripts/browser-client.mjs',
+    '/opt/codex/chrome/scripts/browser-client.mjs',
+  ]) {
+    const module = resolve(specifier);
+    assert.ok(Object.isFrozen(module), `${specifier} must return a frozen module`);
+    // Arguments are ignored: the same already-initialized worker agent comes back every time.
+    assert.equal(await module.setupBrowserRuntime({ environment: 'codex-app' }), agent);
+    assert.equal(await module.setupBrowserRuntime(), agent);
+  }
+  for (const specifier of ['node:fs', 'node:child_process', './scripts/browser-client.mjs', 'C:\\codex\\..\\x\\scripts\\browser-client.mjs', 'C:\\codex\\scripts\\other.mjs', 'https://example.test/scripts/browser-client.mjs', '']) {
+    assert.throws(() => resolve(specifier), { name: 'UnifiedError', code: 'INVALID_ARGUMENT' }, specifier);
+  }
+});
+
+test('ReplEvaluator importResolver runs the native control-chrome bootstrap across cells', async t => {
+  const clientEntry = 'C:\\Program Files\\Codex\\plugins\\chrome\\scripts\\browser-client.mjs';
+  const agent = { browsers: { get: async id => ({ id }) } };
+  const evaluator = new ReplEvaluator({
+    agent,
+    sandboxNodeRepl: Object.freeze({ write: () => {}, emitImage: async () => {}, emitContentItem: () => {} }),
+    importResolver: createNativeBrowserImportResolver({ getAgent: () => agent, clientEntry }),
+  });
+  t.after(() => evaluator.close());
+
+  const first = await evaluator.evaluate(
+    `const { setupBrowserRuntime } = await import(${JSON.stringify(clientEntry)});\nconst reused = await setupBrowserRuntime();\nreused === agent`,
+  );
+  assert.equal(first.value, true);
+  const second = await evaluator.evaluate(
+    `const { setupBrowserRuntime } = await import(${JSON.stringify(clientEntry)});\nconst reused = await setupBrowserRuntime();\n(await reused.browsers.get('1')).id`,
+  );
+  assert.equal(second.value, '1');
+  const blocked = await evaluator.evaluate(`import('node:fs').catch(error => [error.name, error.code])`);
+  assert.deepEqual(blocked.value, ['UnifiedError', 'INVALID_ARGUMENT']);
+  const readonly = await evaluator.evaluate(`__cxuImport = 1; Object.getOwnPropertyDescriptor(globalThis, '__cxuImport').writable`);
+  assert.equal(readonly.value, false);
 });

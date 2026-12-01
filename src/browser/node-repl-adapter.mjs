@@ -17,7 +17,13 @@ export const DEFAULT_CODEX_APP_VERSION = '26.1120.50957';
 
 const MAX_OUTPUT_ITEMS = 200;
 const MAX_NOTIFICATION_ITEMS = 64;
-const MAX_OUTPUT_CHAR_BUDGET = 120_000;
+/**
+ * Per-call output ceiling. Raised from `120_000` to `160_000` so the native `control-chrome` flow
+ * (`nodeRepl.write(await browser.documentation())` right after the first connection) returns the
+ * full documentation without truncation. Kept in sync with `MAX_DOCUMENTATION_CHARS` in
+ * `src/browser/worker.mjs`.
+ */
+export const MAX_OUTPUT_CHAR_BUDGET = 160_000;
 const MAX_DISPOSE_HOOK_TIMEOUT_MS = 1500;
 const RUNNING_HOOK_GRACE_MS = 200;
 const ELICITATION_META_KEYS = [
@@ -295,11 +301,18 @@ export class NodeReplAdapter {
       collector.outputsTruncated = true;
       return;
     }
-    const normalized = truncateText(String(text));
+    // A single write may use the whole per-call budget (native documentation dumps are one write).
+    const normalized = truncateText(String(text), MAX_OUTPUT_CHAR_BUDGET);
     const remaining = MAX_OUTPUT_CHAR_BUDGET - collector.outputChars;
-    const clipped = normalized.length > remaining ? `${normalized.slice(0, Math.max(0, remaining))}... [truncated]` : normalized;
-    collector.outputs.push(clipped);
-    collector.outputChars += clipped.length;
+    if (normalized.length > remaining) {
+      const clipped = `${normalized.slice(0, Math.max(0, remaining))}... [truncated]`;
+      collector.outputs.push(clipped);
+      collector.outputChars += clipped.length;
+      collector.outputsTruncated = true;
+      return;
+    }
+    collector.outputs.push(normalized);
+    collector.outputChars += normalized.length;
   }
 
   recordNotification(item) {

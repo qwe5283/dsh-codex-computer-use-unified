@@ -1,5 +1,5 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
-import { pathToFileURL } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { discoverBrowserDesktop } from '../shared/discovery.mjs';
 import { BrowserUseError, ERROR_CODES, FAILURE_STAGES, describeBrowserError } from '../shared/errors.mjs';
 import { createWorkerProtocol } from '../shared/ipc.mjs';
@@ -23,7 +23,80 @@ async function loadBrowserModules(runtime) {
   }
 }
 
-const clipDoc = text => (typeof text === 'string' ? truncateText(text, 120_000) : null);
+/**
+ * Documentation clip ceiling. Kept in sync with `MAX_OUTPUT_CHAR_BUDGET` in
+ * `node-repl-adapter.mjs` so the native `control-chrome/SKILL.md` contract
+ * (`nodeRepl.write(await browser.documentation())` must arrive complete on the first connection)
+ * also holds for the `codex_browser_setup` documentation payload.
+ */
+const MAX_DOCUMENTATION_CHARS = 160_000;
+
+const clipDoc = text => (typeof text === 'string' ? truncateText(text, MAX_DOCUMENTATION_CHARS) : null);
+
+/**
+ * The only native module `codex_browser_js` may dynamically import: the Chrome/Edge
+ * `browser-client.mjs` entry of the locally installed (or mirrored) Codex `chrome` plugin.
+ */
+const NATIVE_BROWSER_CLIENT_SUFFIX = '/scripts/browser-client.mjs';
+const WINDOWS_DRIVE_PATH_RE = /^[a-z]:\//i;
+const MODULE_SCHEME_RE = /^[a-z][a-z0-9+.-]*:/i;
+
+/**
+ * Normalize a dynamic-import specifier to a POSIX-style absolute path, or `null` when it is not a
+ * whitelistable module location (relative path, `..` traversal, bare/`node:`/`data:`/`http:` URL).
+ *
+ * Accepted inputs: Windows absolute paths (`C:\dir\x.mjs`), POSIX absolute paths (`/dir/x.mjs`) and
+ * `file:///` URLs. Backslashes are unified to `/` and comparisons are case-insensitive.
+ */
+export function normalizeModuleSpecifier(specifier) {
+  if (typeof specifier !== 'string') return null;
+  const raw = specifier.trim();
+  if (!raw) return null;
+  // Reject traversal before URL parsing resolves `..` away, so both raw paths and file URLs fail closed.
+  if (raw.replace(/\\/g, '/').split('/').includes('..')) return null;
+  let filePath = raw;
+  if (/^file:\/\//i.test(raw)) {
+    try {
+      filePath = fileURLToPath(raw);
+    } catch {
+      return null;
+    }
+  } else if (MODULE_SCHEME_RE.test(raw) && !WINDOWS_DRIVE_PATH_RE.test(raw.replace(/\\/g, '/'))) {
+    // `node:fs`, `data:...`, `https://...`, `file:relative` and every other non-path scheme.
+    return null;
+  }
+  const unified = filePath.replace(/\\/g, '/');
+  if (!WINDOWS_DRIVE_PATH_RE.test(unified) && !unified.startsWith('/')) return null;
+  if (unified.split('/').includes('..')) return null;
+  return unified;
+}
+
+/**
+ * Controlled module loader for the browser `node:repl`.
+ *
+ * The native `control-chrome/SKILL.md` flow starts with
+ * `const { setupBrowserRuntime } = await import("<plugin root>/scripts/browser-client.mjs")`.
+ * Instead of touching the filesystem (the mirror only ships a comment-only placeholder stub) this
+ * resolver hands back a frozen facade whose `setupBrowserRuntime()` returns the *already
+ * initialized* worker agent, so `decorateTab`, `NodeReplAdapter`, `BrowserAccessBroker` grants and
+ * `LiveCaptureSession` stay exactly as they are. Everything else is rejected as a security error.
+ */
+export function createNativeBrowserImportResolver({ getAgent, clientEntry }) {
+  const allowedEntry = normalizeModuleSpecifier(clientEntry)?.toLowerCase() ?? null;
+  return function resolveNativeBrowserModule(specifier) {
+    const normalized = normalizeModuleSpecifier(specifier);
+    const key = normalized?.toLowerCase() ?? null;
+    if (key && (key === allowedEntry || key.endsWith(NATIVE_BROWSER_CLIENT_SUFFIX))) {
+      // Arguments are intentionally ignored: the session agent is initialized once, with `decorateTab`
+      // and the controlled NodeReplAdapter already installed; `globalThis.nodeRepl` is never replaced.
+      return Object.freeze({ setupBrowserRuntime: async () => getAgent() });
+    }
+    throw new BrowserUseError(
+      `拒绝在 codex_browser_js 中导入非白名单模块 ${JSON.stringify(typeof specifier === 'string' ? specifier : String(specifier))}：仅允许原生 control-chrome 的 <plugin root>/scripts/browser-client.mjs。`,
+      { code: ERROR_CODES.INVALID_ARGUMENT },
+    );
+  };
+}
 
 export function startBrowserWorker({
   discover = discoverBrowserDesktop, load = loadBrowserModules, transport, exit, timers,
@@ -112,6 +185,10 @@ export function startBrowserWorker({
         onLog: text => adapter.recordOutput(text),
         onImplicitImage: buf => adapter.recordImage(buf),
         shouldSuppressResult: value => adapter.wasAutoEmitted(value),
+        // Native `control-chrome/SKILL.md` bootstraps with
+        // `await import("<plugin root>/scripts/browser-client.mjs")`; the whitelisted resolver reuses
+        // this worker's already-decorated agent instead of loading a second runtime.
+        importResolver: createNativeBrowserImportResolver({ getAgent: () => agent, clientEntry: runtime.clientEntry }),
       });
     } catch (error) {
       signal.throwIfAborted();

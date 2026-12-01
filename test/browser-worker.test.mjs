@@ -19,7 +19,7 @@ const accessEnv = {
 const handoffFeed = { type: 'handoff', stage: 'waiting', reason: 'captcha', detail: 'Complete verification' };
 const shutdown = { v: 1, type: 'shutdown' };
 
-function fixture(t, { onSetup, holdFeed = false, workerOptions, handleRpc } = {}) {
+function fixture(t, { onSetup, holdFeed = false, workerOptions, handleRpc, documentation } = {}) {
   const transport = new EventEmitter();
   const messages = [];
   const feedCallbacks = [];
@@ -46,7 +46,10 @@ function fixture(t, { onSetup, holdFeed = false, workerOptions, handleRpc } = {}
       return mode === 'screenshot' ? Buffer.from(result.data, 'base64') : result.state;
     },
   } };
-  const browser = { tabs: { list: async () => [tab], get: async () => tab }, documentation: async () => 'Browser docs' };
+  const browser = {
+    tabs: { list: async () => [tab], get: async () => tab },
+    documentation: documentation ?? (async () => 'Browser docs'),
+  };
   const calls = [];
   const agent = {
     tab,
@@ -477,4 +480,127 @@ test('shutdown reports unhandled cleanup failures and releases the adapter', { t
   assert.equal(await f.exited, 1);
   assert.equal(runs, 1);
   assert.equal(globalThis.nodeRepl, undefined);
+});
+
+// --- P10-04: native `control-chrome` bootstrap, output budget and documentation clip ---------------
+
+const nativeClientEntry = 'C:\\Program Files\\WindowsApps\\OpenAI.Codex_26.1120.6357.1_x64__2p2nqsd0c76g0'
+  + '\\app\\resources\\plugins\\openai-bundled\\plugins\\chrome\\scripts\\browser-client.mjs';
+const mirroredClientEntry = 'C:\\Users\\tester\\AppData\\Roaming\\dsh\\plugins\\data'
+  + '\\native-skills\\26.1120.6357.1\\chrome\\scripts\\browser-client.mjs';
+
+const withClientEntry = clientEntry => ({ workerOptions: {
+  discover: async () => ({ version: 'test-version', source: 'test-double', codexAppVersion: 'test-app', clientEntry }),
+} });
+
+test('browser JS runs the native control-chrome init cell and reuses the worker agent across cells', { timeout: 5_000 }, async t => {
+  let setups = 0;
+  const f = fixture(t, { onSetup: () => { setups++; }, ...withClientEntry(nativeClientEntry) });
+  const init = await f.reply(f.call('js', { code: `
+    const { setupBrowserRuntime } = await import(${JSON.stringify(nativeClientEntry)});
+    const nativeAgent = await setupBrowserRuntime();
+    nativeAgent === globalThis.agent
+  ` }));
+  assert.equal(init.value.result, true);
+  // The same cell shape again (const redeclaration) plus a `file:///` mirror path in a later cell.
+  const mirrorUrl = `file:///${mirroredClientEntry.replace(/\\/g, '/').replace(/ /g, '%20')}`;
+  const reuse = await f.reply(f.call('js', { code: `
+    const { setupBrowserRuntime } = await import(${JSON.stringify(mirrorUrl)});
+    const nativeAgent = await setupBrowserRuntime();
+    [nativeAgent === globalThis.agent, typeof nativeAgent.browsers.get, Object.isFrozen(await import(${JSON.stringify(mirroredClientEntry)}))]
+  ` }));
+  assert.deepEqual(reuse.value.result, [true, 'function', true]);
+  // The native bootstrap never re-initializes the runtime: exactly one setupBrowserRuntime call.
+  assert.equal(setups, 1);
+});
+
+test('browser JS rejects every non-whitelisted native module specifier as a security error', { timeout: 5_000 }, async t => {
+  const f = fixture(t, withClientEntry(nativeClientEntry));
+  for (const specifier of [
+    'node:fs', 'node:child_process', './scripts/browser-client.mjs', 'scripts/browser-client.mjs',
+    '..\\chrome\\scripts\\browser-client.mjs', 'C:\\codex\\..\\evil\\scripts\\browser-client.mjs',
+    'C:\\codex\\scripts\\other.mjs', 'C:\\codex\\scripts\\browser-client.js',
+    'https://example.test/scripts/browser-client.mjs', 'file:///C:/codex/scripts/other.mjs', '',
+  ]) {
+    const { value } = await f.reply(f.call('js', { code: `import(${JSON.stringify(specifier)}).catch(error => error.code)` }));
+    assert.equal(value.result, 'INVALID_ARGUMENT', `specifier ${JSON.stringify(specifier)} must be rejected`);
+  }
+  // Native `import()` semantics: the rejection is a promise rejection, never a synchronous throw.
+  const semantics = await f.reply(f.call('js', {
+    code: `const pending = import('node:fs'); [typeof pending.then, await pending.catch(error => error.code)]`,
+  }));
+  assert.deepEqual(semantics.value.result, ['function', 'INVALID_ARGUMENT']);
+  // An awaited rejection still surfaces the security error on the wire.
+  const failed = await f.reply(f.call('js', { code: `await import('node:child_process')` }));
+  assert.deepEqual([failed.stage, failed.code, failed.outcome], ['backend_command', 'INVALID_ARGUMENT', 'not_executed']);
+  assert.match(failed.error, /非白名单模块/);
+  // The controlled loader stays read-only and non-configurable.
+  const readonly = await f.reply(f.call('js', {
+    code: `__cxuImport = 1; delete globalThis.__cxuImport;
+      [typeof __cxuImport, Object.getOwnPropertyDescriptor(globalThis, '__cxuImport').writable]`,
+  }));
+  assert.deepEqual(readonly.value.result, ['function', false]);
+});
+
+test('native agent.browsers.get tabs keep decorateTab handoff, deliverable and live preview hooks', { timeout: 5_000 }, async t => {
+  const f = fixture(t, {
+    ...withClientEntry(nativeClientEntry),
+    handleRpc: ({ params }) => params.type === 'tab_screenshot' ? previewResponse
+      : params.type === 'tab_ax_get_state' ? { state: 'fixture', ...previewResponse } : { ok: true },
+  });
+  const request = f.call('js', { code: `
+    const { setupBrowserRuntime } = await import(${JSON.stringify(nativeClientEntry)});
+    const nativeAgent = await setupBrowserRuntime();
+    const browser = await nativeAgent.browsers.get('test-browser');
+    const [tab] = await browser.tabs.list();
+    await tab.markDeliverable({ note: 'Report' });
+    await tab.markHandoff({ reason: 'captcha', detail: 'Complete verification' });
+    await tab.getAXState();
+  ` });
+  const { value } = await f.reply(request);
+  assert.deepEqual(value.deliverables, [{ tabId: 'test-tab', url: 'https://example.test/', title: 'Fixture', note: 'Report' }]);
+  assert.deepEqual(value.handoff, {
+    tabId: 'test-tab', url: 'https://example.test/', title: 'Fixture',
+    kind: 'user-action-required', reason: 'captcha', detail: 'Complete verification',
+  });
+  const events = feedEvents(f, request);
+  assert.deepEqual(events.map(event => event.type), ['status', 'handoff', 'action-start', 'frame', 'action-end']);
+  assert.equal(events.find(event => event.type === 'frame').data, previewResponse.data);
+  assert.equal(value._cxu_preview.frame.base64, previewResponse.data);
+});
+
+test('browser JS output budget keeps a 140,000-char documentation dump intact and flags >160,000', { timeout: 10_000 }, async t => {
+  const f = fixture(t, { documentation: async () => 'D'.repeat(140_000) });
+  const documented = await f.reply(f.call('js', { code: `
+    const browser = await agent.browsers.get('test-browser');
+    nodeRepl.write(await browser.documentation());
+    'ok'
+  ` }));
+  assert.equal(documented.value.outputs.length, 1);
+  assert.equal(documented.value.outputs[0].length, 140_000);
+  assert.equal(documented.value.outputs_truncated, undefined);
+  assert.equal(documented.value.result, 'ok');
+
+  const oversized = await f.reply(f.call('js', { code: `nodeRepl.write('X'.repeat(170_000)); 'ok'` }));
+  assert.equal(oversized.value.outputs_truncated, true);
+  assert.equal(oversized.value.outputs[0].length, 160_000 + '... [truncated]'.length);
+  assert.match(oversized.value.outputs[0], /\.\.\. \[truncated\]$/);
+  // The budget is per call, so a follow-up call starts fresh.
+  const afterBudget = await f.reply(f.call('js', { code: `nodeRepl.write('y'); 'ok'` }));
+  assert.equal(afterBudget.value.outputs_truncated, undefined);
+  assert.deepEqual(afterBudget.value.outputs, ['y']);
+});
+
+test('codex_browser_setup returns a 140,000-char documentation dump in full', { timeout: 10_000 }, async t => {
+  const f = fixture(t, { documentation: async () => 'D'.repeat(140_000) });
+  const complete = await f.reply(f.call('setup', { include_docs: true }));
+  assert.equal(complete.value.documentation.length, 140_000);
+  assert.equal(complete.value.documentation_source, 'browser(test-browser).documentation()');
+});
+
+test('codex_browser_setup clips documentation above the 160,000-char budget', { timeout: 10_000 }, async t => {
+  const f = fixture(t, { documentation: async () => 'D'.repeat(170_000) });
+  const clipped = await f.reply(f.call('setup', { include_docs: true }));
+  assert.equal(clipped.value.documentation.length, 160_000 + '\n... [truncated 10000 chars]'.length);
+  assert.match(clipped.value.documentation, /\.\.\. \[truncated 10000 chars\]$/);
 });

@@ -99,7 +99,10 @@ export function buildCardMeta({ surface, action, args = {}, value = {}, extras =
     appNames: value?.window?.appNames ?? value?.appNames ?? extras.appNames,
   });
   const title = short(extras.title ?? args?.title, 120);
-  const detail = (browser ? previewDetail(extras.detail) : undefined) ?? short(handoff?.detail) ?? actionDetail(action || args.action, args);
+  const detail = (browser ? previewDetail(extras.detail) : undefined) ?? short(handoff?.detail)
+    ?? actionDetail(action || args.action, args)
+    // `codex_computer_js` runs arbitrary `sky` steps, so the worker reports the most recent sky action.
+    ?? (surface === 'computer' && action === 'js' ? short(value?.action) : undefined);
   const frameRef = buildFrameRef(value?.screenshots, { surface }) ?? (browser ? buildFrameRef([{ attachment: extras.frameRef }], { surface }) : undefined);
   const cursor = cursorMeta(value?.cursor ?? (browser ? extras.cursor : undefined));
   const reason = ['authentication', 'captcha', 'other'].includes(handoff?.reason) ? handoff.reason : 'other';

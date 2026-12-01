@@ -84,6 +84,7 @@ browser `action` 为 `setup` 或 `js`。`codex_browser_status` 和两种 `stop` 
 | `outputs` | `string[]` | `nodeRepl.write`/`console` 文本输出，Host 按上限截断。 |
 | `screenshots` | `object[]` | `{ id, base64, mediaType, width?, height?, zIndex?, label? }`；Host 保存为附件后从模型可见文本中替换为引用。 |
 | `window?` | `object` | 最近绑定的 `{ id, app, displayName, title? }`。 |
+| `action?` | `string` | 最近执行的受控 `sky.*` 动作名（如 `get_window_state`、`click`、`type_text`，供 ActivityRow 展示兜底；P10-03 加法字段）。 |
 | `capabilities` | `object` | `{ protocol: 'window2' \| 'window3', paste: boolean, disable_diff: boolean }`，以 `service_info`/`setup.methods` 的实际协商结果为准。 |
 | `reset_performed` | boolean | 本次调用是否执行了 `reset_repl`。 |
 

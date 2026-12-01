@@ -732,7 +732,8 @@ async function nativeComputerRuntime(t) {
   return { runtime, codexPath, config: { computer: { skyDir: runtime.root, codexPath } } };
 }
 
-const READONLY_STATE_CODE = 'const state = await cua.getState(); state.apps.length';
+// D23/P10-03: the computer REPL only exposes the controlled `import("@oai/sky")` → `sky` facade.
+const READONLY_STATE_CODE = 'const { sky } = await import("@oai/sky"); const apps = await sky.list_apps(); apps.length';
 
 test('P9-04 原生 codex_computer_js 冷模式：turn/end 后 worker 干净退出，下一轮重新 fork，零新增残留', {
   timeout: 180_000, skip: !windows && 'native Codex Desktop runtime requires Windows',

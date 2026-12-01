@@ -530,7 +530,7 @@ test('computer and browser REPL tools put title first, preserve metadata and val
   const { tools, computerPool, browserPool } = await fixture(t);
   const computerTool = tools.get('codex_computer_js');
   assert.deepEqual(Object.keys(computerTool.parameters.properties).slice(0, 2), ['title', 'code']);
-  const args = { title: 'Editing Notepad', code: 'await cua.getState()', reset_repl: true, timeout_ms: 5000 };
+  const args = { title: 'Editing Notepad', code: 'const { sky } = await import("@oai/sky"); await sky.list_apps()', reset_repl: true, timeout_ms: 5000 };
   const computer = await computerTool.execute(args, makeExec());
   assertCanonicalOutput(computerTool, computer);
   const computerCall = computerPool.calls.at(-1);

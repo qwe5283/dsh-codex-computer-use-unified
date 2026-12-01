@@ -2,15 +2,15 @@
 
 在 Windows 上复用本机已安装的 Codex Desktop 运行时（`@oai/cua`、`@oai/sky`、`@oai/browser-desktop` 与配套原生组件），为 DeepSeek Harness（DSH）提供统一的**电脑操控**与**外部浏览器操控**体验，并按原生 Codex CUA 的 Agent Loop 形态对齐 Skill、工具集与授权边界。
 
-> **免责声明**：本插件为社区插件，仅在运行期只读调用用户本机已安装的 Codex 运行时，**不是 OpenAI 或 DeepSeek 官方产品**，亦不包含、不打包、不再分发任何 OpenAI 专有代码、二进制程序、字体或品牌标识；随包分发的 `skills/` 文档均为本项目 MIT 原创。运行期使用插件数据目录内的私有 `CODEX_HOME`，不读写用户的 `~/.codex`。详情见 [第三方组件说明](docs/third-party-notices.md)。
+> **免责声明**：本插件为社区插件，仅在运行期只读调用用户本机已安装的 Codex 运行时，**不是 OpenAI 或 DeepSeek 官方产品**，亦不包含、不打包、不再分发任何 OpenAI 专有代码、二进制程序、字体、品牌标识或原生 Skill/文档；`codex-computer-use` 与 `codex-browser-use` 两套 Skill 在运行期由宿主进程从本机 Codex Desktop 安装目录**只读镜像**到插件私有数据目录，不随包分发。运行期使用插件数据目录内的私有 `CODEX_HOME`，不读写用户的 `~/.codex`。详情见 [第三方组件说明](docs/third-party-notices.md)。
 
 ---
 
 ## 核心特性
 
-- **内置渐进式 Skill**：随包分发 100% 原创的 `codex-computer-use` 与 `codex-browser-use` 两个 Skill（含操作规程、API 速查与确认/安全矩阵），进入 `<available_skills>` 后按需 `skill()` 加载，替代冗长的工具描述。默认 `toolActivation: 'skill'` 下按 Skill 的 `when` 动态解锁对应工具集；宿主缺少 `skills` 服务或 `skill` 工具时自动降级为常驻可用。
-- **电脑侧持久 JS REPL**：`codex_computer_js` 在独立 computer worker 内运行持久 JavaScript，暴露受控 `cua` facade（`cua.getState()`、`cua.getApp({ windowId })` 与窗口绑定方法），并用加固 VM（`codeGeneration: { strings: false, wasm: false }`、拒绝动态 `import()`）+ JSON 字符串桥隔离宿主；每次调用带前置 `title` 作为活动行流式摘要。能力按 `setup.methods` 动态协商 Window2/Window3：Window2 fallback 下 `paste` 退化为 `type_text`、`disable_diff` 不下发。配套 `codex_computer_status`（零 worker 只读诊断）与 `codex_computer_stop`（显式停止并失效旧观察）。
-- **浏览器侧持久 JS REPL**：`codex_browser_js` 在同一会话内保持 REPL 变量与标签页绑定，支持前置 `title`，执行期间通过鉴权 long-poll 实时刷新 `BrowserUseCard` 预览帧、代理光标与人工接管态。
+- **原生 Skill 运行时镜像（D23）**：`codex-computer-use` 与 `codex-browser-use` 两套 Skill **不随插件分发**，由宿主进程在沙箱外**只读镜像**本机已安装 Codex Desktop 的原生 `plugins/computer-use` 与 `plugins/chrome`（明确排除 `plugins/browser` IAB）到 `<pluginDataDir>/native-skills/<codexVersion>/`，磁盘镜像保持原生内容不变，仅在返回给模型的正文顶部拼接精简的 DSH 宿主适配头（工具名映射、`title`/`reset_repl`/`confirm` 约定）。进入 `<available_skills>` 后按需 `skill()` 加载，替代冗长的工具描述；默认 `toolActivation: 'skill'` 下按 Skill 的 `when` 动态解锁对应工具集；宿主缺少 `skills` 服务或 `skill` 工具时自动降级为常驻可用。**无降级回退**：未安装 Codex Desktop 或原生文件缺失时记录错误日志并跳过注册，不回退任何内置文案。
+- **电脑侧持久 JS REPL**：`codex_computer_js` 在独立 computer worker 内运行持久 JavaScript，统一为原生入口 `await import("@oai/sky")` → 受控 `sky`（`sky.list_apps()` / `list_windows()` / `get_window_state()` / `click()` 等 Window2/Window3 API），并用加固 VM（`codeGeneration: { strings: false, wasm: false }`、未白名单的动态 `import()` 一律拒绝）+ JSON 字符串桥隔离宿主；每次调用带前置 `title` 作为活动行流式摘要。能力按 `setup.methods` 动态协商 Window2/Window3：Window2 fallback 下 `paste` 退化为 `type_text`、`disable_diff` 不下发。配套 `codex_computer_status`（零 worker 只读诊断）与 `codex_computer_stop`（显式停止并失效旧观察）。
+- **浏览器侧持久 JS REPL**：`codex_browser_js` 在同一会话内保持 REPL 变量与标签页绑定，支持前置 `title`，执行期间通过鉴权 long-poll 实时刷新 `BrowserUseCard` 预览帧、代理光标与人工接管态。REPL 直接复用原生 `control-chrome` 流程：`await import("<plugin root>/scripts/browser-client.mjs")` 由白名单解析器返回受控 `setupBrowserRuntime`（返回当前 worker 已挂载 `decorateTab` 与受控 `NodeReplAdapter` 的同一个 `agent`，不重复初始化、不绕过 `BrowserAccessBroker`/`LiveCaptureSession`），其他模块名一律安全拒绝；单次输出预算提升至 160,000 字符，首次连接即可完整输出 `browser.documentation()`。
 - **结构化工具输出**：全部工具声明对象化的 `output.schema`（结果、输出流、截图、窗口、能力与状态字段），改善 DSH PTC（`run_code`）的 SDK 类型提示；卡片所需的结构化元数据仍经 `output.presentationMeta` → `block.meta.cxu` 传递（模型不可见）。
 - **双运行时隔离**：电脑操控（单主 `SingleOwnerPool`）与外部浏览器操控（每会话独立 `PerSessionPool`，上限 8 会话）运行在独立 Node 子进程中，互不干扰；电脑侧 REPL 与浏览器侧 REPL 分处不同 worker 进程（安全、故障与生命周期隔离）。
 - **对话流原生卡片体验**：
@@ -26,7 +26,7 @@
 - **操作系统**：Windows（仅支持 `win32`）
 - **Node.js**：`>= 24.9.0`
 - **DeepSeek Harness**：`>= 0.2.2-rc.5 < 0.3.0`（桌面版 `desktop` profile 为最终目标；开发期可用 `web` profile 验证）
-- **本机 Codex Desktop**：已安装并包含 `@oai/cua`、`@oai/sky`、`@oai/browser-desktop` 与 `codex.exe`（已实测适配 Codex Desktop `26.1120.6357.1`：`@oai/sky 0.7.26`、`@oai/browser-desktop 0.1.1`）
+- **本机 Codex Desktop**：已安装并包含 `@oai/cua`、`@oai/sky`、`@oai/browser-desktop`、`codex.exe` 与原生插件目录 `resources/plugins/openai-bundled/plugins/{computer-use,chrome}`（已实测适配 Codex Desktop `26.1120.6357.1`：`@oai/sky 0.7.26`、`@oai/browser-desktop 0.1.1`）；两套 Skill 由运行期只读镜像该安装目录得到，未安装时插件只记录错误日志、不注册 Skill（无内置回退）
 - **外部浏览器操控前置**：Microsoft Edge 或 Google Chrome 已安装并启用 ChatGPT 扩展，且已注册原生消息宿主 `com.openai.codexextension`
 
 ---
@@ -76,17 +76,18 @@ dsh plugin --profile desktop remove dsh-codex-computer-use-unified
 
 | 表面 | 工具名 | 能力 |
 |---|---|---|
-| 电脑操控 | `codex_computer_js` | 在持久 JavaScript REPL 中用受控 `cua` facade 观察并操作桌面应用，带前置 `title` 与结构化结果 |
+| 电脑操控 | `codex_computer_js` | 在持久 JavaScript REPL 中通过原生 `import("@oai/sky")` 的受控 `sky` 观察并操作桌面应用，带前置 `title` 与结构化结果 |
 | 电脑操控 | `codex_computer_status` | 只读检查 `@oai/cua`/`@oai/sky`、`codex.exe` 与当前 worker，不启动 worker、不访问桌面 |
 | 电脑操控 | `codex_computer_stop` | 停止当前会话的电脑 worker，使旧窗口绑定、观察与截图引用失效 |
 | 浏览器操控 | `codex_browser_status` | 只读检查 `@oai/browser-desktop`、Edge/Chrome 扩展与原生消息宿主状态 |
 | 浏览器操控 | `codex_browser_setup` | 申请外部浏览器访问授权、初始化会话隔离 REPL 并列出可用浏览器与标签页 |
-| 浏览器操控 | `codex_browser_js` | 在持久化 REPL 中通过高层 `cua` + AX 无障碍树操作浏览器并实时回传预览帧 |
+| 浏览器操控 | `codex_browser_js` | 在持久化 REPL 中直接运行原生 `control-chrome` 流程（受控 `import` 白名单 + 预注入 `agent`/`cua`）与 AX 无障碍树操作，并实时回传预览帧 |
 | 浏览器操控 | `codex_browser_stop` | 停止当前会话的浏览器工作进程、关闭命名管道并清除会话授权缓存 |
 | 旧工具（默认隐藏） | `codex_computer_read` / `codex_computer_action` | v1.0 离散工具，仅 `computer.legacyTools: true` 时注册；历史会话日志的 ActivityRow 永久保留 |
 
 ### Skill 与工具解锁
 
+- 两套 Skill（`codex-computer-use` / `codex-browser-use`）来自本机 Codex Desktop 原生插件的**运行期只读镜像**（`<pluginDataDir>/native-skills/<codexVersion>/`，排除 IAB `plugins/browser`），不随插件分发、不做任何内置文案降级；Codex 升级后镜像目录按版本自动重建并清理旧版本，镜像中的 `scripts/browser-client.mjs` 仅为 2 行纯注释占位桩（真实入口由 `codex_browser_js` 的白名单加载器接管）。
 - 默认 `toolActivation: 'skill'`：电脑侧与浏览器侧工具分别由 `codex-computer-use`、`codex-browser-use` 两个 Skill 解锁。在本会话调用 `skill({ name: 'codex-computer-use' })` 或执行 `/codex-computer-use` 后，对应工具集即进入模型工具表。
 - 需要工具始终常驻（例如自定义提示词或自动化脚本直接调用工具名）时，配置 `toolActivation: 'always'`。
 - 宿主缺少 `skills` 服务或 `skill` 工具时，插件自动降级为常驻，不会因最小 profile 丢工具。
@@ -144,7 +145,8 @@ dsh plugin --profile desktop remove dsh-codex-computer-use-unified
 
 ## 已知限制与路线图
 
-- **Window2 fallback 能力边界**：本机实测 helper 协商为 Window2，`cua` facade 的 `paste` 会退化为 `type_text`、`disable_diff` 不下发；Window3 专属能力（原生 `paste` 剪贴板恢复、diff 开关）待运行时升级后自动启用。
+- **Window2 fallback 能力边界**：本机实测 helper 协商为 Window2，受控 `sky` 的 `paste` 会退化为 `type_text`、`disable_diff` 不下发；Window3 专属能力（原生 `paste` 剪贴板恢复、diff 开关）待运行时升级后自动启用。
+- **无 Codex 安装时的 Skill 缺失**：两套 Skill 只来自本机 Codex Desktop 原生插件的只读镜像；未安装 Codex 或原生文件缺失时插件不会注册 Skill（仅记录错误日志），此时可配置 `toolActivation: 'always'` 直接使用工具，但不会回退到任何内置 Skill 文案。
 - **Windows 原生浏览器 URL 策略停止**：通过电脑操控直接操作部分桌面浏览器时，原生运行时可能因平台 URL 策略限制终止本轮；插件会识别并锁定本轮，请改用 `codex_browser_*` 浏览器操控工具。
 - **内置浏览器（IAB backend）**：v1 聚焦外部浏览器扩展操控，DSH 内置浏览器作为 IAB backend 规划在 **v1.1**；当前版本可与 `dsh-sidebar-control` 安全共存。
 - **Codex 升级兼容**：运行时与 CLI 均采用动态发现与版本指纹；如本机 Codex Store 升级导致异常，请先运行 `doctor` 诊断。
