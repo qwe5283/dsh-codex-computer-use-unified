@@ -16,8 +16,8 @@
 
 ## 红线（详见 PLAN §0.5）
 
-- 允许只读访问 `~/.codex`（调研/对照原生插件与日志），严禁写入或修改 `~/.codex` 与 Codex 安装目录；插件运行时须继续使用插件数据目录的独立私有 `CODEX_HOME`。不打包、不提交任何 OpenAI 专有资源（`.research/`、`docs/research/assets/`、`golden/`）。
-- 浏览器与电脑运行时保持分处独立进程（安全/故障/生命周期隔离，D19）；不削弱 `BrowserAccessBroker` 默认拒绝、`confirm:true` 人工确认、独立应用/站点授权（D20）和 OTP fail-closed。
+- 允许只读访问 `~/.codex` 与 Codex 安装目录（调研/对照原生插件与日志，以及宿主进程只读镜像原生 `computer-use`/`chrome` Skill 至插件私有运行数据目录，D17/D23），严禁写入或修改 `~/.codex` 与 Codex 安装目录；插件运行时须继续使用插件数据目录的独立私有 `CODEX_HOME`。不打包、不提交任何 OpenAI 专有资源（`.research/`、`docs/research/assets/`、`golden/` 及运行时镜像的原生 Skill/文档）。
+- 浏览器与电脑运行时保持分处独立进程（安全/故障/生命周期隔离，D19）；不削弱 `BrowserAccessBroker` 默认拒绝、敏感应用硬拦截表、`confirm:true` 人工确认、OTP/表单 fail-closed 与三档权限边界（D20/D22）。
 - 会在用户桌面上实际点击或输入的操作（如 P0-S4、P0-S7、实机测试），执行前先征得用户同意。
 - Client 类名加 `cxu-` 前缀；toolview key 等于工具 wire name 且 `priority:-1`。
 

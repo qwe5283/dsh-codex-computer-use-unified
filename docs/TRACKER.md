@@ -6,8 +6,8 @@
 
 | 项 | 值 |
 |---|---|
-| 当前阶段 | **P9（Agent Loop 与原生 Codex CUA 对齐，含 P8 合并项）全部开发与自动化验收收官（399/399 单测、3 档 DPI A16/B22/§4.4 7/7、`doctor` 双探针与 65 文件 `.tgz` 全绿）→ 待用户 Desktop 实机终验 `U4/U5`** |
-| 下一步 | 用户可在 `desktop` profile 卸载旧包 `dsh-codex-browser-use`/`dsh-codex-computer-use` 后安装 `.tmp/dsh-codex-computer-use-unified-0.1.0.tgz` 执行 `U4/U5` 实机终验；按需提交当前工作区更改；后续按优先级推进 P5（IAB backend） |
+| 当前阶段 | **P9（含 P8 合并项与 D22 热修）已全面收官（399/399 单测、3 档 DPI 全绿）→ 已转入 P10（原生 Codex Skill 运行时复用与双侧兼容层，D23）：前置实测已完成、文档章程与 4 份 Ticket 已拆分就绪，待用户指令派发** |
+| 下一步 | 待用户确认派发后，按 Wave 1（`P10-01` + `P10-02` 并行）→ Wave 2（`P10-03` + `P10-04` 并行）→ `P10-G` 验收执行，随后在 `desktop` profile 开展 `U4/U5` 实机终验；其后按优先级推进 P5（IAB backend） |
 | 阻塞 | 无 |
 | 最后更新 | 2026-12-01 · lead |
 
@@ -17,7 +17,7 @@
 2. **认领与单写者防冲突**：子代理不直接修改本文件（避免并行冲突）；认领与进展更新由子代理写入自己的 ticket 状态栏，lead 统一在本文件对应条目后标注 `（进行中：<agent 名>，<日期>）`。
 3. **完成与证据**：子代理将详细交付证据写回自己的 ticket「交付证据」节并向 lead 汇报；由 lead 审阅 diff 与测试后将 `[ ]` 改为 `[x]` 并附简短证据摘要（D8）。**没有证据不得勾选。**
 4. **阻塞**：在条目后加 `（阻塞：<具体原因>）`，同时更新上方「当前状态 · 阻塞」。
-5. **决策**：新决策追加到下方决策日志（D21 起编号）；影响规格时同步 [PLAN.md](PLAN.md) 并注明决策号。
+5. **决策**：新决策追加到下方决策日志（D24 起编号）；影响规格时同步 [PLAN.md](PLAN.md) 并注明决策号。
 6. **范围变化**：活跃条目只增不删，废弃条目用 ~~删除线~~ 注明原因；完整收官的发布周期整体归档至 `docs/archive/`。
 7. **收工**：更新「当前状态」并在会话日志末尾追加一条记录（本文件仅保留近期会话，旧日志定期归档）。
 
@@ -37,7 +37,28 @@
 
 ---
 
-## P9 · Agent Loop 与原生 Codex CUA 深度对齐（当前活跃，D15/D18–D20）
+## P10 · 原生 Codex Skill 运行时复用与双侧兼容层（待派发，D23）
+
+> 前置实测证据（2026-12-01，本机 `DSH 0.2.2-rc.5` + `OpenAI.Codex 26.1120.6357.1` + `Node v24.14.0`）：
+> 1. `dsh-fs-sandbox/src/index.ts:7-8` 三档权限均不拦截 `read`；`dsh-tool-fs/src/read-render.ts:14` 单次读取上限 `50 KB / 2000 行`（原生 `computer-use` 单份 docs 最大 `13.9 KB / 260 行`）。
+> 2. Node v24 无 `--experimental-vm-modules` 时 `vm.Script({ importModuleDynamically })` 抛 `ERR_VM_DYNAMIC_IMPORT_CALLBACK_MISSING_FLAG`；实测词法重写 `import(...)` → 白名单 `__cxuImport(...)` 在电脑侧 hardened VM 与浏览器侧 `node:repl` 双双跑通（零实验 flag + VM 纵深防御）。
+> 3. DSH 工具管线无全局文本截断；原生 `chrome/docs/` 适用 `extension` included 文档 11 份 `25,359 chars` + `api.json` `76,501 chars`，离线探针验证 `agent.browsers.{list,get,getDefault,getForUrl}` 与 `agent.documentation.get` 直通；`MAX_OUTPUT_CHAR_BUDGET` 提至 `160,000` 可完整输出 `browser.documentation()`。
+> 4. 现有 `parseSkillMarkdown` 零修改解析原生 `computer-use`（1,416 chars）与 `control-chrome`（13,104 chars）。
+
+### Wave 1（2 路不相交写域并行，待派发）
+
+- [ ] **P10-01** 沙箱外原生 Skill 镜像器与 Provider 重构（唯一读取本机 Codex `computer-use` + `chrome` 镜像、无降级回退、注册名保持 `codex-computer-use`/`codex-browser-use`、顶部薄 DSH 适配头、移除仓库 `skills/` 与打包项，WP-1/7）· Ticket：[P10-01-native-skill-mirror.md](tickets/P10-01-native-skill-mirror.md)
+- [ ] **P10-02** 受控动态 `import()` 词法拦截器与 REPL 持久化适配（`rewriteDynamicImports` + 白名单 `__cxuImport`、双模式通用 + VM 纵深防御，WP-1/2）· Ticket：[P10-02-repl-dynamic-import.md](tickets/P10-02-repl-dynamic-import.md)
+
+### Wave 2（2 路不相交写域并行，依赖 Wave 1 审阅通过，待派发）
+
+- [ ] **P10-03** 电脑侧受控 `sky` 兼容层（彻底统一为 `import("@oai/sky")` → 受控 `sky.*` Window2/3 契约、移除 `globalThis.cua` 双接口、截图自动发射附件 + 轻量化元数据、保留全部安全/D22/ActivityRow 行为，WP-2/1）· Ticket：[P10-03-computer-sky-bridge.md](tickets/P10-03-computer-sky-bridge.md)
+- [ ] **P10-04** 浏览器侧原生 `control-chrome` 衔接、输出预算提升（160K）与文档/验收（白名单拦截 `.../scripts/browser-client.mjs`、实测 `browser.documentation()`、更新 README/MIGRATION/notices/locale/validation 与全量回归，WP-3/1/7）· Ticket：[P10-04-browser-native-verify.md](tickets/P10-04-browser-native-verify.md)
+- [ ] **P10-G** 集成验收与发版（`build:client`+`build:harness`+`check`+`npm test`+3 档 DPI+`doctor`+验证 `.tgz` 零 `skills/` 文件，交付用户 Desktop 终验 `U4/U5`，WP-6/lead）
+
+---
+
+## P9 · Agent Loop 与原生 Codex CUA 深度对齐（已收官基线，D15/D18–D22）
 
 > 诊断与调研依据：[2026-12-01-codex-parity.md](diagnostics/2026-12-01-codex-parity.md)、DSH `0.2.2-rc.5` 源码核实与原生 `@oai/cua/tinyskyAlt` 调研。
 
@@ -95,6 +116,7 @@
 | D20 | 2026-12-01 | 审批边界与安全管线对齐（修订 D12，解决 Q4）：对齐原生 Codex 与官方 `dsh-cua`，移除 `app-consent.mjs`/`elicitation.mjs` 中 `danger-full-access + approval=never` 的自动免审；应用/浏览器/站点授权严格依赖既有授权或显式 `autoApprove.{apps,browserAccess,sites}: true`；新增敏感应用硬拦截表与 `ctx.tools.guard()` | PLAN §4、P9-03 |
 | D21 | 2026-12-01 | 电脑侧 REPL 方案定案（基于 `P9-S1`）：采用方案 A（`@oai/cua/tinyskyAlt` + `@oai/sky/service` 于独立 computer worker）+ Host 受控 facade + 加固 VM/JSON 桥（禁字符串代码生成与动态 import）；按 `service_info`/`setup.methods` 动态协商 Window2/Window3；最终清理由 worker 正常退出触发（零残留） | spikes/P9-S1-cua-computer.md；PLAN §8 |
 | D22 | 2026-12-01 | 用户实机验收拍板（修订 D20）：① `danger-full-access + approval=never` 下恢复应用、浏览器访问与站点自动放行（保留敏感应用硬拦截、OTP fail-closed 与 `confirm:true` 永远询问）；② overlay 默认强调色始终保持蓝色 `#339cff`（DOM `--cxu-accent` 保持 `#0285ff`），不再被 `appearance: host` 下灰色的 `--dsw-alias-border-selected`（`#adb2b8`）覆盖 | PLAN §8；overlay-config.mjs；app-consent.mjs；elicitation.mjs |
+| D23 | 2026-12-01 | 复用本机 Codex 原生 Skill 与双侧兼容层（用户拍板，修订 D19/D21）：① 仅复用桌面 `plugins/computer-use` 与外部浏览器 `plugins/chrome`（排除 `plugins/browser` IAB）；② **无降级回退**：移除仓库原创 `skills/` 与 `package.json` `"skills"` 打包项，宿主在沙箱外只读镜像至 `<pluginDataDir>/native-skills/<codexVersion>/`（不改原生文件、不入 git/`.tgz`），`provider.get()` 顶部注入极薄 DSH 适配头；③ 注册名采用方案一，保持 `codex-computer-use` / `codex-browser-use`；④ 电脑侧接口采用方案一，`codex_computer_js` 彻底统一为受控 `import("@oai/sky")` → `sky.*`（不再保留 `globalThis.cua` 双接口）；⑤ 词法重写 `import(...)` → 白名单 `__cxuImport(...)`（零实验 flag + VM 纵深防御）同时拦截 `@oai/sky` 与 `.../scripts/browser-client.mjs` | PLAN §0.5、§4、§5 P10、§8；tickets/P10-*.md |
 
 ## 用户 E2E 待验清单（D8：由用户执行）
 
@@ -103,7 +125,7 @@
 | U1 | Web 探针点击授权卡「允许一次」与确认卡「确认执行」 | 已完成 | ✅ 已通过（2026-11-28） |
 | U2 | P0-S4b 原生顶栏中文与改配核实 | 已完成 | ✅ 已通过（2026-11-28） |
 | ~~U3~~ | ~~P0-S7 手工采集 golden 截图~~ | — | 已替代（D14） |
-| U4/U5 | Desktop 合并终验：Skill 按需加载与 `when` 解锁、`codex_computer_js` 持久 REPL 与 ActivityRow 流式 `title`/可读应用名/`failed`/主帧、`BrowserUseCard` 真实扩展多步/接管、独立应用/站点审批与设置页、3 档 DPI 与原生顶栏/暖连接（D8/D14/D18） | P9（含 P8 合并项）与 `P9-G` 完成 | ⏳ 待 P9 完成 |
+| U4/U5 | Desktop 合并终验：原生 Codex Skill 运行时镜像加载与 `when` 解锁、`codex_computer_js` 原生 `sky` REPL 与 ActivityRow 流式 `title`/可读应用名/`failed`/主帧、`BrowserUseCard` 原生 `control-chrome` 真实扩展多步/接管、三档权限（含 D22 完全权限免审）与设置页、3 档 DPI 与默认蓝原生顶栏/暖连接（D8/D14/D18/D22/D23） | P10 与 `P10-G` 完成 | ⏳ 待 P10 完成 |
 
 ## 待定问题
 
@@ -123,4 +145,5 @@
 | 2026-12-01 | lead | 完成原生 Codex vs 插件 v1.0 实测对照与 DSH Agent Loop 审查，沉淀诊断报告 [2026-12-01-codex-parity.md](diagnostics/2026-12-01-codex-parity.md)，新增 P8/P9 排期与 `D15`、`D16` 文档瘦身归档 | 见上方归档链接 |
 | 2026-12-01 | lead + res-dsh-agentloop / res-codex-cua | 完成 DSH `0.2.2-rc.5`（`ctx.skills`/`when`/`output.schema`/`dsh-cua`/`toolview`）与原生 Codex CUA（`@oai/cua/tinyskyAlt`/`@oai/sky/service`/`turn_ended`）双路源码核实；定案 `D17–D20`（解决 `Q3–Q5`）；更新 `AGENTS.md`/`PLAN.md`/`TRACKER.md` 并生成 `docs/tickets/P9-*.md` 与修订 `P8-*.md` | 转入 Wave 1 派发 |
 | 2026-12-01 | lead + wp2-p9-s1-spike / wp1-p9-01-skills / wp1-p9-03-security / wp4-p8-03-ui / wp2-p9-02-runtime / wp1-p9-02-host / wp2-p9-04-lifecycle-r2 / wp7-p9-docs-r2 | **P9（含 P8 合并项）全面收官**：完成 Wave 1（`P9-S1` 定案 D21、`P9-01` 7 份原创 Skill 与 Provider、`P9-03` 审批解耦与敏感应用硬拦截、`P8-03` ActivityRow 修复与流式 `title`）与 Wave 2（`P9-02` 加固 VM/JSON 桥 REPL + Toolset/PTC 对齐 + `P8-01/02/04`、`P9-04` `warmHelper` 暖连接与零残留生命周期、WP-7 全套文档与 `cordis.patch.yml` 同步）；审阅并根治 Cordis `ctx.plugin` 签名、`title` 误杀、`ipc.mjs` `js`/`paste`/`warmHelper` 及 `config.toml` 原生 `notify` 重写 4 项关键问题；总复验 `build:client`+`build:harness`+`check` exit 0、`npm test` **399/399**、3 档 DPI（A16/B22/§4.4 7/7）全绿、`doctor` 双探针通过，产出 65 文件 207.0 kB `.tgz` | 4 笔提交已落 `master`（`9afa5bb`..`cec6f6c`） |
-| 2026-12-01 | lead + wp1-d22-fix | **D22 实机验收热修**：恢复 `danger-full-access + approval=never` 下常规应用/浏览器访问/站点自动放行（保留敏感应用硬拦截、OTP fail-closed 与 `confirm:true`）；默认 overlay 强调色固定保留 `#339cff`、DOM `--cxu-accent` 保留 `#0285ff`（根治 `appearance: host` 读取灰色 `--dsw-alias-border-selected: #adb2b8` 变灰问题）；同步修正 Skill 文档与测试；`build:client`/`build:harness`/`check` exit 0、`npm test` **399/399**、3 档 DPI 全绿、重打 `.tgz` 并提交 | 新 `.tgz` 已就绪，用户可直接重装复验 |
+| 2026-12-01 | lead + wp1-d22-fix | **D22 实机验收热修**：恢复 `danger-full-access + approval=never` 下常规应用/浏览器访问/站点自动放行（保留敏感应用硬拦截、OTP fail-closed 与 `confirm:true`）；默认 overlay 强调色固定保留 `#339cff`、DOM `--cxu-accent` 保留 `#0285ff`（根治 `appearance: host` 读取灰色 `--dsw-alias-border-selected: #adb2b8` 变灰问题）；同步修正 Skill 文档与测试；`build:client`/`build:harness`/`check` exit 0、`npm test` **399/399**、3 档 DPI 全绿、重打 `.tgz` 并提交 | 提交 `920abff` 已落 `master` |
+| 2026-12-01 | lead | **P10 前置实测与正式方案立项（D23）**：实地核验 DSH `0.2.2-rc.5`（`dsh-fs-sandbox` 三档放行 `read`、50 KB 单读上限、`dsh-tools` 无全局截断）、Node v24（排坑 `ERR_VM_DYNAMIC_IMPORT_CALLBACK_MISSING_FLAG`，验证词法重写 `import()` → 白名单 `__cxuImport()` 在 hardened VM 与 `node:repl` 均零 flag 通过）与本机 Codex `26.1120.6357.1` 原生 `computer-use` / `chrome` Skill 与文档；按用户拍板（双方案一、无降级回退、仅计章程暂不派发）更新 `AGENTS.md`/`PLAN.md`/`TRACKER.md` 并拆分 `docs/tickets/P10-01..04` | 4 份 P10 Ticket 已就绪，待用户指令派发 |

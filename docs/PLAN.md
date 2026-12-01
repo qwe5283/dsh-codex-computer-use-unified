@@ -62,8 +62,8 @@
 
 ### 0.5 硬约束（任何阶段都不得违反）
 
-1. 允许只读访问 `~/.codex` 与 Codex 安装目录（调研/对照原生插件与日志，D17），严禁写入或修改；插件运行时仍须使用插件数据目录内的独立私有 `CODEX_HOME`，不依赖也不污染 `~/.codex`。
-2. 不打包、不提交任何 OpenAI 专有资源（字体、雪碧图、插画、图标 SVG、解包代码）；`.research/` 和 `docs/research/assets/` 不进仓库、不进 tgz。
+1. 允许只读访问 `~/.codex` 与 Codex 安装目录（调研/对照原生插件与日志，以及宿主进程只读镜像原生 `computer-use`/`chrome` Skill 至插件私有运行数据目录，D17/D23），严禁写入或修改；插件运行时仍须使用插件数据目录内的独立私有 `CODEX_HOME`，不依赖也不污染 `~/.codex`。
+2. 不打包、不提交任何 OpenAI 专有资源（字体、雪碧图、插画、图标 SVG、解包代码、原生 Skill/文档镜像）；`.research/` 和 `docs/research/assets/` 不进仓库、不进 tgz。
 3. 浏览器和电脑两套运行时必须分处独立进程（F5）；`BrowserAccessBroker` 的默认拒绝语义不得削弱。
 4. `confirm:true` 在任何权限模式下都要人工确认；`browser_auth`/OTP 类 elicitation 一律 fail-closed；授权只能由用户本人给出。
 5. Client 样式类名统一加 `cxu-` 前缀，不覆盖 `--dsw-*`，不替换 `root`、`sidebar`、`conversation.*` 等大插槽。
@@ -178,20 +178,20 @@ dsh-codex-computer-use-unified/
 
 ---
 
-## 4. 技能与工具面（对齐原生 Codex CUA，兼顾旧工具兼容）
+## 4. 技能与工具面（对齐原生 Codex Skill 与双侧兼容层，D19/D23）
 
 | 入口 | 来源 | Client 视图 | 备注 |
 |---|---|---|---|
-| 内置 Skill：`codex-computer-use` / `codex-browser-use`（P9-01，D19） | 新增（子插件 `ctx.plugin({inject:['skills']})` + `registerProvider`） | —（进入 `<available_skills>` 与 `skill()` 加载） | 100% 原创 Markdown + 附属文档 `resourceBase`（操作规程、API 速查、4 级确认矩阵、硬拒绝清单）；替代工具 `description` 长文。`toolActivation: 'skill'`（默认）下按 `dsh-tool-office` 模式通过 `when` 解锁对应工具集，缺 `skills`/`skill` 工具时自动降级常驻 |
-| `codex_computer_js`（P9-02，D19） | 新增（对称 `codex_browser_js`） | ActivityRow（流式读取 `title` 为主摘要） | 独立 computer worker 内的持久 JS REPL（受控 `cua` facade、前置 `title` 参数、JS 侧过滤、Window3 AX diff / `paste`） |
+| 原生 Skill 运行时镜像：`codex-computer-use` / `codex-browser-use`（P9-01 起建，P10-01 按 D23 切换） | 子插件 `ctx.plugin({inject:['skills']})` + `registerProvider`（唯一源自本机 Codex Desktop，无降级回退） | —（进入 `<available_skills>` 与 `skill()` 加载） | 宿主进程在沙箱外只读镜像本机 Codex 的 `plugins/computer-use` 与 `plugins/chrome`（排除 `plugins/browser` IAB）至 `<pluginDataDir>/native-skills/<codexVersion>/`；不修改镜像原文，在 `provider.get()` 正文顶部动态注入精炼 DSH 宿主适配头（映射工具名、`title`、`confirm:true` 与 `status/stop`）。注册名保持 `codex-computer-use` / `codex-browser-use`（兼顾 Slash 命令与防撞名）；`toolActivation: 'skill'`（默认）下按 `when` 解锁对应工具集，缺 `skills`/`skill` 工具时自动降级常驻 |
+| `codex_computer_js`（P9-02 起建，P10-03 按 D23 统一至受控 `sky`） | 新增（对称 `codex_browser_js`） | ActivityRow（流式读取 `title` 为主摘要） | 独立 computer worker 内的加固持久 JS REPL（前置必填 `title`；P10 彻底统一为受控 `import("@oai/sky")` → `sky.*`，对齐原生 `computer-use/docs/api.md` Window2/3 契约，不再保留 `globalThis.cua` 双接口；截图自动发射附件、返回轻量化元数据） |
 | `codex_computer_status` / `codex_computer_stop`（P9-02，D19） | 新增（对称 `codex_browser_status`/`_stop`） | 紧凑 ActivityRow | 仅只读环境诊断与显式停止 worker（不诱导常规必走） |
 | `codex_computer_read` / `codex_computer_action`（旧工具，D19） | B（默认隐藏：`computer.legacyTools: false`） | ActivityRow（历史日志永久保留 toolview） | 显式开启 `computer.legacyTools: true` 时注册；并入 P8 修复（`text_mode: 'focus'` 默认、控件树保留、`query`、`set_value` 预检、错误根因、`paste`/`get_window`/`disable_diff`） |
 | `codex_browser_setup` / `_status` / `_stop` | A | 紧凑 ActivityRow | 保持兼容；精简描述并补齐结构化 `output.schema` |
-| `codex_browser_js` | A | **BrowserUseCard**（支持流式 `title`） | 一次调用对应一张卡片，卡片内按动作刷新帧；补齐前置 `title` 与结构化 `output.schema` |
-| （P5）IAB backend | C 的思路 | 同上 + 侧栏工具栏 | 作为 `cua.getTab` 的一个 backend 暴露，不新增工具名 |
+| `codex_browser_js`（P10-04 按 D23 衔接原生 `control-chrome`） | A | **BrowserUseCard**（支持流式 `title`） | 一次调用对应一张卡片，卡片内按动作刷新帧；补齐前置 `title`、结构化 `output.schema` 与词法白名单 `import(".../scripts/browser-client.mjs")` 受控拦截（返回 `{ setupBrowserRuntime: async () => agent }`，保持 `BrowserAccessBroker` 与实时预览流；输出预算提升至 160K 容纳完整 `browser.documentation()`） |
+| （P5）IAB backend | C 的思路 | 同上 + 侧栏工具栏 | 作为 `cua.getTab` / `agent.browsers.get("iab")` 的一个 backend 暴露，不新增工具名 |
 
 - v1.0 输出 `output.schema` 为 `{}`；P9 统一补齐结构化对象 `output.schema` 以改善 DSH PTC（`run_code`）SDK 类型提示。卡片需要的**结构化元数据**（surface、action、app、title、status、handoff、cursor、frameRef）继续通过 `output.presentationMeta` → `block.meta.cxu` 传递（D9）；运行态 `title` 由 Client 通过 `block.args.text('title')` 流式读取。
-- 审批与安全管线（D12/D20）：`confirm:true` 在任何权限模式下都必须人工确认；应用授权、浏览器访问授权与站点授权解耦于 `danger-full-access + approval=never`（对齐原生 Codex 与官方 `dsh-cua`），仅已有会话/持久授权或显式配置 `autoApprove.{apps,browserAccess,sites}: true` 才免询问；新增敏感应用拦截表与同步 `ctx.tools.guard()` 硬拒绝层。
+- 审批与安全管线（D12/D20/D22）：敏感应用拦截表（17 条规则）与同步 `ctx.tools.guard()` 最先执行硬拒绝；OTP/表单类 elicitation 一律 fail-closed；`confirm:true` 在任何权限模式下都必须人工确认；在 `danger-full-access + approval=never` 下自动放行常规应用、浏览器访问与站点授权（D22），其他权限/审批模式下严格依赖会话/持久授权或显式配置 `autoApprove.{apps,browserAccess,sites}: true`。
 - 配置键保持命名空间形式：`computer.timeoutMs`、`computer.legacyTools`、`browser.timeoutMs`、`*.approvalTimeoutMs`、`toolActivation`、`autoApprove.{apps,browserAccess,sites}`，并兼容读取旧键。
 
 ---
@@ -210,19 +210,31 @@ dsh-codex-computer-use-unified/
 | P6 · 视觉回归与生命周期 QA | pixelmatch + 自动文字 mask、3 档 DPI（Harness + Web 12/12）与 16 项实进程零残留清理回归 | ✅ 已完成 |
 | P7 · 文档、发布与启动热修 | `README`、`DETAIL`、自绘资源、`MIGRATION`、`.tgz` 打包安装验证及 `conflicts.mjs` 启动热修（339/339 单测） | ✅ 已完成 |
 
-### P9 · Agent Loop 与原生 Codex CUA 深度对齐（当前活跃阶段，D15/D18–D20，优先落地）
+### P9 · Agent Loop 与原生 Codex CUA 深度对齐（已完成基线，D15/D18–D22）
 
-> 调研与诊断依据：[2026-12-01-codex-parity.md](diagnostics/2026-12-01-codex-parity.md) §4、DSH `0.2.2-rc.5` 源码核实及原生 `@oai/cua/tinyskyAlt` 调研；单任务规格见 `docs/tickets/P9-*.md` 与 `docs/tickets/P8-*.md`（D16）。
+> 调研与诊断依据：[2026-12-01-codex-parity.md](diagnostics/2026-12-01-codex-parity.md) §4、DSH `0.2.2-rc.5` 源码核实及原生 `@oai/cua/tinyskyAlt` 调研；单任务规格见 `docs/tickets/P9-*.md` 与 `docs/tickets/P8-*.md`（D16）。已收官并合入 `master`（含 D22 实机验收热修），自动化验证 `399/399` 全绿。
 
 - **Wave 1（4 路不相交写域并行）**：
   - **P9-S1（WP-2 Spike）**：实测 computer-only `NodeReplHost` 加载 `@oai/cua/tinyskyAlt` + `@oai/sky/service`（`CUA_REPL_ENABLED_SURFACES=computer`、私有 `CODEX_HOME`、`withSuspendedTimeout`、`end_turn` 暖连接与零残留、受控 facade 隔离），产出 `docs/spikes/P9-S1-cua-computer.md` 定案方案 A/B。
-  - **P9-01（WP-1/7）**：实现 `src/host/skills.mjs`（子插件 `ctx.plugin({ inject: ['skills'] })` + `registerProvider` + `createSkillActivationGate`）与 100% 原创内置 Skill 包 `skills/codex-computer-use/`、`skills/codex-browser-use/`（含附属 docs），接入 `package.json` `files` 与 `scripts/check.mjs`。
-  - **P9-03（WP-1/2/3/5，D20）**：实现 `src/shared/security-policy.mjs`（敏感应用拦截表 + 同步 `ctx.tools.guard()`）、解耦 `app-consent.mjs` / `elicitation.mjs` 与 `danger-full-access + never` 的免审、扩展 `config.mjs`（`computer.legacyTools`、`toolActivation`、`autoApprove.sites`）。
+  - **P9-01（WP-1/7）**：实现 `src/host/skills.mjs`（子插件 `ctx.plugin({ inject: ['skills'] })` + `registerProvider` + `createSkillActivationGate`）与 100% 原创内置 Skill 包 `skills/codex-computer-use/`、`skills/codex-browser-use/`（含附属 docs），接入 `package.json` `files` 与 `scripts/check.mjs`（P10-01 按 D23 替换为运行时只读镜像原生 Skill）。
+  - **P9-03（WP-1/2/3/5，D20/D22）**：实现 `src/shared/security-policy.mjs`（敏感应用拦截表 + 同步 `ctx.tools.guard()`）、扩展 `config.mjs`（`computer.legacyTools`、`toolActivation`、`autoApprove.sites`），并在 D22 校准完全权限自动放行与默认蓝色保留。
   - **P8-03（WP-1/4，UI 优先合并）**：修复 ActivityRow 4 项渲染缺陷（可读应用名、`failed` 文案与样式、多图层主窗口 `frameRef`、运行态与 `title` 流式展示 `block.args.text('title')`），并提前注册 `codex_computer_js`/`_status`/`_stop` toolview 与 `codex_browser_js` `title` 展示。
 - **Wave 2（依赖 `P9-S1` 与 Wave 1 审阅通过）**：
   - **P9-02（WP-1/2/3/4，并入 P8-01/02/04）**：抽取共享 `NodeReplHost` + `ReplEvaluator`，落地 `codex_computer_js` / `codex_computer_status` / `codex_computer_stop`（带前置 `title` 与结构化 `output.schema`）、接入 Skill `when` 动态解锁与 Slash Command 联动、瘦身全量工具 `description`；同步修复 `errors.mjs` 脱敏根因透传、`set_value` 预检及 `computer.legacyTools` 模式下的 `text_mode: 'focus'` / `query` / `paste` / `get_window` / `disable_diff`。
   - **P9-04（WP-2）**：按 `P9-S1` 结论落地 `turn/end` 发送 `end_turn` RPC 暖连接保活（含空闲超时与强制回收），通过全量 P6-04 生命周期零残留回归。
-- **验收（P9-G）**：全量单测、视觉/DPI 回归与 `dsh --profile web` Skill→REPL 实机闭环全绿；以模型无关指标验收（画图同剧本单步工具文本字节显著收敛、零误报失败、主帧正确、零残留）；更新 README / MIGRATION / DETAIL 并打包交付用户 Desktop 终验（`U4`/`U5` 合并验收）。
+- **验收（P9-G）**：全量单测、视觉/DPI 回归与打包校验全绿。
+
+### P10 · 原生 Codex Skill 运行时复用与双侧兼容层（当前待派发阶段，D23）
+
+> 前置实测依据（2026-12-01，基于 `DSH 0.2.2-rc.5`、`OpenAI.Codex 26.1120.6357.1`、`Node v24.14.0`）：① `dsh-fs-sandbox` 所有三档模式下 `read` 均不受写沙箱拦截且单次上限 50 KB / 2,000 行（远大于原生 `computer-use` 单份 docs 最大 13.9 KB）；② Node v24 默认无 `--experimental-vm-modules`，`vm.Script({ importModuleDynamically })` 直接抛 `ERR_VM_DYNAMIC_IMPORT_CALLBACK_MISSING_FLAG`，验证通过词法重写 `import(...)` → 白名单 `__cxuImport(...)`（零实验 flag + VM 纵深防御）；③ DSH 工具管线无全局文本截断，`chrome/docs/` 适用 `extension` 文档 + `api.json` 在 160K 预算内可一次性完整输出；④ 现有 `parseSkillMarkdown` 零修改解析两份原生 `SKILL.md`。单任务规格见 `docs/tickets/P10-*.md`（D16）。
+
+- **Wave 1（2 路不相交写域并行）**：
+  - **P10-01（WP-1/7）**：新增 `src/host/native-skills.mjs` 沙箱外只读镜像器与 `discovery.mjs` 原生插件目录发现；改造 `src/host/skills.mjs` 唯一读取本机 Codex 镜像（`computer-use` + `chrome`，排除 `browser` IAB，无降级回退），注册名保持 `codex-computer-use` / `codex-browser-use`，`provider.get()` 顶部动态注入精炼 DSH 宿主适配头；删除仓库 `skills/` 目录与 `package.json` `"skills"` 打包项并更新 `scripts/check.mjs`。
+  - **P10-02（WP-1/2）**：在 `src/shared/repl-eval.mjs` 现有词法状态机中新增 `rewriteDynamicImports(source)` 与只读白名单 `__cxuImport` 机制，同时兼容电脑侧 hardened VM（`globalThis.*` 持久化 + `{ ... }` 块作用域）与浏览器侧 `node:repl`，保留 VM `importModuleDynamically` 硬拦截纵深防御。
+- **Wave 2（2 路不相交写域并行，依赖 Wave 1 审阅通过）**：
+  - **P10-03（WP-2/1）**：在 `src/computer/computer-cua.mjs` 构建完整受控 `sky` facade（通过 `import("@oai/sky")` 返回 `{ sky }`，对齐原生 `computer-use/docs/api.md` Window2/3 契约），彻底取代 `globalThis.cua` 双接口；截图自动发射附件且返回轻量化 `screenshots[]` 元数据；完整保留敏感应用硬拦截、窗口校验、D22 权限与 ActivityRow 映射；同步 `tools.computer.mjs` / `status.mjs`。
+  - **P10-04（WP-3/1/7）**：在 `src/browser/worker.mjs` 挂载白名单 `__cxuImport`（拦截 `.../scripts/browser-client.mjs` 返回 `{ setupBrowserRuntime: async () => agent }`，保持 `BrowserAccessBroker`、授权与实时预览流）；[node-repl-adapter.mjs](../src/browser/node-repl-adapter.mjs) 输出预算升至 `160_000` 保证原生 `browser.documentation()` 完整无截断；同步更新工具描述、用户文档与 locale，完成全量回归与打包交付。
+- **验收（P10-G）**：`build:client` + `build:harness` + `check` + `npm test` + 3 档 DPI 矩阵 + `doctor` + 打包不含任何 `skills/` 校验全绿，交付用户 Desktop 终验（`U4/U5`）。
 
 ### P8 · 旧离散工具与实机缺陷治理（D18：已拆解并入 P9 Wave 1/2 协同交付）
 
@@ -275,7 +287,9 @@ dsh-codex-computer-use-unified/
 | 版权和商标 | 不打包任何 OpenAI 资源；美术自绘；文案改写。产品名可以含「Codex」（D6：插件复用 Codex 的 CUA 运行时），但须在 README/DETAIL 标明「社区插件，非 OpenAI 或 DeepSeek 官方」，且不使用 OpenAI/ChatGPT 的 logo |
 | DSH 版本升级导致 Slot 变化 | 依赖的 Slot 写入清单，并在启动时自检；`dsh.bundle` 锁定版本范围 |
 | AX 树体积膨胀与 WinUI3 重复节点（P8/P9） | 主路径 `codex_computer_js` 走 Window3 AX diff 与 JS 侧按需筛选；旧离散工具保留 worker 内部完整控件树以支持 `element_index` 与 `set_value` 预检，Host 默认 `text_mode: 'focus'` + `query` 过滤输出 |
-| 电脑侧 REPL 进程/沙箱越权与最小 profile 缺 `skills`（P9） | 保留双独立 worker 进程隔离（F5/D19）；REPL 仅暴露受控 `cua` facade（隐藏原始 `sky`/`computer`，不暴露 `BrowserAccessBroker`）；`skills` 通过子 `ctx.plugin({ inject: ['skills'] })` 注册，缺 `skills`/`skill` 工具时 `when` 自动降级为直接可用 |
+| 电脑侧 REPL 进程/沙箱越权与最小 profile 缺 `skills`（P9/P10） | 保留双独立 worker 进程隔离（F5/D19）；电脑侧 hardened VM 通过词法重写 `import()` 仅白名单放行 `'@oai/sky'` 返回受控 `sky` 桥接（同时保留 VM `importModuleDynamically` 硬拦截、禁止 `codeGeneration`、不暴露 `BrowserAccessBroker`）；`skills` 通过子 `ctx.plugin({ inject: ['skills'] })` 注册，缺 `skills`/`skill` 工具时 `when` 自动降级为直接可用 |
+| 原生 Codex Skill 升级漂移或目录缺失（P10，D23） | 镜像器按 Codex 版本号原子同步并在缺失/解析失败时明确日志报错、跳过注册（不设静默回退掩盖问题）；单测保留双原生目录结构的 fixture 校验；未来 Codex 切换 `unified-computer-use` 时通过显式报错第一时间定位 |
+| 原生 `control-chrome` 首次文档输出体积大导致截断重试（P10-04） | DSH 工具管线无全局文本截断；`node-repl-adapter.mjs` 输出预算提升至 `160_000` 字符并在 P10-04 实测 `browser.documentation()` 展开字节数与开场 token |
 | Helper 跨轮保活导致孤儿进程或状态串扰（P9-04） | 先经 `P9-S1` Spike 实测 `end_turn` 清理与空闲超时回收，必须通过 P6-04 全量 16 项生命周期/退出零残留回归才允许合入 |
 
 ---
@@ -306,8 +320,9 @@ dsh-codex-computer-use-unified/
 | D20 | 审批边界与安全管线对齐（修订 D12，2026-12-01，解决 `Q4`） | 对齐原生 Codex 与 DSH 官方 `dsh-cua`：移除 `app-consent.mjs` 与 `elicitation.mjs` 中 `danger-full-access + approval=never` 的自动免审放行；应用、浏览器访问与站点授权严格依赖会话/持久授权或显式配置 `autoApprove.{apps,browserAccess,sites}: true`；新增敏感应用拦截表（密码管理器、UAC/安全中心、锁屏等）并通过 `ctx.tools.guard()` + worker 受控 facade 双层硬拒绝 | §4、P9-03 |
 | D21 | 电脑侧 REPL 方案定案与安全边界（基于 `P9-S1` 实证，2026-12-01） | 采纳**方案 A（原生 `@oai/cua/tinyskyAlt` + `@oai/sky/service` 于独立 computer worker 内）+ Host 受控 facade + 加固 VM/JSON 桥**（VM 内创建包装函数/Promise、JSON 字符串跨界、`codeGeneration: { strings: false, wasm: false }`、拒绝动态 `import()`，杜绝构造器逃逸）；按 `service_info`/`setup.methods` 动态协商 Window2 vs Window3 能力（实机当前为 Window2 fallback，不得硬假设 Window3 `paste`/`disable_diff`）；`@oai/sky/service` 无公开 `close()`，最终清理由 worker 正常退出触发（已实证零残留） | P9-02、P9-04、§4 |
 | D22 | 完全权限免审恢复与默认蓝色保留（用户实机验收拍板，修订 D20，2026-12-01） | ① 在 `danger-full-access + approval=never` 下恢复应用授权、浏览器访问与站点授权自动放行（回归 `b5c054c` 体验）；仍保留敏感应用硬拦截表（先于放行）、OTP/表单 fail-closed 与 `confirm:true` 永远询问；② `computer.overlay.accentColor` 未显式配置时**始终默认保留 Codex 经典蓝 `#339cff`**，DOM `--cxu-accent` 在 `appearance: host` 下亦保留 `#0285ff`，不再跟随 DSH 灰色的 `--dsw-alias-border-selected`（`#adb2b8`） | P9-03、P2-06、§4、§8 |
+| D23 | 复用本机 Codex 原生 Skill 与双侧兼容层（用户拍板，修订 D19/D21，2026-12-01） | ① 仅复用后两者：本机 Codex Desktop 原生 `plugins/computer-use`（桌面）与 `plugins/chrome`（外部浏览器），继续排除 `plugins/browser`（IAB）；② **无降级回退**：移除仓库内原创 `skills/` 副本与 `package.json` `"skills"` 打包项，由宿主进程在沙箱外只读镜像至 `<pluginDataDir>/native-skills/<codexVersion>/`（不修改原生文件，不入 git/`.tgz`），并在 `provider.get()` 正文顶部动态注入极薄 DSH 宿主适配头；③ **注册名采用方案一**：保持 DSH 注册名为 `codex-computer-use` / `codex-browser-use`（兼顾 Slash 命令与防撞名；电脑侧描述附简明中文触发提示）；④ **电脑侧接口采用方案一**：`codex_computer_js` 彻底统一为受控 `import("@oai/sky")` → `sky.*`（对齐 `computer-use/docs/api.md` Window2/3 契约，不再保留 `globalThis.cua` 双接口）；⑤ 采用词法重写 `import(...)` → 白名单 `__cxuImport(...)`（零 Node 实验 flag + VM 硬拦截纵深防御）同时支持 `@oai/sky` 与 `.../scripts/browser-client.mjs` | §0.5、§4、§5 P10、§7、P10-01..04 |
 
-新决策先追加到 [TRACKER.md](TRACKER.md) 的决策日志（D23 起编号），影响规格时再同步修改本文件对应章节。
+新决策先追加到 [TRACKER.md](TRACKER.md) 的决策日志（D24 起编号），影响规格时再同步修改本文件对应章节。
 
 ---
 
