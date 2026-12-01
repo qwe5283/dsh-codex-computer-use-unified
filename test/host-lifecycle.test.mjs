@@ -1,5 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { EventEmitter } from 'node:events';
+import { buildComputerWireConfig, resolveConfig } from '../src/config.mjs';
 import { apply } from '../src/index.mjs';
 import { ERROR_CODES, UnifiedError } from '../src/shared/errors.mjs';
 import { PerSessionPool, SingleOwnerPool } from '../src/shared/pools.mjs';
@@ -41,7 +43,7 @@ function fixture({
     sandboxPolicy: { resolve: () => ({ mode: 'danger-full-access' }) },
     attachments: { saveImages: async () => [] },
   };
-  const runtime = apply(ctx, { __test: { computerPool, browserPool, approveApp, approveBrowserAccess, handleElicitation: async () => ({ action: 'cancel' }) } });
+  const runtime = apply(ctx, { computer: { legacyTools: true }, __test: { computerPool, browserPool, approveApp, approveBrowserAccess, handleElicitation: async () => ({ action: 'cancel' }) } });
   return { runtime, tools, events, effects, computerPool, browserPool };
 }
 
@@ -330,4 +332,258 @@ test('browser stop rejects cancelled calls and calls after unload', async t => {
   await assert.rejects(stop.execute({}, exec), { name: 'AbortError' });
   assert.deepEqual(browserPool.stops, [id, id]);
   assert.deepEqual(computerPool.stops, [id, id]);
+});
+
+// --- P9-04: SingleOwnerPool 暖连接保活 / 零残留回收（假 worker 进程，确定性、无真实桌面输入） ---
+
+class FakeWorkerChild extends EventEmitter {
+  constructor(pid, handle) {
+    super();
+    this.pid = pid;
+    this.connected = true;
+    this.exitCode = null;
+    this.handle = handle;
+  }
+
+  send(message, callback) {
+    callback?.();
+    if (!this.connected) return false;
+    queueMicrotask(() => { if (this.connected) this.handle(message, this); });
+    return true;
+  }
+
+  reply(message) { this.emit('message', message); }
+
+  terminate(code) {
+    if (this.exitCode !== null) return;
+    this.exitCode = code;
+    this.connected = false;
+    this.emit('exit', code, null);
+  }
+}
+
+function fakeComputerWorker() {
+  const state = { calls: [], turns: [], shutdowns: 0, hold: false, failWith: null };
+  const handle = (message, child) => {
+    if (message.type === 'shutdown') { state.shutdowns += 1; child.terminate(0); return; }
+    if (message.type === 'call') {
+      state.calls.push(message);
+      if (state.hold) return;
+      if (state.failWith) {
+        child.reply({ v: 1, type: 'error', id: message.id, sessionId: message.sessionId, callId: message.callId, ...state.failWith });
+        return;
+      }
+      child.reply({
+        v: 1, type: 'result', id: message.id, sessionId: message.sessionId, callId: message.callId,
+        value: { ok: true, action: message.action, pid: child.pid },
+      });
+      return;
+    }
+    if (message.type === 'turn-ended') {
+      state.turns.push(message);
+      child.reply({
+        v: 1, type: 'turn-ended-result', id: message.id, sessionId: message.sessionId, turnId: message.turnId,
+        result: { ran: 1, errors: [] },
+      });
+    }
+  };
+  return { state, handle };
+}
+
+function warmPoolFixture({ warmIdleMs = 60_000 } = {}) {
+  const worker = fakeComputerWorker();
+  const children = [];
+  const pool = new SingleOwnerPool({
+    forkImpl: () => {
+      const child = new FakeWorkerChild(9_000 + children.length, worker.handle);
+      children.push(child);
+      return child;
+    },
+    logger: { warn() {} },
+    warmIdleMs,
+  });
+  return { pool, worker, children };
+}
+
+const warmConfig = warmHelper => buildComputerWireConfig(resolveConfig({ computer: { warmHelper } }));
+const jsOptions = (config, turnId, callId, extra = {}) => ({ turnId, callId, config, ...extra });
+
+async function untilTrue(check, label, ms = 3000) {
+  const end = performance.now() + ms;
+  do {
+    if (await check()) return;
+    await new Promise(resolve => setTimeout(resolve, 10));
+  } while (performance.now() < end);
+  assert.fail(`Timed out waiting for ${label}`);
+}
+
+test('P9-04 冷模式（warmHelper=false 默认）：turn/end 先跑 end_turn 再停掉 worker，下一轮重新 fork', async () => {
+  const { pool, worker, children } = warmPoolFixture();
+  const config = warmConfig(false);
+  assert.equal((await pool.call('s', 'js', { code: '1' }, jsOptions(config, 'turn-1', 'c1'))).ok, true);
+  assert.equal(children.length, 1);
+  assert.deepEqual(await pool.endTurn('s', 'turn-1'), { ran: 1, errors: [] });
+  assert.deepEqual(worker.state.turns.map(entry => entry.turnId), ['turn-1']);
+  assert.equal(children[0].exitCode, 0, '冷模式轮结束必须让 worker 进程干净退出');
+  assert.equal(pool.getStatus().owner, null);
+  assert.equal(worker.state.shutdowns, 1);
+  await pool.call('s', 'js', { code: '2' }, jsOptions(config, 'turn-2', 'c2'));
+  assert.equal(children.length, 2, '冷模式下一轮必须重新 fork');
+  await pool.dispose();
+  assert.equal(children[1].exitCode, 0);
+});
+
+test('P9-04 暖模式：同 owner 跨两轮复用同一 worker，停止时才退出', async () => {
+  const { pool, worker, children } = warmPoolFixture();
+  const config = warmConfig(true);
+  await pool.call('s', 'js', { code: '1' }, jsOptions(config, 'turn-1', 'c1'));
+  assert.deepEqual(await pool.endTurn('s', 'turn-1'), { ran: 1, errors: [] });
+  assert.equal(children.length, 1);
+  assert.equal(children[0].exitCode, null, '暖连接必须在轮结束后继续存活');
+  assert.equal(pool.getStatus().owner, 's');
+  assert.equal(pool.owner.turnId, null);
+  assert.equal(worker.state.shutdowns, 0);
+
+  await pool.call('s', 'js', { code: '2' }, jsOptions(config, 'turn-2', 'c2'));
+  assert.equal(children.length, 1, '同 owner 下一轮必须复用同一 worker 进程');
+  assert.equal(pool.owner.turnId, 'turn-2');
+  assert.deepEqual(await pool.endTurn('s', 'turn-2'), { ran: 1, errors: [] });
+  assert.equal(children.length, 1);
+  assert.equal(children[0].exitCode, null);
+
+  assert.equal(await pool.stopSession('s', '显式停止'), true);
+  assert.equal(children[0].exitCode, 0);
+  assert.equal(pool.getStatus().owner, null);
+});
+
+test('P9-04 暖模式：跨会话切换 owner 必须立即退出旧 worker 再 fork', async () => {
+  const { pool, children } = warmPoolFixture();
+  const config = warmConfig(true);
+  await pool.call('a', 'js', { code: '1' }, jsOptions(config, 'turn-1', 'c1'));
+  await pool.endTurn('a', 'turn-1');
+  assert.equal(children[0].exitCode, null);
+  await pool.call('b', 'js', { code: '2' }, jsOptions(config, 'turn-2', 'c2'));
+  assert.equal(children[0].exitCode, 0, '跨会话必须立即停止旧暖 worker');
+  assert.equal(children.length, 2);
+  assert.equal(pool.getStatus().owner, 'b');
+  await pool.dispose();
+  assert.equal(children[1].exitCode, 0);
+});
+
+test('P9-04 暖模式：固定配置指纹变化（warmHelper 开关）必须重建 worker', async () => {
+  const { pool, children } = warmPoolFixture();
+  await pool.call('s', 'js', { code: '1' }, jsOptions(warmConfig(true), 'turn-1', 'c1'));
+  await pool.endTurn('s', 'turn-1');
+  assert.equal(children[0].exitCode, null);
+  await pool.call('s', 'js', { code: '2' }, jsOptions(warmConfig(false), 'turn-2', 'c2'));
+  assert.equal(children[0].exitCode, 0, '指纹变化必须关闭旧 worker');
+  assert.equal(children.length, 2);
+  await pool.dispose();
+});
+
+test('P9-04 暖模式：空闲超时按 warmIdleMs 回收 worker', async () => {
+  const { pool, children } = warmPoolFixture({ warmIdleMs: 40 });
+  const config = warmConfig(true);
+  await pool.call('s', 'js', { code: '1' }, jsOptions(config, 'turn-1', 'c1'));
+  await pool.endTurn('s', 'turn-1');
+  assert.equal(children[0].exitCode, null);
+  await untilTrue(() => children[0].exitCode !== null, '空闲超时回收暖 worker');
+  assert.equal(children[0].exitCode, 0);
+  assert.equal(pool.getStatus().owner, null);
+  await pool.dispose();
+});
+
+test('P9-04 暖模式：调用取消、执行超时与原生停止都必须立即退出 worker', async () => {
+  const { pool, worker, children } = warmPoolFixture();
+
+  // 取消已派发的调用。
+  await pool.call('s', 'js', { code: '1' }, jsOptions(warmConfig(true), 'turn-1', 'c1'));
+  await pool.endTurn('s', 'turn-1');
+  worker.state.hold = true;
+  const controller = new AbortController();
+  const cancelled = pool.call('s', 'js', { code: '2' }, jsOptions(warmConfig(true), 'turn-2', 'c2', { signal: controller.signal }));
+  const cancelledRejected = assert.rejects(cancelled, { code: ERROR_CODES.CALL_ABORTED });
+  await untilTrue(() => worker.state.calls.length === 2, '取消前的派发');
+  controller.abort();
+  await cancelledRejected;
+  assert.equal(children[0].exitCode, 0, '取消必须回收 worker');
+  assert.equal(pool.getStatus().owner, null);
+
+  // 执行超时。
+  worker.state.hold = false;
+  await pool.call('s', 'js', { code: '3' }, jsOptions(warmConfig(true), 'turn-3', 'c3'));
+  await pool.endTurn('s', 'turn-3');
+  worker.state.hold = true;
+  await assert.rejects(
+    pool.call('s', 'js', { code: '4' }, jsOptions({ ...warmConfig(true), timeoutMs: 1000 }, 'turn-4', 'c4')),
+    { code: ERROR_CODES.CALL_TIMEOUT },
+  );
+  assert.equal(children[1].exitCode, 0, '执行超时必须回收 worker');
+  assert.equal(pool.getStatus().owner, null);
+
+  // 原生停止锁。
+  worker.state.hold = false;
+  await pool.call('s', 'js', { code: '5' }, jsOptions(warmConfig(true), 'turn-5', 'c5'));
+  await pool.endTurn('s', 'turn-5');
+  worker.state.failWith = {
+    error: 'Codex 原生运行时已停止本轮 Computer Use。', stage: 'backend_command',
+    code: ERROR_CODES.CODEX_COMPUTER_USE_STOPPED, outcome: 'not_executed',
+  };
+  await assert.rejects(
+    pool.call('s', 'js', { code: '6' }, jsOptions(warmConfig(true), 'turn-6', 'c6')),
+    { code: ERROR_CODES.CODEX_COMPUTER_USE_STOPPED },
+  );
+  assert.equal(children[2].exitCode, 0, '原生停止必须回收 worker');
+  assert.equal(pool.getStatus().owner, null);
+  await assert.rejects(
+    pool.call('s', 'js', { code: '7' }, jsOptions(warmConfig(true), 'turn-6', 'c7')),
+    { code: ERROR_CODES.CODEX_COMPUTER_USE_STOPPED },
+    '原生停止锁必须拒绝同一轮的重建请求',
+  );
+  await pool.dispose();
+});
+
+test('P9-04 暖模式：池卸载必须退出暖 worker', async () => {
+  const { pool, children } = warmPoolFixture();
+  await pool.call('s', 'js', { code: '1' }, jsOptions(warmConfig(true), 'turn-1', 'c1'));
+  await pool.endTurn('s', 'turn-1');
+  assert.equal(children[0].exitCode, null);
+  await pool.dispose();
+  assert.equal(children[0].exitCode, 0);
+  assert.equal(pool.getStatus().owner, null);
+});
+
+test('P9-04 暖模式：其它会话开始新轮时立即回收空闲暖 worker，忙态与同会话都不打断', async () => {
+  const { pool, children } = warmPoolFixture();
+  const config = warmConfig(true);
+  await pool.call('a', 'js', { code: '1' }, jsOptions(config, 'turn-1', 'c1'));
+  assert.equal(await pool.stopIdleWarmOwner('b', '切换会话'), false, '忙态 owner 不得被其它会话打断');
+  assert.equal(children[0].exitCode, null);
+
+  await pool.endTurn('a', 'turn-1');
+  assert.equal(await pool.stopIdleWarmOwner('a', '同会话新轮'), false, '同 owner 的暖 worker 必须复用');
+  assert.equal(children[0].exitCode, null);
+
+  assert.equal(await pool.stopIdleWarmOwner('b', '切换会话'), true);
+  assert.equal(children[0].exitCode, 0, '其它会话开始新轮必须立即回收空闲暖 worker');
+  assert.equal(pool.getStatus().owner, null);
+  await pool.dispose();
+});
+
+test('P9-04 turn/start 触发空闲暖电脑 worker 的即时回收', async () => {
+  const stops = [];
+  const computerPool = {
+    async call() { return { ok: true }; },
+    getStatus: () => ({ running: false, owner: null }),
+    async stopSession() { return true; },
+    async endTurn() { return { ran: 0, errors: [] }; },
+    async release() { return true; },
+    async dispose() {},
+    async stopIdleWarmOwner(sessionId, reason) { stops.push([sessionId, reason]); return true; },
+  };
+  const { events, runtime } = fixture({ computerPool });
+  turn(events, 'session-b', 'turn/start', 1);
+  await runtime.lifecycle.flush();
+  assert.deepEqual(stops.map(([sessionId]) => sessionId), ['session-b']);
+  assert.match(stops[0][1], /owner 会话已切换/);
 });

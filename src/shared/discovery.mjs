@@ -97,7 +97,7 @@ function exportTarget(target) {
   return exportTarget(target.node) ?? exportTarget(target.import) ?? exportTarget(target.default);
 }
 
-async function inspectPackage(name, directory, io) {
+async function inspectPackage(name, directory, io, { requireSkyRepl = false } = {}) {
   const root = resolve(directory);
   const manifest = await io.json(join(root, 'package.json'));
   if (manifest.name !== `@oai/${name}`) throw failure(`配置目录必须指向 @oai/${name}。`);
@@ -108,6 +108,21 @@ async function inspectPackage(name, directory, io) {
   };
   const mainExport = manifest.exports?.['.'] ?? (typeof manifest.exports === 'string' ? manifest.exports : undefined);
   const version = manifest.version || 'unknown';
+  if (name === 'sky') {
+    return {
+      root, version, entry: await resolveEntry(mainExport, manifest.main || 'index.js'),
+      ...(requireSkyRepl || manifest.exports?.['./service'] !== undefined
+        ? { serviceEntry: await resolveEntry(manifest.exports?.['./service'], 'dist/project/cua/sky_js/src/service.js') } : {}),
+      ...(requireSkyRepl || manifest.exports?.['./repl'] !== undefined
+        ? { replEntry: await resolveEntry(manifest.exports?.['./repl'], 'dist/project/cua/sky_js/src/repl.js') } : {}),
+    };
+  }
+  if (name === 'cua') {
+    return {
+      root, version, entry: await resolveEntry(mainExport, manifest.main || 'index.js'),
+      tinySkyEntry: await resolveEntry(manifest.exports?.['./tinyskyAlt'], 'dist/lib/js/oai_js_cua/src/tinysky_alt/globals.js'),
+    };
+  }
   if (name !== 'browser-desktop') return { root, entry: await resolveEntry(mainExport, manifest.main || 'index.js'), version };
   const clientEntry = await resolveEntry(mainExport, './scripts/browser-client.mjs');
   const serviceEntry = await resolveEntry(manifest.exports?.['./service'], './scripts/browser-service.mjs');
@@ -137,14 +152,15 @@ async function discoverPackageRuntime(name, options, loadExtracted) {
   const io = readOnlyFs(options);
   const env = environment(options);
   const explicit = name === 'sky' ? options.skyDir || env.DSH_CODEX_SKY_DIR
+    : name === 'cua' ? options.cuaDir || env.DSH_CODEX_CUA_DIR
     : name === 'browser-desktop' ? options.browserDesktopDir || env.DSH_CODEX_BROWSER_DESKTOP_DIR : null;
   if (explicit) {
-    try { return { ...await inspectPackage(name, explicit, io), source: 'explicit', codexAppVersion: null }; }
+    try { return { ...await inspectPackage(name, explicit, io, options), source: 'explicit', codexAppVersion: null }; }
     catch (cause) { throw failure(`显式配置的 @oai/${name} 运行时无法读取或加载。`, cause); }
   }
   const inspect = async ({ modified, ...candidate }) => {
     const directory = join(candidate.cuaNodeDir, 'bin', 'node_modules', '@oai', name);
-    try { return { ...await inspectPackage(name, directory, io), ...candidate }; } catch { return null; }
+    try { return { ...await inspectPackage(name, directory, io, options), ...candidate }; } catch { return null; }
   };
   const store = storeCandidate(await packageInfo(options));
   const fromStore = store && await inspect(store);
@@ -157,6 +173,7 @@ async function discoverPackageRuntime(name, options, loadExtracted) {
 }
 
 export function discoverSky(options = {}) { return discoverPackageRuntime('sky', options); }
+export function discoverCua(options = {}) { return discoverPackageRuntime('cua', options); }
 export function discoverBrowserDesktop(options = {}) { return discoverPackageRuntime('browser-desktop', options); }
 
 export async function discoverCodexCli(options = {}) {
@@ -180,7 +197,7 @@ export async function discoverOaiPackages(options = {}) {
   const packages = {};
   const errors = {};
   await Promise.all(PACKAGES.map(async name => {
-    try { packages[name] = await discoverPackageRuntime(name, { ...options, codexPackage }, loadExtracted); }
+    try { packages[name] = await discoverPackageRuntime(name, { requireSkyRepl: true, ...options, codexPackage }, loadExtracted); }
     catch (error) { packages[name] = null; errors[name] = error.message; }
   }));
   return { codexPackage, cuaNodeDir: (codexPackage?.cuaNodeDir && await readOnlyFs(options).dir(codexPackage.cuaNodeDir) ? codexPackage.cuaNodeDir

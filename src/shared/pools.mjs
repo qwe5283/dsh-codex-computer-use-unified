@@ -4,6 +4,7 @@ import { normalizeRequestMeta } from './ids.mjs';
 import { WorkerChannel } from './ipc.mjs';
 
 const emptyTurn = () => ({ ran: 0, errors: [] });
+const DEFAULT_WARM_IDLE_MS = 5 * 60 * 1000;
 const failure = (code, message) => new UnifiedError(message, { code });
 const stopped = reason => reason instanceof UnifiedError ? reason
   : failure(ERROR_CODES.WORKER_STOPPED, reason || '工作进程已停止。');
@@ -267,8 +268,11 @@ export class PerSessionPool {
 }
 
 export class SingleOwnerPool {
-  constructor(channelOptions = {}) {
+  constructor({ warmIdleMs = DEFAULT_WARM_IDLE_MS, ...channelOptions } = {}) {
     this.channelOptions = channelOptions;
+    // P9-04: an idle warm worker is reclaimed after this budget unless the same owner calls again.
+    this.warmIdleMs = Number.isFinite(warmIdleMs) && warmIdleMs > 0 ? warmIdleMs : 0;
+    this.timers = channelOptions.timers ?? globalThis;
     this.queue = new SerialQueue();
     this.owner = null;
     this.disposed = false;
@@ -283,6 +287,7 @@ export class SingleOwnerPool {
     this.#checkTurn(sessionId, turnId);
     const config = snapshot(options.config ?? buildComputerWireConfig(DEFAULT_CONFIG));
     const fingerprint = getFixedConfigFingerprint('computer', config);
+    const warm = config.warmHelper === true;
     return this.queue.push({ sessionId, turnId, signal }, async job => {
       let owner = this.owner;
       if (owner?.ending) await owner.ending;
@@ -295,7 +300,7 @@ export class SingleOwnerPool {
         this.#remove(owner);
         owner = this.owner;
       }
-      if (owner && (owner.sessionId !== sessionId || owner.fingerprint !== fingerprint || owner.turnId !== turnId)) {
+      if (owner && !this.#reusable(owner, sessionId, turnId, fingerprint, warm)) {
         owner.keepQueue = true;
         await owner.channel.stop(stopped('电脑 worker 正在切换会话、轮次或固定配置。'));
         this.#remove(owner);
@@ -303,12 +308,16 @@ export class SingleOwnerPool {
       }
       checkJob(job);
       this.#checkTurn(sessionId, turnId);
-      if (!owner) owner = this.#newOwner(sessionId, turnId, fingerprint);
+      if (owner) {
+        this.#clearWarmIdle(owner);
+        owner.turnId = turnId;
+      } else owner = this.#newOwner(sessionId, turnId, fingerprint, warm);
       try {
         const value = await owner.channel.call(action, args, {
           ...options, sessionId, config, beforeSend() { job.dispatched = true; },
         });
         owner.initialized = true;
+        if (action === 'js') owner.repl = true;
         return value;
       } finally {
         if (owner.channel.state === 'starting') await owner.channel.stop();
@@ -317,10 +326,22 @@ export class SingleOwnerPool {
     });
   }
 
-  #newOwner(sessionId, turnId, fingerprint) {
-    const owner = { sessionId, turnId, fingerprint };
+  /**
+   * A warm worker released by turn/end (`turnId === null`) may serve the next turn of the same owner
+   * and fingerprint. Everything else — cross-session switch, turn switch without a warm release and any
+   * fixed initialization change — must fork a fresh worker so the old helper process exits.
+   */
+  #reusable(owner, sessionId, turnId, fingerprint, warm) {
+    if (owner.sessionId !== sessionId || owner.fingerprint !== fingerprint) return false;
+    if (owner.turnId === turnId) return true;
+    return warm === true && owner.warm === true && owner.repl === true && owner.turnId === null;
+  }
+
+  #newOwner(sessionId, turnId, fingerprint, warm) {
+    const owner = { sessionId, turnId, fingerprint, warm: warm === true, repl: false };
     owner.channel = new WorkerChannel({ ...this.channelOptions, surface: 'computer', onStopping: reason => {
-      if (reason.code === ERROR_CODES.CODEX_COMPUTER_USE_STOPPED) recordTurn(this.nativeLocks, sessionId, turnId);
+      this.#clearWarmIdle(owner);
+      if (reason.code === ERROR_CODES.CODEX_COMPUTER_USE_STOPPED) recordTurn(this.nativeLocks, sessionId, owner.turnId ?? turnId);
       if (!owner.keepQueue) {
         this.queue.invalidate(job => job.sessionId === sessionId, reason);
         void owner.channel.stopTask.then(() => this.#remove(owner), () => {});
@@ -330,7 +351,28 @@ export class SingleOwnerPool {
     return owner;
   }
 
-  #remove(owner) { if (this.owner === owner) this.owner = null; }
+  #remove(owner) {
+    if (this.owner !== owner) return;
+    this.#clearWarmIdle(owner);
+    this.owner = null;
+  }
+
+  #clearWarmIdle(owner) {
+    if (!owner?.idleTimer) return;
+    this.timers.clearTimeout(owner.idleTimer);
+    owner.idleTimer = null;
+  }
+
+  #armWarmIdle(owner) {
+    this.#clearWarmIdle(owner);
+    if (!(this.warmIdleMs > 0) || this.disposed) return;
+    owner.idleTimer = this.timers.setTimeout(() => {
+      owner.idleTimer = null;
+      if (this.owner !== owner || owner.ending) return;
+      void this.stopSession(owner.sessionId, '暖连接空闲超时，已回收电脑 worker。').catch(() => {});
+    }, this.warmIdleMs);
+    owner.idleTimer.unref?.();
+  }
 
   #checkTurn(sessionId, turnId) {
     if (this.nativeLocks.get(sessionId)?.has(turnId)) throw nativeStopped();
@@ -345,14 +387,27 @@ export class SingleOwnerPool {
     this.queue.invalidate(job => job.sessionId === sessionId && job.turnId === turnId, reason);
     if (owner?.sessionId !== sessionId || owner.turnId !== turnId) return Promise.resolve(emptyTurn());
     if (owner.ending) return owner.ending;
+    this.#clearWarmIdle(owner);
     owner.keepQueue = true;
     owner.ending = (async () => {
+      let keepAlive = false;
       try {
-        return owner.channel.state === 'idle' ? await owner.channel.endTurn(sessionId, turnId) : emptyTurn();
+        const result = owner.channel.state === 'idle' ? await owner.channel.endTurn(sessionId, turnId) : emptyTurn();
+        keepAlive = owner.warm === true && owner.repl === true
+          && owner.channel.state === 'idle' && !owner.channel.stopError;
+        if (keepAlive) {
+          owner.turnId = null;
+          this.#armWarmIdle(owner);
+        }
+        return result;
       } finally {
-        try { await owner.channel.stop(reason); }
-        finally {
-          owner.ending = null;
+        owner.ending = null;
+        try {
+          // `keepQueue` stays true during this deliberate stop so a next-turn job that is already
+          // queued waits for the stop and forks a fresh worker instead of being invalidated.
+          if (!keepAlive) await owner.channel.stop(reason);
+        } finally {
+          owner.keepQueue = false;
           if (owner.channel.state === 'stopped') this.#remove(owner);
         }
       }
@@ -366,9 +421,23 @@ export class SingleOwnerPool {
     const owner = this.owner;
     if (!owner || owner.sessionId !== sessionId) return false;
     owner.keepQueue = false;
+    this.#clearWarmIdle(owner);
     await owner.channel.stop(error);
     this.#remove(owner);
     return true;
+  }
+
+  /**
+   * P9-04: a warm worker released by `turn/end` (`turnId === null`) must not outlive an owner
+   * switch into another session — desktop ownership is exclusive, so the idle helper is stopped
+   * as soon as another session starts a turn instead of waiting for that session's first call.
+   */
+  stopIdleWarmOwner(activeSessionId, reason) {
+    const owner = this.owner;
+    if (!owner || owner.sessionId === activeSessionId || owner.warm !== true || owner.turnId !== null) {
+      return Promise.resolve(false);
+    }
+    return this.stopSession(owner.sessionId, reason);
   }
 
   forgetSession(sessionId) {

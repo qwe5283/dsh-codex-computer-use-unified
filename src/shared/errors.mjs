@@ -83,20 +83,32 @@ export function describeNativeError(error, { outcome = OUTCOMES.NOT_EXECUTED, st
   });
 }
 
-function wireDetails(details) {
-  if (!details || typeof details !== 'object') return undefined;
+function sanitizeCause(value, message) {
+  const causeMessage = typeof value === 'string' ? value : value?.message;
+  if (typeof causeMessage !== 'string' || !causeMessage.trim() || causeMessage === message) return undefined;
+  const sanitized = sanitizeDiagnosticText(causeMessage)
+    .replace(/(["'])(?:[a-z]:[\\/]|\\\\|\/)[^\r\n]*?\1/gi, '$1[redacted path]$1')
+    .replace(/(?:[a-z]:[\\/]|\\\\)[^\s"'<>|\r\n]*|(?<=^|[\s(])\/(?:[^\/\s"'<>]+\/)+[^\s"'<>]*/gi, '[redacted path]');
+  return { message: truncateTail(sanitized, 240) };
+}
+
+function wireDetails(details, cause, message) {
   const result = {};
-  for (const key of ['nativeCode', 'timeoutMs', 'exitCode', 'signal', 'triggerCode', 'native_cleanup_unproven', 'urlPolicy']) {
-    const value = details[key];
-    if (typeof value === 'string') result[key] = truncateTail(sanitizeDiagnosticText(value), 128);
-    if (typeof value === 'boolean' || Number.isSafeInteger(value)) result[key] = value;
+  if (details && typeof details === 'object') {
+    for (const key of ['nativeCode', 'timeoutMs', 'exitCode', 'signal', 'triggerCode', 'native_cleanup_unproven', 'urlPolicy']) {
+      const value = details[key];
+      if (typeof value === 'string') result[key] = truncateTail(sanitizeDiagnosticText(value), 128);
+      if (typeof value === 'boolean' || Number.isSafeInteger(value)) result[key] = value;
+    }
   }
+  const sanitizedCause = sanitizeCause(cause ?? details?.cause, message);
+  if (sanitizedCause) result.cause = sanitizedCause;
   return Object.keys(result).length ? result : undefined;
 }
 
 export function toWireError(error) {
   const normalized = error instanceof UnifiedError ? error : describeNativeError(error);
-  const details = wireDetails(normalized.details);
+  const details = wireDetails(normalized.details, normalized.cause, normalized.message);
   return {
     error: truncateTail(sanitizeDiagnosticText(normalized.message), 512),
     stage: normalized.stage,
@@ -107,7 +119,36 @@ export function toWireError(error) {
 }
 
 export function fromWireError({ error, stage, code, outcome, details }) {
-  return new UnifiedError(sanitizeDiagnosticText(error), { stage, code, outcome, details: wireDetails(details) });
+  const message = sanitizeDiagnosticText(error);
+  const safeDetails = wireDetails(details, undefined, message);
+  const causeMessage = safeDetails?.cause?.message;
+  return new UnifiedError(message, {
+    stage, code, outcome, details: safeDetails,
+    ...(causeMessage ? { cause: new Error(causeMessage) } : {}),
+  });
+}
+
+export function formatErrorWithHint(error, surface) {
+  const normalized = error instanceof UnifiedError ? error : describeNativeError(error);
+  const message = truncateTail(sanitizeDiagnosticText(normalized.message), 512);
+  const cause = sanitizeCause(normalized.details?.cause ?? normalized.cause, message)?.message;
+  const parts = [message];
+  if (cause && !message.includes(cause)) parts.push(`根因：${cause}`);
+  parts.push(formatModelHint(normalized, surface));
+
+  const seen = new Set();
+  let text = '';
+  const sentences = parts.join('\n').split(/(?:\r?\n)+|(?<=[。！？])\s*/u);
+  for (const raw of sentences) {
+    const sentence = raw.trim();
+    if (!sentence || seen.has(sentence)) continue;
+    if ((/禁止自动重试/.test(sentence) && /禁止自动重试/.test(text))
+      || (/禁止重复输入/.test(sentence) && /禁止重复输入/.test(text))
+      || (/操作已执行，结果刷新(?:或保存)?失败/.test(sentence) && /操作已执行，结果刷新(?:或保存)?失败/.test(text))) continue;
+    seen.add(sentence);
+    text += `${text ? ' ' : ''}${sentence}`;
+  }
+  return text;
 }
 
 export function formatModelHint(error, surface) {
@@ -116,7 +157,7 @@ export function formatModelHint(error, surface) {
     return `${failure.details?.urlPolicy ? 'Codex 原生运行时无法核验该浏览器的 URL 策略。' : ''}请停止本轮桌面操作，勿在本轮重新观察、重启 worker 或重放输入。`;
   }
   const observe = surface === 'computer'
-    ? '请重新调用 get_window_state，必要时先调用 list_windows。'
+    ? '请重新取得窗口的只读观察并核实状态。'
     : '请先只读检查页面状态，若 worker 已停止则重新建立浏览器会话后检查。';
   if (failure.outcome === OUTCOMES.UNKNOWN) return `操作结果未知，禁止自动重试。${observe}`;
   if (failure.outcome === OUTCOMES.EXECUTED) return `操作已执行，结果刷新或保存失败。禁止重复输入。${observe}`;

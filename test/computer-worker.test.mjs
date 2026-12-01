@@ -7,9 +7,11 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { startComputerWorker } from '../src/computer/worker.mjs';
 import { createAppApprover } from '../src/computer/app-consent.mjs';
-import { ComputerController } from '../src/computer/controller.mjs';
+import { pluginsDisabled } from '../src/computer/computer-cua.mjs';
+import { ComputerController, INPUT_ACTIONS, READ_ACTIONS } from '../src/computer/controller.mjs';
 import { ERROR_CODES, UnifiedError } from '../src/shared/errors.mjs';
 import { normalizeRequestMeta } from '../src/shared/ids.mjs';
+import { validateHostMessage } from '../src/shared/ipc.mjs';
 import { SingleOwnerPool } from '../src/shared/pools.mjs';
 
 const workerPath = fileURLToPath(new URL('../src/computer/worker.mjs', import.meta.url));
@@ -35,7 +37,7 @@ function fixture(overrides = {}) {
   return { sky, window };
 }
 
-function memoryWorker(t, { sky = fixture().sky, loadSky, loadOptions } = {}) {
+function memoryWorker(t, { sky = fixture().sky, loadSky, loadCua, loadOptions, config: wireConfig = config } = {}) {
   const host = new EventEmitter();
   const worker = new EventEmitter();
   const connect = (from, to) => {
@@ -51,7 +53,7 @@ function memoryWorker(t, { sky = fixture().sky, loadSky, loadOptions } = {}) {
   connect(worker, host);
   const exitCodes = [];
   const protocol = startComputerWorker({
-    loadSky: loadSky ?? (async () => ({ sky, runtime })), loadOptions, transport: worker,
+    loadSky: loadSky ?? (async () => ({ sky, runtime })), loadCua, loadOptions, transport: worker,
     exit(code) { exitCodes.push(code); },
   });
   t.after(async () => {
@@ -84,7 +86,7 @@ function memoryWorker(t, { sky = fixture().sky, loadSky, loadOptions } = {}) {
   return {
     sky, exitCodes,
     call(action, args = {}, { sessionId = 'session-a', turnId = 'turn-a', callId = crypto.randomUUID(), onApproval } = {}) {
-      return request({ v: 1, type: 'call', id: crypto.randomUUID(), sessionId, turnId, callId, action, args, config }, onApproval);
+      return request({ v: 1, type: 'call', id: crypto.randomUUID(), sessionId, turnId, callId, action, args, config: wireConfig }, onApproval);
     },
     turnEnded(sessionId = 'session-a', turnId = 'turn-a') {
       return request({ v: 1, type: 'turn-ended', id: crypto.randomUUID(), sessionId, turnId });
@@ -115,10 +117,10 @@ test('status 返回结构化信息，且每次原生调用前更新规范化 req
   const status = await handle.call('status', {}, { sessionId, turnId: 'turn:0' });
   assert.equal(status.type, 'result');
   assert.deepEqual(status.value, {
-    runtime_loaded: true, native_call_verified: false, platform: 'windows',
+    runtime_loaded: false, native_call_verified: false, platform: 'windows',
     runtime_version: runtime.version, runtime_path: runtime.root, codex_cli_path: runtime.codexCliPath,
-    connection: 'local-package', app_approval: 'dsh-session', next_action: 'list_windows',
-    note: '接口已加载且已定位 codex.exe。请调用 list_windows 验证原生连接，成功后再继续操作。',
+    connection: 'local-package', app_approval: 'dsh-session',
+    note: '已定位本机 Computer Use 运行时与 codex.exe。',
   });
 
   const listed = await handle.call('list_windows', {}, { sessionId, turnId: 'turn:1' });
@@ -251,12 +253,99 @@ test('未初始化时 turn-ended 是空收尾，sky.close 失败返回错误且�
   let closes = 0;
   const f = fixture({ async close() { closes++; throw new Error('offline close failure'); } });
   const handle = memoryWorker(t, { sky: f.sky });
-  assert.equal((await handle.call('status')).type, 'result');
+  assert.equal((await handle.call('list_windows')).type, 'result');
   const ended = await handle.turnEnded();
   assert.deepEqual(ended.result, { ran: 1, errors: ['无法关闭 Codex 原生 Computer Use 连接。'] });
   assert.equal(globalThis.nodeRepl, undefined);
   assert.equal(await handle.shutdown(), 1);
   assert.equal(closes, 1);
+});
+
+test('P9-04/P8-04 IPC 动作表覆盖 js、paste 与全部旧离散动作', () => {
+  const wire = { timeoutMs: 5000, approvalTimeoutMs: 5000, allowedApps: [], observationTtlMs: 120000, warmHelper: false };
+  for (const action of ['js', 'status', ...READ_ACTIONS, ...INPUT_ACTIONS]) {
+    assert.doesNotThrow(() => validateHostMessage({
+      v: 1, type: 'call', id: 'call-id', sessionId: 'session-a', turnId: 'turn-a', callId: 'tool-call', action, args: {}, config: wire,
+    }, 'computer'), `IPC 必须接受电脑动作 ${action}`);
+  }
+  assert.ok(INPUT_ACTIONS.includes('paste'), 'P8-04 的 paste 动作必须保留在离散动作表内');
+});
+
+test('P9-04 私有 CODEX_HOME 的 plugins=false 按语义校验，容忍原生重写注入的 notify 钩子', () => {
+  assert.equal(pluginsDisabled('[features]\nplugins = false\n'), true);
+  assert.equal(pluginsDisabled('[features]\r\nplugins = false\r\n'), true);
+  // 原生 Codex 运行时会自己前置 notify（驱动 end_turn）并保留 [features] 表。
+  assert.equal(pluginsDisabled(`notify = ['C:\\app\\codex-computer-use.exe', "turn-ended"]\n\n[features]\nplugins = false\n`), true);
+  assert.equal(pluginsDisabled('[features]\nplugins = false # 必需\n'), true);
+  assert.equal(pluginsDisabled('[features]\nplugins = true\n'), false);
+  assert.equal(pluginsDisabled('[features]\n# plugins = false\n'), false, '被注释掉的设置不算生效');
+  assert.equal(pluginsDisabled('[other]\nplugins = false\n'), false, '只认 [features] 表');
+  assert.equal(pluginsDisabled('plugins = false\n'), false, '顶层键不算 [features]');
+  assert.equal(pluginsDisabled(''), false);
+  assert.equal(pluginsDisabled(undefined), false);
+});
+
+function replFixture({ warmHelper = false } = {}) {
+  const state = { executed: [], ended: [], closes: 0 };
+  const repl = {
+    async execute(code, options) {
+      state.executed.push({ code, ...options });
+      return {
+        ok: true, has_result: true, result: code, outputs: [], screenshots: [],
+        capabilities: { protocol: 'window2', paste: false, disable_diff: false }, reset_performed: false,
+      };
+    },
+    status: () => ({ runtime_loaded: true, note: 'offline repl fixture' }),
+    async runTurnEnded(message) { state.ended.push(message); return { ran: 1, errors: [] }; },
+    close() { state.closes += 1; },
+  };
+  return { repl, state, config: { ...config, warmHelper } };
+}
+
+test('P9-04 warmHelper=false：turn-ended 先跑 end_turn 再关闭 REPL，后续调用与关闭都幂等', async t => {
+  const f = replFixture();
+  const handle = memoryWorker(t, { loadCua: async () => f.repl, config: f.config });
+  const ran = await handle.call('js', { code: 'await cua.getState()' });
+  assert.equal(ran.type, 'result');
+  assert.equal(ran.value.ok, true);
+  assert.deepEqual(f.state.executed.map(entry => entry.code), ['await cua.getState()']);
+
+  const ended = await handle.turnEnded();
+  assert.equal(ended.type, 'turn-ended-result');
+  assert.deepEqual(ended.result, { ran: 1, errors: [] });
+  assert.equal(f.state.ended.length, 1);
+  assert.deepEqual(
+    { sessionId: f.state.ended[0].sessionId, turnId: f.state.ended[0].turnId },
+    { sessionId: 'session-a', turnId: 'turn-a' },
+  );
+  assert.equal(f.state.closes, 1, '冷模式必须在轮结束时关闭 REPL，让 worker 进程干净退出');
+
+  const late = await handle.call('js', { code: '1' });
+  assert.equal(late.type, 'error');
+  assert.equal(late.code, ERROR_CODES.WORKER_STOPPED);
+  assert.equal(await handle.shutdown(), 0);
+  assert.equal(f.state.closes, 1);
+  assert.deepEqual(handle.exitCodes, [0]);
+});
+
+test('P9-04 warmHelper=true：turn-ended 只跑 end_turn，同 owner 下一轮复用同一 REPL，仅在 shutdown 关闭', async t => {
+  const f = replFixture({ warmHelper: true });
+  const handle = memoryWorker(t, { loadCua: async () => f.repl, config: f.config });
+  assert.equal((await handle.call('js', { code: '1' })).type, 'result');
+
+  assert.deepEqual((await handle.turnEnded('session-a', 'turn-a')).result, { ran: 1, errors: [] });
+  assert.equal(f.state.closes, 0, '暖模式不得在轮结束时关闭 REPL');
+
+  const next = await handle.call('js', { code: '2' }, { turnId: 'turn-b' });
+  assert.equal(next.type, 'result');
+  assert.equal(next.value.result, '2');
+  assert.deepEqual((await handle.turnEnded('session-a', 'turn-b')).result, { ran: 1, errors: [] });
+  assert.equal(f.state.closes, 0);
+  assert.deepEqual(f.state.ended.map(entry => entry.turnId), ['turn-a', 'turn-b']);
+
+  assert.equal(await handle.shutdown(), 0);
+  assert.equal(f.state.closes, 1, '最终清理由 worker 进程退出触发一次 REPL 关闭');
+  assert.deepEqual(handle.exitCodes, [0]);
 });
 
 test('shutdown 将挂起的应用授权取消为 decline，清理后退出码为 0', async t => {
@@ -381,14 +470,18 @@ test('真实 fork 经 SingleOwnerPool 完成离线原生调用、授权、轮结
   const sessionId = 'fork / session';
   const turnId = 'fork:turn-1';
   const status = await pool.call(sessionId, 'status', {}, callOptions(f, turnId, 'status'));
-  assert.equal(status.runtime_loaded, true);
+  assert.equal(status.runtime_loaded, false);
   assert.equal(status.runtime_version, '0.7.26-fork');
   assert.equal(status.runtime_path, f.skyDir);
   assert.equal(status.codex_cli_path, f.codexPath);
-  assert.equal(await readFile(join(f.skyDir, 'imported.json'), 'utf8'), '[features]\nplugins = false\n');
+  await assert.rejects(access(join(f.skyDir, 'imported.json')), { code: 'ENOENT' });
   const firstChild = pool.owner.channel.child;
 
   const listed = await pool.call(sessionId, 'list_windows', {}, callOptions(f, turnId, 'list'));
+  assert.equal(await readFile(join(f.skyDir, 'imported.json'), 'utf8'), '[features]\nplugins = false\n');
+  const loadedStatus = await pool.call(sessionId, 'status', {}, callOptions(f, turnId, 'status-loaded'));
+  assert.equal(loadedStatus.runtime_loaded, true);
+  assert.equal(loadedStatus.native_call_verified, true);
   assert.equal(listed.windows[0].id, 7);
   assert.equal(listed.windows[0].codex_cli_path, f.codexPath);
   assert.deepEqual(listed.windows[0].request_meta, normalizeRequestMeta(sessionId, turnId));
@@ -414,7 +507,7 @@ test('真实 fork 经 SingleOwnerPool 完成离线原生调用、授权、轮结
   assert.equal(pool.getStatus().owner, null);
 
   const nextTurn = 'fork:turn-2';
-  assert.equal((await pool.call(sessionId, 'status', {}, callOptions(f, nextTurn, 'status-2'))).runtime_loaded, true);
+  assert.equal((await pool.call(sessionId, 'status', {}, callOptions(f, nextTurn, 'status-2'))).runtime_loaded, false);
   const secondChild = pool.owner.channel.child;
   assert.notEqual(secondChild, firstChild);
   assert.equal(await pool.stopSession(sessionId), true);

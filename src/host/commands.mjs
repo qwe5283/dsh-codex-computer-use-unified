@@ -43,10 +43,11 @@ function registerComputerCommand(commandCtx, runtime) {
         }
       }
       if (!task && !attachments.length) return { kind: 'error', text: '请提供电脑操作任务，或使用 /codex-computer-use status / /codex-computer-use stop。' };
+      runtime.skillGates?.computer?.activate?.(agent);
       agent.steer(createSteerUserMessage({
         content: [...attachments, { type: 'text', text: task
-          ? `请使用 Codex Computer Use 完成以下电脑操作：\n${task}`
-          : '请使用 Codex Computer Use 完成附件中的电脑操作。' }],
+          ? `请使用 codex-computer-use Skill 的规程，并通过 codex_computer_js 完成以下电脑操作：\n${task}`
+          : '请使用 codex-computer-use Skill 的规程，并通过 codex_computer_js 完成附件中的电脑操作。' }],
       }));
       return { kind: 'success', text: '已提交 Computer Use 任务。' };
     },
@@ -88,10 +89,11 @@ function registerBrowserCommand(commandCtx, runtime) {
         }
       }
       if (!task && !attachments.length) return { kind: 'error', text: '请提供浏览器操作任务，或使用 /codex-browser-use status / /codex-browser-use stop。' };
+      runtime.skillGates?.browser?.activate?.(agent);
       agent.steer(createSteerUserMessage({
         content: [...attachments, { type: 'text', text: task
-          ? `请使用 Codex Browser Use（先 codex_browser_status / codex_browser_setup，再用 codex_browser_js）完成以下浏览器任务：\n${task}`
-          : '请使用 Codex Browser Use 完成附件中的浏览器任务。' }],
+          ? `请使用 codex-browser-use Skill 的规程，并通过 codex_browser_js 完成以下浏览器任务；需要初始化时使用 codex_browser_setup：\n${task}`
+          : '请使用 codex-browser-use Skill 的规程，并通过 codex_browser_js 完成附件中的浏览器任务。' }],
       }));
       return { kind: 'success', text: '已提交 Codex Browser Use 任务。' };
     },

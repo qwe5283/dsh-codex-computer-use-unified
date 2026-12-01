@@ -70,7 +70,24 @@ browser 侧在 Codex 适配边界用 A 的 `sanitizeCodexId` 规则生成 runtim
 | `approval-result` | 调用身份；`approvalId: string`；`accepted: boolean` | computer 应用授权回复，只有字面值 `true` 表示允许。 |
 | `elicitation-result` | 调用身份；`elicitationId: string`；`response: object` | browser 回复。`response.action` 必填，为 `accept`、`decline` 或 `cancel`。`response.meta?: object` 只允许 `approvals_reviewer?: 'user'`、`persist?: 'session'` 和 `'openai/client_unsupported'?: true`。`persist` 仅用于已明确获用户许可的 `accept`。`approvals_reviewer: 'user'` 只用于用户本人作出的决定，原生兼容要求见 §8。 |
 
-browser `action` 为 `setup` 或 `js`。`codex_browser_status` 和两种 `stop` 由 Host 实现。computer `action` 为 `status`、`list_windows`、`list_apps`、`get_window_state`、`launch_app`、`click`、`press_key`、`type_text`、`scroll`、`set_value`、`drag`、`perform_secondary_action` 或 `activate_window`。`args` 使用 PLAN §4 对应动作的工具字段。`confirm` 和 `reason` 在 Host 使用，browser `timeout_ms` 则归并进已校验的 `config.timeoutMs`。模型不可借这些字段伪造授权或运行时配置。
+browser `action` 为 `setup` 或 `js`。`codex_browser_status` 和两种 `stop` 由 Host 实现。computer `action` 为 `status`、`js`、`list_windows`、`list_apps`、`get_window_state`、`launch_app`、`click`、`press_key`、`type_text`、`paste`、`scroll`、`set_value`、`drag`、`perform_secondary_action` 或 `activate_window`。`args` 使用 PLAN §4 对应动作的工具字段。`confirm` 和 `reason` 在 Host 使用，browser `timeout_ms` 则归并进已校验的 `config.timeoutMs`。模型不可借这些字段伪造授权或运行时配置。
+
+#### 3.1.1 电脑 `js` 持久 REPL（P9-02）
+
+`call.action = 'js'` 的 `args` 为 `{ code: string, reset_repl?: boolean }`；Host 还会带 `title: string` 供卡片展示，worker 不参与语义。`code` 必须为非空字符串，worker 在加固 VM 内执行：`reset_repl: true` 只重建 VM 与受控 facade 的瞬态观察，不销毁原生 `cua`/helper，也不改变 helper PID。成功结果的 `value` 形状：
+
+| 字段 | 类型 | 含义 |
+|---|---|---|
+| `ok` | `true` | 恒为 `true`；失败一律走 `error` 终态。 |
+| `has_result` | boolean | 最后一个表达式是否产生了未被自动输出的返回值。 |
+| `result?` | JSON | 仅 `has_result === true` 时出现。 |
+| `outputs` | `string[]` | `nodeRepl.write`/`console` 文本输出，Host 按上限截断。 |
+| `screenshots` | `object[]` | `{ id, base64, mediaType, width?, height?, zIndex?, label? }`；Host 保存为附件后从模型可见文本中替换为引用。 |
+| `window?` | `object` | 最近绑定的 `{ id, app, displayName, title? }`。 |
+| `capabilities` | `object` | `{ protocol: 'window2' \| 'window3', paste: boolean, disable_diff: boolean }`，以 `service_info`/`setup.methods` 的实际协商结果为准。 |
+| `reset_performed` | boolean | 本次调用是否执行了 `reset_repl`。 |
+
+`js` 的执行结果 `outcome` 按 `unknown` 处理（单次 JS 可能包含多步原生动作），`details.cause` 只放脱敏根因。Window2 fallback 下不得虚报 Window3 的 `paste`/`disable_diff`。
 
 `accessEnv` 固定包含三个非空字符串字段 `BROWSER_USE_ACCESS_EXECUTOR_ID`、`BROWSER_USE_ACCESS_PIPE_PATH`、`BROWSER_USE_ACCESS_VERIFYING_IDENTITY`，由 Host 侧 broker 的 `getEnv()` 提供。同一 child 用同一组值。其他环境变量、自动批准配置或私钥均不能通过此字段注入。
 
@@ -102,7 +119,7 @@ browser `action` 为 `setup` 或 `js`。`codex_browser_status` 和两种 `stop` 
 
 | `type` | 字段及类型 | 用途 |
 |---|---|---|
-| `result` | 调用身份；`value: JSON` | 唯一成功终态。worker 按既有 A/B 工具动作的结果结构填充，最终截图及附件仍走 Host 工具结果。 |
+| `result` | 调用身份；`value: JSON` | 唯一成功终态。worker 按既有 A/B 工具动作的结果结构填充，最终截图及附件仍走 Host 工具结果。电脑 `js` 的 `value` 形状见 §3.1.1。 |
 | `error` | 调用身份；`error: string`；`stage: enum`；`code: enum`；`outcome: enum`；`details?: object` | 唯一失败终态。字段取值、Host 本地合成错误和提示见 §5。 |
 | `approval` | 调用身份；`approvalId: string`；`request: object`，含 `app: string`、`displayName: string` | computer 应用授权。`app` 为非空应用标识，原生 hook 只接受 `connector_id === 'computer-use'` 且 `app` 不是 `computer-audio`。 |
 | `elicitation` | 调用身份；`elicitationId: string`；`request: object`，可含 `message?: string`、`meta?: object`、`requestedSchema?: object` | browser 原生交互请求。Host 校验可支持的形态。读取的 `meta` 字段 `codex_approval_kind`、`tool_name`、`origin`、`page_url`、`tool_title`、`connector_name`、`tool_description` 和 `persist` 均为可选字符串，用于分流和展示。`requestedSchema` 按原生 JSON Schema 读取，含表单字段时走 §4.1 的拒绝路径。 |
@@ -153,7 +170,13 @@ A 与 B 的实现都在交互后重新启动全额计时，v1 改用剩余预算
 
 ### 4.2 正常轮结束
 
-`turn-ended` 在 Host 设置调度屏障后派发，独立计时 5000 ms，轮结束钩子不得发起新交互。browser worker 在 A 的钩子执行期间仍可使用该轮已签发的 grant。Host 收到有效应答后清空 worker broker 的 turn grants，再开放下一轮的派发。`result.errors` 记录已收尾的钩子异常。worker 仅在已启动的轮结束钩子全部收尾后应答。本地钩子超时但钩子仍在运行时，等待 Host 超时停止通道。超过期限、IPC 出错或轮次身份不符，立即撤销 grant 并停止旧通道。没有 worker 时，Host 完成本地清理即可。computer 在同一屏障下作答并停止，从而清掉原生连接、overlay 和旧观察。
+`turn-ended` 在 Host 设置调度屏障后派发，独立计时 5000 ms，轮结束钩子不得发起新交互。browser worker 在 A 的钩子执行期间仍可使用该轮已签发的 grant。Host 收到有效应答后清空 worker broker 的 turn grants，再开放下一轮的派发。`result.errors` 记录已收尾的钩子异常。worker 仅在已启动的轮结束钩子全部收尾后应答。本地钩子超时但钩子仍在运行时，等待 Host 超时停止通道。超过期限、IPC 出错或轮次身份不符，立即撤销 grant 并停止旧通道。没有 worker 时，Host 完成本地清理即可。
+
+computer 在同一屏障下作答；作答后是否停止 worker 由 `config.warmHelper` 决定（P9-04）：
+
+- **`warmHelper !== true`（默认，冷连接）**：worker 先运行已注册的 `end_turn` 钩子（`@oai/sky` 原生 4000 ms 超时，携带当前规范化 `session_id`/`turn_id`），按轮去重并清空本轮观察与瞬态审批状态，随后由 `SingleOwnerPool` 优雅停止通道。最终清理必须由 **worker 进程正常退出**触发内部 `WindowsHelperTransport` 的 exit hook（`@oai/sky/service` 没有公开 `close()`，D21），因此不得把 `cua.computer.close()` 或 `service.handleRpc({type:"close"})` 当作可用 API。
+- **`warmHelper === true`（暖连接）**：同一 owner 的 worker 在 `turn/end` 后保活，`end_turn` 只清理本轮观察与瞬态状态，不关闭 helper，下一轮串行复用同一进程。空闲回收预算默认 5 分钟，可由 `SingleOwnerPool` 构造参数 `warmIdleMs` 覆盖（仅测试或显式配置使用）。以下任一情况必须**立即**停止并退出 worker 进程：跨会话 owner 切换、固定初始化配置或 overlay 指纹变化（含 `warmHelper` 自身开关）、`codex_computer_stop`、原生停止锁（`CODEX_COMPUTER_USE_STOPPED`）、调用取消、执行超时、未捕获异常、`session/disposed`、`agent/disposed`、插件卸载 `dispose`。暖连接只允许同 owner 串行复用，不得跨会话迁移观察、授权或 REPL 状态。
+- 两条路径的零残留验收都按 PID + 进程创建时间基线差分，覆盖 `codex-computer-use*`/`codex.exe`/`git.exe`、私有 `CODEX_HOME` 临时目录与命名管道，不误伤用户已有进程。
 
 ### 4.3 Fail-closed 停止
 
@@ -165,7 +188,9 @@ Host 按 child 保存 stderr 最近 2048 个字符，使用流式 UTF-8 解码�
 
 ## 5. 错误模型
 
-`error` 是面向调用者的简短原因。`stage` 与 `code` 用于分流。`outcome` 表示本次调用的外部动作状态，取 `not_executed`（无外部动作发出，或能证明未执行）、`unknown`（可能发生或部分发生）、`executed`（目标动作已完成，收尾、采集或保存失败）。只读动作失败可用 `not_executed`。Host 用同一结构表达本地失败。`details` 仅承载脱敏诊断对象，可有 `nativeCode?: string | number`、`timeoutMs?: integer`、`exitCode?: integer`、`signal?: string` 等，不写入审批内容、浏览器页面内容、截图或堆栈。
+`error` 是面向调用者的简短原因。`stage` 与 `code` 用于分流。`outcome` 表示本次调用的外部动作状态，取 `not_executed`（无外部动作发出，或能证明未执行）、`unknown`（可能发生或部分发生）、`executed`（目标动作已完成，收尾、采集或保存失败）。只读动作失败可用 `not_executed`。Host 用同一结构表达本地失败。`details` 仅承载脱敏诊断对象，可有 `nativeCode?: string | number`、`timeoutMs?: integer`、`exitCode?: integer`、`signal?: string`、`cause?: string` 等，不写入审批内容、浏览器页面内容、截图或堆栈。
+
+**`details.cause`（P8-02）**：脱敏后的根因摘要，仅在根因消息存在且与 `error` 主消息不同时出现。写入前必须经 `sanitizeDiagnosticText` 清洗并截断到 **≤240 字符**，禁止携带堆栈、绝对用户路径、审批内容、页面内容或凭据；`fromWireError` 原样还原为 `details.cause`，Host 侧用 `formatErrorWithHint` 把它与主消息、模型提示合并成单段文本并**严格去重**，保证「操作结果未知，禁止自动重试」等提示句最多出现一次。
 
 ### `stage` 枚举
 
@@ -221,10 +246,11 @@ Host 的 `src/config.mjs` 校验用户配置，优先级依次为工具允许的
 | `autoApprove.browserAccess`、`autoApprove.apps` | `autoApproveBrowserAccess`、`autoApproveApps` | 各 `false`，布尔值 | Host-only，应用于常规浏览器访问和应用授权。`confirm:true`、OTP/表单交互以及 broker 校验不受影响。 |
 | `browser.browserDesktopDir`、`browser.availableBackends` | `browserDesktopDir`、`availableBackends` | 目录可缺省；backend 默认为 `chrome`，空字符串保留给探针 | 传给 browser worker。路径由 discovery 校验，backend 保留 A 的规范化与 IAB 排除。 |
 | `computer.skyDir`、`computer.codexPath`、`computer.allowedApps`、`computer.observationTtlMs` | `skyDir`、`codexPath`、`allowedApps`、`observationTtlMs` | 路径可缺省；应用标识字符串数组默认 `[]`；观察 TTL 默认 120000，1000–600000 | 传给 computer worker，controller 维持已有应用过滤与观察隔离。 |
+| `computer.warmHelper`（P9-04） | 无 | `false`，布尔值 | 暖连接开关。随 `call.config` 传给 computer worker 与 `SingleOwnerPool`，并纳入固定初始化指纹：开关变化必须关闭旧通道并重新 fork。默认关闭时轮结束即停止 worker（零残留）。 |
 
 旧顶层 `timeoutMs` 按 **D11** 处理：不区分原插件来源，同时回填到未显式配置的 `computer.timeoutMs` 和 `browser.timeoutMs`，各自按本命名空间范围夹紧（computer `1000–120000`、browser `1000–300000`），发生夹紧时记一条 warn 日志；非整数用 `Math.round` 后接受；显式新键永远优先。图片最终结果的大小与数量由共享图片校验负责，沿用调研 C9 的默认 24 MB/张、8 张/次。工具名、命令和 `output.schema: {}` 按 PLAN §4 保留。Host 按 D3 检测同名工具冲突，发现冲突时拒绝启动相关运行时并给出迁移提示。按 **D5** 不注册官方 `computerUse` 独占 provider 槽，Host 继续暴露自有 `codex_computer_*` 工具。IPC 两端保持相同协议，见调研 C4/C5/C6/C10/C11。
 
-`call.config` 是平铺的、已解析的目标命名空间快照。两类均要求 `timeoutMs`、`approvalTimeoutMs`。browser 另要求 `availableBackends: string`，可带 `browserDesktopDir?: string`。computer 另要求 `allowedApps: string[]`、`observationTtlMs: integer`，可带 `skyDir?: string`、`codexPath?: string`、`codexCliPathHint?: string`、`codexHome?: string`。`codexCliPathHint` 承接只读的继承环境提示，经 worker 校验后才可作为 B 的次级发现来源，优先级在配置显式路径和包内路径之后。`codexHome` 按 S4/S4b 实测方案启用：由 Host 指向插件数据目录内的专用目录并在 fork 前原子写入 `computer-use/config.json`（`accentColor`/`direction`/`locale`/`strings`），computer worker 校验其位于插件数据目录内（绝不指向 `~/.codex`）再设置 `process.env.CODEX_HOME`；overlay 配置变更通过封闭旧通道并重新 fork 生效（不假设热重读），文件缺失或损坏时原生自动退回默认英文，Host 仍应先校验配置并在损坏时记 warn。此外，computer worker 在每次原生调用前须将可信 `sessionId`/`turnId` 经规范化映射写入 `globalThis.nodeRepl.requestMeta`（`session_id`/`turn_id`），供 `helper_transport` 维护 turn 作用域与 `end_turn` 语义。其他环境发现只接受对应 worker 允许的来源。审批策略、其他命名空间、全局插件配置、可写任意环境映射均留在各自的信任边界内。
+`call.config` 是平铺的、已解析的目标命名空间快照。两类均要求 `timeoutMs`、`approvalTimeoutMs`。browser 另要求 `availableBackends: string`，可带 `browserDesktopDir?: string`。computer 另要求 `allowedApps: string[]`、`observationTtlMs: integer`，可带 `warmHelper?: boolean`（P9-04，缺省视为 `false`）、`skyDir?: string`、`codexPath?: string`、`codexCliPathHint?: string`、`codexHome?: string`。`codexCliPathHint` 承接只读的继承环境提示，经 worker 校验后才可作为 B 的次级发现来源，优先级在配置显式路径和包内路径之后。`codexHome` 按 S4/S4b 实测方案启用：由 Host 指向插件数据目录内的专用目录并在 fork 前原子写入 `computer-use/config.json`（`accentColor`/`direction`/`locale`/`strings`），computer worker 校验其位于插件数据目录内（绝不指向 `~/.codex`）再设置 `process.env.CODEX_HOME`；overlay 配置变更通过封闭旧通道并重新 fork 生效（不假设热重读），文件缺失或损坏时原生自动退回默认英文，Host 仍应先校验配置并在损坏时记 warn。此外，computer worker 在每次原生调用前须将可信 `sessionId`/`turnId` 经规范化映射写入 `globalThis.nodeRepl.requestMeta`（`session_id`/`turn_id`），供 `helper_transport` 维护 turn 作用域与 `end_turn` 语义。其他环境发现只接受对应 worker 允许的来源。审批策略、其他命名空间、全局插件配置、可写任意环境映射均留在各自的信任边界内。
 
 Host 和 worker 共用同一次调用的配置快照。`timeoutMs` 和 `approvalTimeoutMs` 每次生效，由 Host 计时。影响运行时初始化、观察或应用过滤的配置在同一 child 内固定。更新这些配置时封闭旧通道，按需重新 fork 再使用新快照，旧观察不能迁移。审批策略由 Host 按该次有效上下文判定，并在回复前检查调用仍有效。
 
@@ -263,3 +289,5 @@ Host 和 worker 共用同一次调用的配置快照。`timeoutMs` 和 `approval
 - [ ] `shutdown`、父通道 disconnect、清理超时、Host 强退、退出未证实及原生清理未证实路径。没有虚假释放池槽。stderr 尾部跨 chunk 正确截断与脱敏，模型提示中无原始 stderr。
 - [ ] 原生停止支持 B 的显式 code 和典型原生消息，锁本会话本轮并禁止重新观察与重建，后续轮次正常开放。普通动作结果未知、`launch_app` 结果未知、刷新/附件保存失败的 `outcome` 与提示准确，旧观察失效。
 - [ ] 命名空间、显式新键、旧键、默认值及 `timeout_ms` 优先级正确，覆盖跨上限旧值、`false`、空 backend 以及固定初始化配置变更触发重启。wire 配置只含目标 worker 允许的字段。
+- [ ] 电脑 `js` 持久 REPL（P9-02）：`call.action = 'js'` 经 IPC 放行并返回 §3.1.1 形状；`reset_repl` 只重建 VM 与瞬态观察、不换 helper PID；`capabilities` 严格来自 `setup.methods` 协商。旧离散动作表必须同时包含 `paste`（P8-04）与 `js`。
+- [ ] 暖连接（P9-04）：`warmHelper !== true` 时 `turn/end` 先跑 `end_turn` 再让 worker 进程退出；`warmHelper === true` 时同 owner 跨轮复用同一 worker PID，跨会话切换、固定配置/overlay 指纹变化、`codex_computer_stop`、原生停止锁、取消、执行超时、`session/disposed`、`agent/disposed` 与插件卸载均立即退出。两条路径都按 PID + 创建时间基线差分验证零新增 `codex-computer-use*`/`codex.exe`/`git.exe` 残留。

@@ -163,7 +163,7 @@ function nativeDescendantTracker(workerPids, gitTracePath) {
 
 async function withPlugin(action, {
   native = false, computerMode, browserMode, approvalMs = 5000, executionMs = 10_000,
-  autoApproveBrowser = true, config = {},
+  autoApproveBrowser = true, config = {}, warmIdleMs,
 } = {}) {
   const root = await mkdtemp(join(tmpdir(), 'cxu-p6-'));
   const pluginDataDir = join(root, 'plugin-data');
@@ -190,7 +190,7 @@ async function withPlugin(action, {
         return child;
       },
     });
-    const computerPool = new SingleOwnerPool(channel('computer', computerMode));
+    const computerPool = new SingleOwnerPool({ ...channel('computer', computerMode), ...(warmIdleMs ? { warmIdleMs } : {}) });
     const browserPool = new PerSessionPool({ ...channel('browser', browserMode), createBroker(sessionId) {
       const broker = new BrowserAccessBroker();
       brokers.push({ sessionId, broker });
@@ -210,7 +210,7 @@ async function withPlugin(action, {
     };
     const runtime = apply(ctx, {
       __dataDir: pluginDataDir, appearance: 'host', autoApprove: { browserAccess: autoApproveBrowser },
-      computer: { timeoutMs: executionMs, approvalTimeoutMs: approvalMs, ...config.computer },
+      computer: { timeoutMs: executionMs, approvalTimeoutMs: approvalMs, legacyTools: true, ...config.computer },
       browser: { timeoutMs: executionMs, approvalTimeoutMs: approvalMs, ...config.browser, availableBackends: '' },
       __test: { computerPool, browserPool, liveFeed: createLiveFeedHub({ pollTimeoutMs: 20_000 }), logger: quiet },
     });
@@ -697,4 +697,131 @@ test('P6 native workers clean up after readonly status/list_windows and empty-ba
     }, 'Native close must release the full process tree and private CODEX_HOME');
   }, { native: true, executionMs: 25_000, config: { computer: { skyDir: runtime.root, codexPath }, browser: { browserDesktopDir: browserRuntime.root } } });
   t.diagnostic('Isolated pluginDataDir removed.');
+});
+
+// --- P9-04：原生只读 codex_computer_js 端到端零残留（PID + 创建时间基线差分，不误伤用户已有进程） ---
+
+const NATIVE_HELPER_PROCESS = /^(?:codex-computer-use[^\\/]*\.exe|codex\.exe|git\.exe)$/i;
+
+async function freshNativeResidue(baseline) {
+  const known = new Set(baseline.map(process => `${process.pid}@${process.started}`));
+  return (await snapshotWindowsProcesses())
+    .filter(process => NATIVE_HELPER_PROCESS.test(process.name) && !known.has(`${process.pid}@${process.started}`))
+    .map(({ name, pid, started }) => `${name} (${pid}, ${started})`);
+}
+
+async function assertNoFreshResidue(baseline, label) {
+  let residue = [];
+  const end = performance.now() + 5000;
+  do {
+    residue = await freshNativeResidue(baseline);
+    if (!residue.length) return;
+    await delay(100);
+  } while (performance.now() < end);
+  assert.deepEqual(residue, [], label);
+}
+
+async function nativeComputerRuntime(t) {
+  const runtime = await discoverSky().catch(error => {
+    if (error.code !== 'RUNTIME_DISCOVERY_FAILED') throw error;
+    t.skip(error.message);
+    return null;
+  });
+  if (!runtime) return null;
+  const codexPath = await discoverCodexCli({ packageCodexPath: runtime.packageCodexPath });
+  return { runtime, codexPath, config: { computer: { skyDir: runtime.root, codexPath } } };
+}
+
+const READONLY_STATE_CODE = 'const state = await cua.getState(); state.apps.length';
+
+test('P9-04 原生 codex_computer_js 冷模式：turn/end 后 worker 干净退出，下一轮重新 fork，零新增残留', {
+  timeout: 180_000, skip: !windows && 'native Codex Desktop runtime requires Windows',
+}, async t => {
+  const native = await nativeComputerRuntime(t);
+  if (!native) return;
+  const baseline = await snapshotWindowsProcesses();
+  let evidence;
+  await withPlugin(async f => {
+    f.transition('turn/start');
+    // 冷 status 契约：Host 只读查询不得启动 worker 或访问桌面。
+    const cold = await f.call('codex_computer_status', {});
+    assert.equal(cold.runtime_loaded, false);
+    assert.equal(cold.runtime_found, true);
+    assert.equal(cold.worker.running, false);
+
+    const first = await f.call('codex_computer_js', { title: '只读检查桌面状态', code: READONLY_STATE_CODE });
+    assert.equal(first.ok, true);
+    assert.equal(typeof first.result, 'number');
+    assert.ok(['window2', 'window3'].includes(first.capabilities.protocol));
+    const pc = f.child('computer').pid;
+    assert.equal(f.child('computer').child.exitCode, null);
+
+    f.transition('turn/end');
+    await f.lifecycle.flush();
+    assertDead(pc);
+    assert.equal(f.child('computer').child.exitCode, 0);
+    assert.equal(f.computerPool.getStatus().owner, null);
+
+    f.transition('turn/start', 2);
+    const second = await f.call('codex_computer_js', { title: '第二轮只读检查', code: READONLY_STATE_CODE }, { turn: 2 });
+    assert.equal(second.ok, true);
+    assert.notEqual(f.child('computer').pid, pc, '冷模式下一轮必须重新 fork worker');
+    await f.dispose();
+    assertDead(f.child('computer').pid);
+    evidence = `cold codex_computer_js: first worker PID ${pc} exited with code 0 after turn/end; second turn forked PID ${f.child('computer').pid}`;
+    t.diagnostic(evidence);
+  }, { native: true, executionMs: 60_000, config: native.config });
+  await assertNoFreshResidue(baseline, '冷模式 codex_computer_js 不得留下新增 helper 进程');
+});
+
+test('P9-04 原生 codex_computer_js 暖模式：同 owner 跨轮复用同一 PID，切换/停止/卸载立即退出且零残留', {
+  timeout: 240_000, skip: !windows && 'native Codex Desktop runtime requires Windows',
+}, async t => {
+  const native = await nativeComputerRuntime(t);
+  if (!native) return;
+  const baseline = await snapshotWindowsProcesses();
+  let evidence;
+  await withPlugin(async f => {
+    f.transition('turn/start');
+    assert.equal((await f.call('codex_computer_js', { title: '只读检查桌面状态', code: READONLY_STATE_CODE })).ok, true);
+    const pc = f.child('computer').pid;
+    f.transition('turn/end');
+    await f.lifecycle.flush();
+    assert.equal(dead(pc), false, '暖模式 turn/end 后 worker 必须继续存活');
+    assert.equal(f.computerPool.getStatus().owner, A);
+    assert.equal(f.computerPool.owner.turnId, null);
+
+    f.transition('turn/start', 2);
+    assert.equal((await f.call('codex_computer_js', { title: '第二轮只读检查', code: READONLY_STATE_CODE }, { turn: 2 })).ok, true);
+    assert.equal(f.child('computer').pid, pc, '同 owner 跨两轮必须复用同一 worker PID');
+    assert.equal(f.children.filter(entry => entry.surface === 'computer').length, 1);
+    f.transition('turn/end');
+    await f.lifecycle.flush();
+    assert.equal(dead(pc), false);
+
+    // 跨会话切换 owner：旧暖 worker 必须先退出，再 fork 新 worker。
+    let mustExit = pc;
+    f.forkChecks.push(surface => { if (surface === 'computer' && mustExit) assertDead(mustExit); });
+    f.transition('turn/start', 2, B);
+    assert.equal((await f.call('codex_computer_js', { title: '切换会话后的只读检查', code: READONLY_STATE_CODE }, { session: B, turn: 2 })).ok, true);
+    const pb = f.child('computer').pid;
+    assert.notEqual(pb, pc);
+    assert.equal(f.computerPool.getStatus().owner, B);
+    mustExit = pb;
+
+    // codex_computer_stop：立即退出暖 worker。
+    assert.equal((await f.call('codex_computer_stop', {}, { session: B, turn: 2 })).stopped, true);
+    await until(() => dead(pb), 'codex_computer_stop 回收暖 worker');
+    assert.equal(f.computerPool.getStatus().owner, null);
+
+    f.transition('turn/start', 3, B);
+    assert.equal((await f.call('codex_computer_js', { title: '停止后重新开始', code: READONLY_STATE_CODE }, { session: B, turn: 3 })).ok, true);
+    const pd = f.child('computer').pid;
+    assert.notEqual(pd, pb);
+    await f.dispose();
+    assertDead(pd);
+    evidence = `warm codex_computer_js: PID ${pc} served turns 1-2; cross-session switch forked PID ${pb}; codex_computer_stop exited it; unload exited PID ${pd}`;
+    t.diagnostic(evidence);
+  }, { native: true, executionMs: 60_000, config: { ...native.config, computer: { ...native.config.computer, warmHelper: true } } });
+  await assertNoFreshResidue(baseline, '暖模式 codex_computer_js 不得留下新增 helper 进程');
 });

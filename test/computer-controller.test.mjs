@@ -106,7 +106,7 @@ test('动作成功但截图失败明确返回已执行，旧观察已消费', as
   assert.equal(f.calls.length, 1);
 });
 
-test('过期观察、失去焦点和各种 Windows 键在派发前拒绝', async () => {
+test('过期观察与 Windows 键被拒绝，无 UIA 焦点仍可输入', async () => {
   let now = 0;
   const f = setup({ now: () => now, observationTtlMs: 1000 });
   const expired = await f.observe();
@@ -117,8 +117,8 @@ test('过期观察、失去焦点和各种 Windows 键在派发前拒绝', async
     await assert.rejects(f.execute('press_key', { observation_id: state.observation_id, key }), invalid(/Windows/));
   }
   delete f.controller.observation.state.accessibility.focused_element;
-  await assert.rejects(f.execute('type_text', { observation_id: state.observation_id, text: 'hello' }), invalid(/焦点/));
-  assert.equal(f.calls.length, 0);
+  await f.execute('type_text', { observation_id: state.observation_id, text: 'hello' });
+  assert.deepEqual(f.calls, [{ action: 'type_text', input: { window: f.window, text: 'hello' } }]);
 });
 
 test('允许列表同时限制窗口与应用枚举、读取和启动', async () => {
@@ -287,6 +287,69 @@ test('原生停止在应用启动、刷新与所有只读路径上都覆盖其�
     await assert.rejects(f.execute(action, args ?? clickArgs(state)), stopped);
     assert.equal(f.controller.observation, null);
   }
+});
+
+test('默认 focus 保留内部树，tree、none 和 query 控制输出', async () => {
+  const f = setup();
+  const tree = `1: edit (settable, string)\n2: button Save\n3: pane secret\n${'4: editable 中文\n'.repeat(1500)}`;
+  f.sky.get_window_state = async input => ({ window: f.window,
+    ...(input.include_text ? { accessibility: { tree, focused_element: '1: edit', document_text: 'x'.repeat(2000) } } : {}),
+  });
+  const focus = await f.observe();
+  assert.ok(Buffer.byteLength(JSON.stringify(focus.accessibility)) <= 1500);
+  assert.match(focus.accessibility.tree, /2: button Save/);
+  assert.doesNotMatch(focus.accessibility.tree, /pane secret/);
+  assert.equal(f.controller.observation.state.accessibility.tree, tree);
+  await f.execute('click', clickArgs(focus));
+  assert.equal((await f.observe({ text_mode: 'tree' })).accessibility.tree, tree);
+  assert.equal((await f.observe({ include_text: true })).accessibility.tree, tree);
+  assert.equal((await f.observe({ text_mode: 'tree', query: 'sAvE' })).accessibility.tree, '2: button Save');
+  assert.equal((await f.observe({ query: 'SECRET' })).accessibility.tree, '3: pane secret');
+  assert.equal((await f.observe({ text_mode: 'none' })).accessibility, undefined);
+});
+
+test('列表 query 匹配名称与标题并说明原生 40 条截断', async () => {
+  const f = setup();
+  f.sky.list_apps = async () => Array.from({ length: 40 }, (_, i) => ({ id: `fixture${i}.exe`, displayName: `App ${i}` }));
+  assert.match((await f.execute('list_apps')).note, /40.*\.exe/);
+  assert.deepEqual((await f.execute('list_apps', { query: 'APP 39' })).apps.map(app => app.id), ['fixture39.exe']);
+  assert.match((await f.execute('list_apps', { query: 'missing' })).note, /40/);
+  assert.deepEqual((await f.execute('list_windows', { query: 'TEST.EXE' })).windows, [f.window]);
+});
+
+test('set_value 明确不可设值时不派发，可设值的原生根因仍保留', async () => {
+  const f = setup();
+  const state = await f.observe();
+  await assert.rejects(f.execute('set_value', { ...clickArgs(state), value: 'x' }), invalid(/click \+ type_text/));
+  assert.equal(f.calls.length, 0);
+  f.sky.set_value = async () => { throw new Error('Element does not support ValuePattern'); };
+  await assert.rejects(f.execute('set_value', { observation_id: state.observation_id, element_index: 1, value: 'x' }), error => {
+    unknown(error);
+    assert.match(error.cause.message, /ValuePattern/);
+    return true;
+  });
+});
+
+test('可选 get_window、paste、disable_diff 按运行时能力处理', async () => {
+  const f = setup({ capabilities: { paste: true, disable_diff: true } });
+  let reached = 0;
+  f.sky.get_window = async ({ id }) => { assert.equal(id, f.window.id); reached++; return f.window; };
+  const fullCapture = f.sky.get_window_state;
+  f.sky.get_window_state = args => { assert.equal(args.disable_diff, true); return fullCapture(args); };
+  f.sky.list_windows = () => assert.fail('应优先按句柄核对窗口');
+  const observed = await f.observe({ disable_diff: true });
+  await f.execute('paste', { observation_id: observed.observation_id, text: '测试', disable_diff: true });
+  assert.equal(reached, 2);
+  assert.deepEqual(f.calls[0], { action: 'paste', input: { window: f.window, text: '测试', format: 'text' } });
+
+  const fallback = setup({ capabilities: { paste: false, disable_diff: false } });
+  fallback.sky.get_window = async () => { throw new Error('not available'); };
+  const state = await fallback.observe();
+  await assert.rejects(fallback.execute('paste', { observation_id: state.observation_id, text: 'x' }), invalid(/type_text/));
+  await assert.rejects(fallback.observe({ disable_diff: true }), invalid(/Window2/));
+  assert.equal(fallback.calls.length, 0);
+  fallback.sky.get_window = async () => ({ ...fallback.window, app: 'CredentialUIBroker.exe' });
+  await assert.rejects(fallback.observe(), invalid(/敏感应用/));
 });
 
 test('参数、配置和只读原生错误结构化', async () => {

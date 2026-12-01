@@ -34,7 +34,11 @@ function fixture() {
 
 function putPackage(entry, cuaNodeDir, name, version) {
   const dir = join(cuaNodeDir, 'bin', 'node_modules', '@oai', name);
-  const exports = { '.': './client.mjs', ...(name === 'browser-desktop' ? { './service': './service.mjs' } : {}) };
+  const exports = { '.': './client.mjs',
+    ...(['browser-desktop', 'sky'].includes(name) ? { './service': './service.mjs' } : {}),
+    ...(name === 'sky' ? { './repl': './repl.mjs' } : {}),
+    ...(name === 'cua' ? { './tinyskyAlt': './tinysky-alt.mjs' } : {}),
+  };
   entry(join(dir, 'package.json'), { name: `@oai/${name}`, version, exports });
   for (const file of Object.values(exports)) entry(join(dir, file), '');
   return dir;
@@ -54,6 +58,9 @@ test('Store discovery is dynamic and resolves the four packages with version and
   assert.deepEqual(all.errors, {});
   assert.equal(all.cuaNodeDir, first.cuaNodeDir);
   assert.equal(all.packages.sky.packageCodexPath, first.packageCodexPath);
+  assert.equal(all.packages.sky.serviceEntry, join(all.packages.sky.root, 'service.mjs'));
+  assert.equal(all.packages.sky.replEntry, join(all.packages.sky.root, 'repl.mjs'));
+  assert.equal(all.packages.cua.tinySkyEntry, join(all.packages.cua.root, 'tinysky-alt.mjs'));
   assert.equal(all.packages['cua-repl'].version, `${version}-cua-repl`);
   assert.equal((await inspectUnifiedEnvironment({ ...options, queryReg: async () => null })).computer.codexCliPath, first.packageCodexPath);
   version = '26.1.2';

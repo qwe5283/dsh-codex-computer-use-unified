@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { apply } from '../src/index.mjs';
 import {
-  COEXIST_BUNDLES, LEGACY_CONFLICT_BUNDLES, detectConflicts,
+  COEXIST_BUNDLES, COMPUTER_TOOL_NAMES, LEGACY_CONFLICT_BUNDLES, detectConflicts,
 } from '../src/host/conflicts.mjs';
 
 function fixture({ tools = {}, plugins = [] } = {}) {
@@ -40,15 +40,38 @@ test('detectConflicts reports tool and legacy bundle conflicts with migration co
   assert.equal(detectConflicts(ctx, { ownedTools: new Set(['codex_computer_read']) }).computer.blocked, false);
 });
 
-test('single-side conflict fails closed without blocking the other side', () => {
-  const { ctx, registered, commands } = fixture({ plugins: [{ id: LEGACY_CONFLICT_BUNDLES.browser, enabled: true }] });
-  apply(ctx);
-  assert.deepEqual([...registered.keys()].sort(), ['codex_computer_action', 'codex_computer_read']);
-  assert.equal(commands.size, 2);
-  assert.equal(ctx.tools.get('codex_browser_js'), undefined);
+test('all primary and legacy computer names conflict even when legacyTools is false', () => {
+  const tools = Object.fromEntries(COMPUTER_TOOL_NAMES.map(name => [name, { name }]));
+  const { ctx, registered } = fixture({ tools });
+  const result = detectConflicts(ctx);
+  assert.deepEqual(result.computer.tools, COMPUTER_TOOL_NAMES);
+  assert.equal(detectConflicts(ctx, { ownedTools: new Set(COMPUTER_TOOL_NAMES) }).computer.blocked, false);
+  assert.deepEqual(
+    detectConflicts(ctx, { ownedTools: new Set(['codex_computer_js', 'codex_computer_status', 'codex_computer_stop']) }).computer.tools,
+    ['codex_computer_read', 'codex_computer_action'],
+  );
+
+  apply(ctx, { computer: { legacyTools: false } });
+  assert.deepEqual([...registered.keys()].filter(name => name.startsWith('codex_computer_')), COMPUTER_TOOL_NAMES);
+  assert.equal([...registered.keys()].filter(name => name.startsWith('codex_browser_')).length, 4);
+  assert(COMPUTER_TOOL_NAMES.every(name => registered.get(name) === tools[name]));
 });
 
-test('both legacy bundles block all six tools and commands return migration help', async () => {
+test('single-side conflict leaves the other toolset and skill available', async () => {
+  const { ctx, registered, commands } = fixture({ plugins: [{ id: LEGACY_CONFLICT_BUNDLES.browser, enabled: true }] });
+  let provider;
+  ctx.plugin = ({ inject, apply: register }) => {
+    assert.deepEqual(inject, ['skills']);
+    register({ skills: { registerProvider: factory => { provider = factory({ invalidate() {} }); } } });
+  };
+  apply(ctx);
+  assert.deepEqual([...registered.keys()].sort(), ['codex_computer_js', 'codex_computer_status', 'codex_computer_stop']);
+  assert.equal(commands.size, 2);
+  assert.equal(ctx.tools.get('codex_browser_js'), undefined);
+  assert.deepEqual((await provider.list()).candidates.map(candidate => candidate.name), ['codex-computer-use']);
+});
+
+test('both legacy bundles block all seven primary tools and commands return migration help', async () => {
   const { ctx, registered, commands } = fixture({
     plugins: [{ name: LEGACY_CONFLICT_BUNDLES.computer }, { name: LEGACY_CONFLICT_BUNDLES.browser }],
   });
@@ -71,7 +94,7 @@ test('sidebar-control and builtin_browser coexist without fail-closed', () => {
   assert.equal(result.hasConflicts, false);
   assert.equal(result.coexistenceNotes.length, 2);
   apply(ctx);
-  assert.equal(registered.size, 6);
+  assert.equal(registered.size, 7);
   assert.equal(infos.length, 2);
 });
 
@@ -100,12 +123,15 @@ test('disabled legacy bundles do not block and late tool conflicts are warned on
   const { ctx, registered, warnings } = fixture({ plugins });
   ctx.on = (event, callback) => lateHandlers.set(event, callback);
   apply(ctx);
-  assert.equal(registered.size, 6);
+  assert.equal(registered.size, 7);
+  lateHandlers.get('tools/change')();
+  assert.deepEqual(warnings, []);
+  registered.set('codex_computer_js', { name: 'codex_computer_js' });
   plugins.push({ name: LEGACY_CONFLICT_BUNDLES.browser, enabled: true });
   lateHandlers.get('tools/change')();
   lateHandlers.get('tools/change')();
-  const browserWarnings = warnings.filter(text => text.includes('晚到浏览器工具冲突'));
-  assert.equal(browserWarnings.length, 1);
+  assert.equal(warnings.filter(text => text.includes('晚到电脑工具冲突')).length, 1);
+  assert.equal(warnings.filter(text => text.includes('晚到浏览器工具冲突')).length, 1);
 });
 
 test('never accesses pluginManager or calls listPlugins during detectConflicts, apply, or tools/change', () => {

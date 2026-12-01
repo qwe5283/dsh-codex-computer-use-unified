@@ -10,12 +10,14 @@ import { probeWin32Permissions } from './computer/win32-permissions.mjs';
 import { createPermissionStore } from './shared/permission-store.mjs';
 import { PerSessionPool, SingleOwnerPool } from './shared/pools.mjs';
 import { createLogger } from './shared/logging.mjs';
-import { detectConflicts } from './host/conflicts.mjs';
+import { createToolGuard } from './shared/security-policy.mjs';
+import { BROWSER_TOOL_NAMES, COMPUTER_TOOL_NAMES, detectConflicts } from './host/conflicts.mjs';
 import { createLifecycle } from './host/lifecycle.mjs';
 import { createLiveFeedHub, registerLiveFeedRoutes } from './host/livefeed.mjs';
 import { registerComputerTools } from './host/tools.computer.mjs';
 import { registerBrowserTools } from './host/tools.browser.mjs';
 import { registerCommands } from './host/commands.mjs';
+import { UNIFIED_SKILL_NAMES, createSkillActivationGate, registerUnifiedSkills } from './host/skills.mjs';
 import { registerSettingsRoutes } from './host/settings-api.mjs';
 import { createUiState, registerUiAssetRoutes } from './host/ui-assets.mjs';
 
@@ -31,6 +33,11 @@ function servicePath(ctx, key) {
 }
 function ownPath(ctx, key) {
   try { return Object.hasOwn(ctx, key) ? pathValue(ctx[key]) : null; } catch { return null; }
+}
+function disposeResource(resource) {
+  if (typeof resource === 'function') return resource();
+  if (typeof resource?.dispose === 'function') return resource.dispose();
+  return undefined;
 }
 
 function pluginDataDirectory(ctx, rawConfig) {
@@ -80,21 +87,43 @@ export function createUnifiedPlugin(ctx, rawConfig = {}, injected = {}) {
   const handleElicitation = overrides.handleElicitation ?? createElicitationHandler(ctx, config, { permissionStore });
   const conflicts = detectConflicts(ctx, { ownedTools: overrides.ownedTools });
   const liveFeed = overrides.liveFeed ?? createLiveFeedHub({ logger });
+  const gateContext = {
+    on: ctx.on.bind(ctx),
+    get: key => ctx.get?.(key),
+    tools: ctx.tools,
+    get agents() { return ctx.get?.('agents'); },
+  };
+  const skillGates = {
+    computer: createSkillActivationGate(gateContext, {
+      skillName: UNIFIED_SKILL_NAMES.computer, toolNames: COMPUTER_TOOL_NAMES, mode: config.toolActivation,
+    }),
+    browser: createSkillActivationGate(gateContext, {
+      skillName: UNIFIED_SKILL_NAMES.browser, toolNames: BROWSER_TOOL_NAMES, mode: config.toolActivation,
+    }),
+  };
   const lifecycle = createLifecycle(ctx, { computerPool, browserPool, approveApp, approveBrowserAccess, permissionStore, liveFeed, logger });
   const runtime = {
     ctx, config, logger, pluginDataDir, computerPool, browserPool, liveFeed, permissionStore,
-    approveApp, approveBrowserAccess, handleElicitation, lifecycle, conflicts,
+    approveApp, approveBrowserAccess, handleElicitation, lifecycle, conflicts, skillGates,
     uiState: createUiState(), inspectBrowserEnvironment: overrides.inspectBrowserEnvironment,
     probeWin32Permissions: overrides.probeWin32Permissions ?? probeWin32Permissions,
   };
+
+  const skillRegistration = registerUnifiedSkills(ctx, runtime);
+  const guardDisposer = ctx.tools.guard?.(createToolGuard(config));
+  lifecycle.disposal.signal.addEventListener('abort', () => {
+    disposeResource(guardDisposer);
+    for (const gate of Object.values(skillGates)) gate.dispose();
+    disposeResource(skillRegistration);
+  }, { once: true });
 
   const registered = [];
   for (const side of ['computer', 'browser']) {
     if (conflicts[side].blocked) logger.error(conflicts[side].message);
   }
   for (const note of conflicts.coexistenceNotes) logger.info(note);
-  if (!conflicts.computer.blocked) registered.push(...registerComputerTools(ctx, runtime));
-  if (!conflicts.browser.blocked) registered.push(...registerBrowserTools(ctx, runtime));
+  if (!conflicts.computer.blocked) registered.push(...registerComputerTools(ctx, runtime, skillGates.computer));
+  if (!conflicts.browser.blocked) registered.push(...registerBrowserTools(ctx, runtime, skillGates.browser));
   registerCommands(ctx, runtime);
   ctx.inject?.(['webServer', 'connection'], child => {
     registerUiAssetRoutes(child, runtime);
@@ -104,7 +133,7 @@ export function createUnifiedPlugin(ctx, rawConfig = {}, injected = {}) {
 
   let warnedComputer = conflicts.computer.blocked;
   let warnedBrowser = conflicts.browser.blocked;
-  const ownedTools = new Set(registered.map(tool => tool.name));
+  const ownedTools = new Map(registered.map(tool => [tool.name, tool]));
   ctx.on?.('tools/change', () => {
     if (lifecycle.disposal.signal.aborted || (warnedComputer && warnedBrowser)) return;
     const late = detectConflicts(ctx, { ownedTools });

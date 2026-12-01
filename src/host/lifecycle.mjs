@@ -73,6 +73,11 @@ export function createLifecycle(ctx, {
       activeTurns.set(sessionId, turnId);
       announcedTurns.set(sessionId, turnId);
       stoppedTurns.delete(sessionId);
+      // P9-04: desktop ownership is exclusive, so an idle warm computer worker must not survive
+      // another session starting a turn. A busy owner (turnId set) is never interrupted here.
+      if (typeof computerPool.stopIdleWarmOwner === 'function') {
+        track(computerPool.stopIdleWarmOwner(sessionId, '电脑 worker 的 owner 会话已切换。'));
+      }
       return;
     }
     if (event?.type !== 'turn/end') return;

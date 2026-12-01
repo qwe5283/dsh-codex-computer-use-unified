@@ -16,7 +16,8 @@ export const BROWSER_ACCESS_ENV_KEYS = Object.freeze([
 ]);
 const ACTIONS = {
   browser: ['setup', 'js'],
-  computer: ['status', 'list_windows', 'list_apps', 'get_window_state', 'launch_app', 'click', 'press_key', 'type_text', 'scroll', 'set_value', 'drag', 'perform_secondary_action', 'activate_window'],
+  computer: ['status', 'js', 'list_windows', 'list_apps', 'get_window_state', 'launch_app', 'click', 'press_key', 'type_text',
+    'paste', 'scroll', 'set_value', 'drag', 'perform_secondary_action', 'activate_window'],
 };
 const READ_ACTIONS = new Set(['status', 'list_windows', 'list_apps', 'get_window_state']);
 const TURN_TIMEOUT = 5000;
@@ -60,7 +61,7 @@ function validateWireConfig(config, surface) {
   enforce(isObject(config) && integerIn(config.timeoutMs, CONFIG_LIMITS[surface].timeoutMs)
     && integerIn(config.approvalTimeoutMs, CONFIG_LIMITS.approvalTimeoutMs), 'IPC 超时配置无效。');
   const fields = surface === 'browser' ? ['availableBackends', 'browserDesktopDir']
-    : ['allowedApps', 'observationTtlMs', 'skyDir', 'codexPath', 'codexCliPathHint', 'codexHome'];
+    : ['allowedApps', 'observationTtlMs', 'warmHelper', 'skyDir', 'codexPath', 'codexCliPathHint', 'codexHome'];
   enforce(Object.keys(config).every(key => ['timeoutMs', 'approvalTimeoutMs', ...fields].includes(key)), 'IPC 配置包含未允许的字段。');
   if (surface === 'browser') {
     enforce(typeof config.availableBackends === 'string'
@@ -70,6 +71,7 @@ function validateWireConfig(config, surface) {
     const paths = ['skyDir', 'codexPath', 'codexCliPathHint', 'codexHome'];
     enforce(Array.isArray(config.allowedApps) && Array.from(config.allowedApps).every(nonEmpty)
       && integerIn(config.observationTtlMs, CONFIG_LIMITS.computer.observationTtlMs)
+      && (!Object.hasOwn(config, 'warmHelper') || typeof config.warmHelper === 'boolean')
       && paths.every(key => !Object.hasOwn(config, key) || nonEmpty(config[key])), 'IPC 电脑配置无效。');
   }
 }

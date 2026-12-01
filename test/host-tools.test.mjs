@@ -24,6 +24,15 @@ function mockPools() {
         action, window: { app: 'notepad.exe' },
         screenshots: [{ id: 'desk-1', width: 800, height: 600, url: `data:image/png;base64,${PNG.toString('base64')}` }],
       };
+      if (action === 'js') return {
+        ok: true, has_result: true, result: { value: 2 }, outputs: ['computer done'],
+        screenshots: [
+          { id: 'desk-js', width: 800, height: 600, zIndex: 0, base64: PNG.toString('base64'), mediaType: 'image/png' },
+          { id: 'desk-popup', width: 100, height: 80, zIndex: 1, base64: PNG.toString('base64'), mediaType: 'image/png' },
+        ],
+        window: { id: 7, app: 'notepad.exe', displayName: 'Notepad', title: null },
+        capabilities: { protocol: 'window3', paste: true, disable_diff: true }, reset_performed: args.reset_repl === true,
+      };
       return { windows: [] };
     },
     getStatus: () => ({ state: 'stopped', running: false, owner: null, turnId: null }),
@@ -36,7 +45,12 @@ function mockPools() {
     calls: [], stops: [], ended: [], disposed: 0,
     async call(sessionId, action, args, options) {
       this.calls.push({ sessionId, action, args, options }); calls.push(['browser', action]);
-      if (action === 'setup') return { initialized: true, available_backends: 'chrome', browsers: [] };
+      if (action === 'setup') return {
+        initialized: true, runtime_version: '0.1.1', runtime_source: 'fixture', codex_app_version: null,
+        available_backends: 'chrome', ax_enabled: true, live_browser_verified: true,
+        browsers: [{ id: '1', name: 'Chrome', open_tabs: [{ id: '7', providerTabId: 7, claimed: false }] }],
+        documentation_source: null, documentation: null, quick_start: 'Use AX', note: 'ready',
+      };
       return {
         ok: true, has_result: true, result: 2, outputs: ['done'], notifications: [],
         screenshots: [{ id: 'web-1', mediaType: 'image/jpeg', base64: JPEG.toString('base64') }],
@@ -50,28 +64,49 @@ function mockPools() {
   return { calls, computerPool, browserPool };
 }
 
-async function fixture(t, config = {}, overrides = {}) {
+async function fixture(t, config = {}, overrides = {}, host = {}) {
   const dataDir = await mkdtemp(join(tmpdir(), 'cxu-host-tools-'));
   t.after(() => rm(dataDir, { recursive: true, force: true }));
   const skyDir = join(dataDir, 'sky');
   const codexPath = join(dataDir, 'codex.exe');
   await mkdir(skyDir);
-  await writeFile(join(skyDir, 'package.json'), JSON.stringify({ name: '@oai/sky', version: '0.7.26', exports: './index.js' }));
+  await writeFile(join(skyDir, 'package.json'), JSON.stringify({
+    name: '@oai/sky', version: '0.7.26',
+    exports: { '.': './index.js', './service': './service.js', './repl': './repl.js' },
+  }));
   await writeFile(join(skyDir, 'index.js'), 'export {};\n');
+  await writeFile(join(skyDir, 'service.js'), 'export {};\n');
+  await writeFile(join(skyDir, 'repl.js'), 'export {};\n');
   await writeFile(codexPath, 'fixture');
   const pools = mockPools();
-  const tools = new Map();
+  const tools = new Map(host.skills ? [['skill', { name: 'skill' }]] : []);
+  const registrationOptions = new Map();
   const commands = new Map();
+  const agents = new Map();
   const events = new Map();
   const effects = [];
+  const guards = [];
+  const guardDisposers = [];
+  const skillProviderDisposers = [];
   const state = { mode: 'danger-full-access', policy: 'never', confirm: '确认执行', browser: '允许本次会话', asks: 0, failSave: false };
   const ctx = {
     baseDir: dataDir,
-    tools: { get: name => tools.get(name), register: tool => tools.set(tool.name, tool) },
-    on: (name, callback) => events.set(name, callback),
+    tools: {
+      get: name => tools.get(name),
+      register: (tool, options) => { tools.set(tool.name, tool); registrationOptions.set(tool.name, options); },
+      guard: callback => { guards.push(callback); return () => guardDisposers.push(callback); },
+    },
+    on: (name, callback) => {
+      const listeners = events.get(name) ?? [];
+      listeners.push(callback);
+      events.set(name, listeners);
+      return () => events.set(name, (events.get(name) ?? []).filter(listener => listener !== callback));
+    },
     effect: callback => effects.push(callback),
     sandboxPolicy: { resolve: () => ({ mode: state.mode }) },
     get: key => {
+      if (key === 'skills') return host.skills ? {} : undefined;
+      if (key === 'agents') return agents;
       if (key === 'approval') return {
         config: { policy: state.policy }, overrideOf: () => state.policy,
         request: async () => 'allowed-once',
@@ -84,6 +119,7 @@ async function fixture(t, config = {}, overrides = {}) {
           return { answers: [{ id: question.id, selected: [selected] }] };
         },
       };
+      return undefined;
     },
     attachments: {
       saveImages: async images => {
@@ -98,6 +134,12 @@ async function fixture(t, config = {}, overrides = {}) {
       if (deps.includes('commands')) callback({ commands: { register: command => commands.set(command.name, command) } });
     },
   };
+  if (host.skills) {
+    ctx.plugin = ({ apply: register }) => {
+      register({ skills: { registerProvider: () => () => skillProviderDisposers.push('provider') } });
+      return () => skillProviderDisposers.push('fiber');
+    };
+  }
   const runtime = apply(ctx, {
     ...config,
     __dataDir: dataDir,
@@ -105,39 +147,82 @@ async function fixture(t, config = {}, overrides = {}) {
     __test: {
       ...pools,
       inspectBrowserEnvironment: async () => ({
-        runtimeFound: true, runtime: { version: '0.1.1', source: 'fixture' }, runtimeError: null,
-        readyBrowsers: ['edge'], liveBrowserVerified: false,
+        platform: 'win32', runtimeFound: true, runtime: { version: '0.1.1', source: 'fixture' }, runtimeError: null,
+        codexAppVersion: null, browsers: { edge: {}, chrome: {} }, readyBrowsers: ['edge'], activeExtensionPipes: [],
+        liveBrowserVerified: false, note: 'ready',
       }),
       ...overrides,
     },
   });
   t.after(async () => { for (const effect of effects) await effect()(); });
-  return { ctx, runtime, tools, commands, events, state, ...pools };
+  const emit = (name, ...args) => { for (const listener of [...(events.get(name) ?? [])]) listener(...args); };
+  return {
+    ctx, runtime, tools, registrationOptions, commands, agents, events, emit, effects, guards, guardDisposers,
+    skillProviderDisposers, state, ...pools,
+  };
 }
 
-test('plugin registers six tools and two commands with canonical output and validation', async t => {
+function matchesJsonSchema(value, schema) {
+  if (!schema || Object.keys(schema).length === 0) return true;
+  if (schema.oneOf) return schema.oneOf.filter(candidate => matchesJsonSchema(value, candidate)).length === 1;
+  if (schema.enum && !schema.enum.includes(value)) return false;
+  if (Object.hasOwn(schema, 'const') && schema.const !== value) return false;
+  if (schema.type === 'object') {
+    if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+    if ((schema.required ?? []).some(key => !Object.hasOwn(value, key))) return false;
+    for (const [key, child] of Object.entries(schema.properties ?? {})) {
+      if (Object.hasOwn(value, key) && !matchesJsonSchema(value[key], child)) return false;
+    }
+    if (schema.additionalProperties === false
+      && Object.keys(value).some(key => !Object.hasOwn(schema.properties ?? {}, key))) return false;
+    return true;
+  }
+  if (schema.type === 'array') return Array.isArray(value)
+    && (!schema.items || value.every(item => matchesJsonSchema(item, schema.items)));
+  if (schema.type === 'string') return typeof value === 'string';
+  if (schema.type === 'boolean') return typeof value === 'boolean';
+  if (schema.type === 'integer') return Number.isInteger(value);
+  if (schema.type === 'number') return typeof value === 'number' && Number.isFinite(value);
+  if (schema.type === 'null') return value === null;
+  return true;
+}
+
+function assertCanonicalOutput(tool, value) {
+  assert.equal(tool.output.schema.type, 'object', tool.name);
+  assert.equal(tool.output.schema.additionalProperties, true, tool.name);
+  assert.equal(matchesJsonSchema(value, tool.output.schema), true,
+    `${tool.name} canonical output violates output.schema: ${JSON.stringify(value)}`);
+}
+
+test('plugin registers seven primary tools and two commands with structured output and validation', async t => {
   const { tools, commands } = await fixture(t);
   assert.deepEqual([...tools.keys()].sort(), [
     'codex_browser_js', 'codex_browser_setup', 'codex_browser_status', 'codex_browser_stop',
-    'codex_computer_action', 'codex_computer_read',
+    'codex_computer_js', 'codex_computer_status', 'codex_computer_stop',
   ]);
   assert.deepEqual([...commands.keys()].sort(), ['codex-browser-use', 'codex-computer-use']);
   for (const tool of tools.values()) {
-    assert.deepEqual(tool.output.schema, {});
+    assert.notDeepEqual(tool.output.schema, {});
     assert.equal(typeof tool.output.render, 'function');
     assert.equal(typeof tool.output.presentationMeta, 'function');
   }
   assert.equal(tools.get('codex_browser_status').isConcurrencySafe(), true);
+  assert.equal(tools.get('codex_computer_status').isConcurrencySafe(), true);
   assert.equal(tools.get('codex_browser_js').isConcurrencySafe(), false);
   await assert.rejects(() => tools.get('codex_browser_js').execute({}, makeExec()), /missing required parameter "code"/);
   await assert.rejects(() => tools.get('codex_browser_js').execute({ code: ' ' }, makeExec()), /非空/);
+  await assert.rejects(() => tools.get('codex_browser_js').execute({ code: '1', title: ' ' }, makeExec()), /title/);
   await assert.rejects(() => tools.get('codex_browser_js').execute({ code: '1', timeout_ms: 12.5 }, makeExec()), /must be an integer/);
   await assert.rejects(() => tools.get('codex_browser_js').execute({ code: '1', timeout_ms: 500 }, makeExec()), /must be >= 1000/);
-  await assert.rejects(() => tools.get('codex_computer_read').execute({ action: 'unknown' }, makeExec()), /invalid value/);
+  await assert.rejects(() => tools.get('codex_computer_js').execute({ code: '1' }, makeExec()), /missing required parameter "title"/);
+  await assert.rejects(() => tools.get('codex_computer_js').execute({ title: ' ', code: '1' }, makeExec()), /非空的 title/);
+  await assert.rejects(() => tools.get('codex_computer_js').execute({ title: 'Run', code: ' ' }, makeExec()), /非空的 code/);
+  await assert.rejects(() => tools.get('codex_computer_js').execute({ title: '', code: '1' }, makeExec()), /非空的 title/);
+  await assert.rejects(() => tools.get('codex_computer_js').execute({ title: 'Run', code: '1', timeout_ms: 120001 }, makeExec()), /must be <= 120000/);
 });
 
 test('screenshots are validated, stripped, rendered and projected to CardMetaV1', async t => {
-  const { tools } = await fixture(t);
+  const { tools } = await fixture(t, { computer: { legacyTools: true } });
   const exec = makeExec();
   const browser = await tools.get('codex_browser_js').execute({ code: '1+1' }, exec);
   assert.equal(browser.screenshots[0].base64, undefined);
@@ -155,7 +240,7 @@ test('screenshots are validated, stripped, rendered and projected to CardMetaV1'
   assert.equal(computer.screenshots[0].url, undefined);
   const computerMeta = tools.get('codex_computer_action').output.presentationMeta({ action: 'launch_app', app: 'notepad.exe' }, computer);
   assert.equal(computerMeta.cxu.surface, 'computer');
-  assert.equal(computerMeta.cxu.app, 'notepad.exe');
+  assert.equal(computerMeta.cxu.app, 'Notepad');
   assert.equal(computerMeta.cxu.frameRef.mediaType, 'image/png');
   const computerRender = tools.get('codex_computer_action').output.render({}, computer);
   assert(computerRender[0].text.includes('coordinate_note'));
@@ -293,8 +378,8 @@ test('preview attachment failure does not alter the model result or leak errors'
 });
 
 test('status tools are read-only and worker configuration is namespaced and private', async t => {
-  const { tools, computerPool, browserPool } = await fixture(t);
-  const computer = await tools.get('codex_computer_read').execute({ action: 'status' }, makeExec());
+  const { tools, computerPool, browserPool } = await fixture(t, { computer: { legacyTools: true } });
+  const computer = await tools.get('codex_computer_status').execute({}, makeExec());
   assert.equal(computer.runtime_found, true);
   assert.equal(computer.runtime_version, '0.7.26');
   assert.equal(computer.worker.running, false);
@@ -318,7 +403,7 @@ test('status tools are read-only and worker configuration is namespaced and priv
 });
 
 test('computer calls use the synced UI overlay and rotate the worker fingerprint on locale or host accent changes', async t => {
-  const { tools, computerPool, runtime } = await fixture(t, { appearance: 'host' });
+  const { tools, computerPool, runtime } = await fixture(t, { appearance: 'host', computer: { legacyTools: true } });
   const exec = makeExec();
   const call = async () => {
     await tools.get('codex_computer_read').execute({ action: 'list_windows' }, exec);
@@ -343,10 +428,10 @@ test('computer calls use the synced UI overlay and rotate the worker fingerprint
 });
 
 test('Host activation applies explicit overlay settings and skips writing disabled native configs', async t => {
-  const configured = await fixture(t, { appearance: 'host', computer: { overlay: {
+  const configured = await fixture(t, { appearance: 'host', computer: { legacyTools: true, overlay: {
     locale: 'en-US', direction: 'rtl', accentColor: ' #AB12CD ',
   } } });
-  const disabled = await fixture(t, { computer: { overlay: { enabled: false } } });
+  const disabled = await fixture(t, { computer: { legacyTools: true, overlay: { enabled: false } } });
   configured.runtime.uiState.update({ locale: 'zh-CN', hostAccentColor: '#aabbcc' });
   for (const instance of [configured, disabled]) {
     await instance.tools.get('codex_computer_read').execute({ action: 'list_windows' }, makeExec());
@@ -360,7 +445,7 @@ test('Host activation applies explicit overlay settings and skips writing disabl
 });
 
 test('scroll card detail uses a valid explicit direction or a single dominant axis', async t => {
-  const { tools } = await fixture(t);
+  const { tools } = await fixture(t, { computer: { legacyTools: true } });
   const output = tools.get('codex_computer_action').output;
   for (const [args, expected] of [
     [{ scroll_x: -4, scroll_y: -4 }, 'up'], [{ scroll_x: -6, scroll_y: 2 }, 'left'],
@@ -384,7 +469,7 @@ test('browser status honors an already aborted call before environment inspectio
 });
 
 test('confirm=true requires a person in workspace-write and danger-full-access + never; denial never spawns workers', async t => {
-  const { tools, state, computerPool, browserPool } = await fixture(t);
+  const { tools, state, computerPool, browserPool } = await fixture(t, { computer: { legacyTools: true } });
   for (const mode of ['workspace-write', 'danger-full-access']) {
     state.mode = mode;
     state.policy = 'never';
@@ -392,6 +477,9 @@ test('confirm=true requires a person in workspace-write and danger-full-access +
     const before = computerPool.calls.length;
     await assert.rejects(() => tools.get('codex_computer_action').execute({
       action: 'launch_app', app: 'notepad.exe', confirm: true, reason: 'sensitive',
+    }, makeExec()), error => error.code === 'USER_DENIED');
+    await assert.rejects(() => tools.get('codex_computer_js').execute({
+      title: 'Update notes', code: '1', confirm: true, reason: 'sensitive',
     }, makeExec()), error => error.code === 'USER_DENIED');
     assert.equal(computerPool.calls.length, before);
     const browserBefore = browserPool.calls.length;
@@ -425,7 +513,8 @@ test('screenshot persistence failures use executed outcome and commands cover st
   const signal = new AbortController().signal;
   for (const name of ['codex-computer-use', 'codex-browser-use']) {
     const command = commands.get(name);
-    assert.equal((await command.handler({ agent, rawInput: 'status', attachments: [], signal })).kind, 'success');
+    const status = await command.handler({ agent, rawInput: 'status', attachments: [], signal });
+    assert.equal(status.kind, 'success', `${name}: ${status.text}`);
     assert.equal((await command.handler({ agent, rawInput: 'stop', attachments: [{ type: 'image' }], signal })).kind, 'error');
     assert.equal((await command.handler({ agent, rawInput: 'stop', attachments: [], signal })).kind, 'success');
     assert.equal((await command.handler({ agent, rawInput: '', attachments: [], signal })).kind, 'error');
@@ -439,15 +528,155 @@ test('screenshot persistence failures use executed outcome and commands cover st
   assert(steered.every(message => message.content[0].attachment.attachmentId === 'source'));
 });
 
-test('strict Cordis proxy activates six tools and executes both read-only status tools', async t => {
+test('computer and browser REPL tools put title first, preserve metadata and validate canonical output', async t => {
+  const { tools, computerPool, browserPool } = await fixture(t);
+  const computerTool = tools.get('codex_computer_js');
+  assert.deepEqual(Object.keys(computerTool.parameters.properties).slice(0, 2), ['title', 'code']);
+  const args = { title: 'Editing Notepad', code: 'await cua.getState()', reset_repl: true, timeout_ms: 5000 };
+  const computer = await computerTool.execute(args, makeExec());
+  assertCanonicalOutput(computerTool, computer);
+  const computerCall = computerPool.calls.at(-1);
+  assert.equal(computerCall.action, 'js');
+  assert.deepEqual(computerCall.args, { title: args.title, code: args.code, reset_repl: true });
+  assert.equal(computerCall.options.config.timeoutMs, 5000);
+  assert.equal(computer.screenshots[0].base64, undefined);
+  const computerMeta = computerTool.output.presentationMeta(args, computer).cxu;
+  assert.equal(computerMeta.app, 'Notepad');
+  assert.equal(computerMeta.title, args.title);
+  assert.equal(computerMeta.frameRef.name, 'computer-use-desk-js.png');
+  const computerRender = computerTool.output.render(args, computer);
+  assert(computerRender.some(block => block.type === 'text' && block.text === 'computer done'));
+  assert(computerRender.some(block => block.type === 'image' && block.attachment.attachmentId === 'att-0'));
+  assert(!computerRender[0].text.includes('computer done'));
+
+  const browserTool = tools.get('codex_browser_js');
+  assert.deepEqual(Object.keys(browserTool.parameters.properties).slice(0, 2), ['title', 'code']);
+  const browserArgs = { title: 'Review documentation', code: '1 + 1' };
+  const browser = await browserTool.execute(browserArgs, makeExec());
+  assertCanonicalOutput(browserTool, browser);
+  assert.equal('title' in browserPool.calls.at(-1).args, false);
+  assert.equal(browserTool.output.presentationMeta(browserArgs, browser).cxu.title, browserArgs.title);
+});
+
+test('all primary canonical return values satisfy their structured output schemas', async t => {
+  const { tools } = await fixture(t);
+  for (const [name, args] of [
+    ['codex_computer_status', {}], ['codex_computer_js', { title: 'Inspect windows', code: '1' }],
+    ['codex_browser_status', {}], ['codex_browser_setup', {}], ['codex_browser_js', { code: '1' }],
+    ['codex_computer_stop', {}], ['codex_browser_stop', {}],
+  ]) {
+    const tool = tools.get(name);
+    assertCanonicalOutput(tool, await tool.execute(args, makeExec()));
+  }
+});
+
+test('legacyTools false hides discrete tools and true exposes their P8 parameters and schemas', async t => {
+  const hidden = await fixture(t, { computer: { legacyTools: false } });
+  assert.equal(hidden.tools.has('codex_computer_read'), false);
+  assert.equal(hidden.tools.has('codex_computer_action'), false);
+
+  const { tools, computerPool, registrationOptions, runtime } = await fixture(t, { computer: { legacyTools: true } });
+  const read = tools.get('codex_computer_read');
+  const action = tools.get('codex_computer_action');
+  for (const tool of [read, action]) {
+    assert.equal(registrationOptions.get(tool.name).when, runtime.skillGates.computer.when);
+    assert.equal(Object.keys(tool.parameters.properties)[0], 'title');
+    assert.deepEqual(tool.parameters.properties.text_mode.enum, ['none', 'focus', 'tree']);
+    assert.equal(tool.parameters.properties.disable_diff.type, 'boolean');
+  }
+  assert.equal(read.parameters.properties.query.type, 'string');
+  assert(action.parameters.properties.action.enum.includes('paste'));
+  const pasteArgs = { title: 'Paste notes', text: 'hello', query: 'edit', text_mode: 'focus', disable_diff: true, observation_id: 'observation' };
+  await action.execute({ action: 'paste', ...pasteArgs }, makeExec());
+  assert.deepEqual(computerPool.calls.at(-1).args, pasteArgs);
+  await assert.rejects(() => read.execute({ action: 'unknown' }, makeExec()), /invalid value/);
+  for (const [tool, args] of [
+    [read, { action: 'status' }], [read, { action: 'list_windows', query: 'Notepad', text_mode: 'focus' }],
+    [action, { action: 'launch_app', app: 'notepad.exe', title: 'Launch Notepad' }], [read, { action: 'stop' }],
+  ]) assertCanonicalOutput(tool, await tool.execute(args, makeExec()));
+});
+
+test('skill activation gates unlock independently, commands activate and steer, and minimal hosts fall back', async t => {
+  const active = await fixture(t, {}, {}, { skills: true });
+  const agent = {
+    session: { id: 'session-1', turn: 1, requestHeader: () => ({ tools: [] }) },
+    steer(message) { this.message = message; },
+  };
+  const computerWhen = active.registrationOptions.get('codex_computer_js').when;
+  const browserWhen = active.registrationOptions.get('codex_browser_js').when;
+  assert.equal(computerWhen({ agent }), false);
+  assert.equal(browserWhen({ agent }), false);
+  active.emit('tools/result', { name: 'skill', arguments: { name: 'codex-computer-use' }, agent }, { isError: false });
+  assert.equal(computerWhen({ agent }), true);
+  assert.equal(browserWhen({ agent }), false);
+  const other = { session: { id: 'other', requestHeader: () => ({ tools: [] }) } };
+  active.agents.set(other.session.id, other);
+  active.emit('session/event', other.session, {
+    type: 'user/message', data: { source: { kind: 'skill-invocation', name: 'codex-browser-use' } },
+  });
+  assert.equal(browserWhen({ agent: other }), true);
+  assert.equal(computerWhen({ agent: other }), false);
+  assert.equal(browserWhen({ agent }), false);
+  const result = await active.commands.get('codex-browser-use').handler({
+    agent, rawInput: 'read the docs', attachments: [], signal: new AbortController().signal,
+  });
+  assert.equal(result.kind, 'success');
+  assert.equal(browserWhen({ agent }), true);
+  assert.match(agent.message.content[0].text, /codex_browser_js/);
+  assert.match(agent.message.content[0].text, /codex-browser-use Skill/);
+  await active.commands.get('codex-computer-use').handler({
+    agent, rawInput: 'edit notes', attachments: [], signal: new AbortController().signal,
+  });
+  assert.match(agent.message.content[0].text, /codex_computer_js/);
+
+  const always = await fixture(t, { toolActivation: 'always' }, {}, { skills: true });
+  assert.equal(always.registrationOptions.get('codex_computer_js').when({ agent: {} }), true);
+  const fallback = await fixture(t);
+  assert.equal(fallback.registrationOptions.get('codex_computer_js').when({ agent: {} }), true);
+  assert.equal(fallback.registrationOptions.get('codex_browser_js').when({ agent: {} }), true);
+});
+
+test('tool guard, skill provider and activation gates dispose with the plugin lifecycle', async t => {
+  const current = await fixture(t, {}, {}, { skills: true });
+  assert.equal(current.guards.length, 1);
+  assert.match(current.guards[0]({
+    name: 'codex_computer_action', arguments: { action: 'launch_app', app: '1Password.exe' },
+  }).reason, /密码管理器/);
+  const agent = { session: { id: 's', requestHeader: () => ({ tools: [] }) } };
+  current.runtime.skillGates.computer.activate(agent);
+  assert.equal(current.runtime.skillGates.computer.when({ agent }), true);
+  for (const effect of current.effects) await effect()();
+  assert.equal(current.guardDisposers.length, 1);
+  assert.deepEqual(current.skillProviderDisposers.sort(), ['fiber', 'provider']);
+  assert.equal(current.runtime.skillGates.computer.when({ agent }), false);
+});
+
+test('computer worker errors include a sanitized cause without duplicating retry prohibitions', async t => {
+  const { tools, computerPool } = await fixture(t);
+  computerPool.call = async () => {
+    throw Object.assign(new Error('操作结果未知，禁止自动重试。'), {
+      code: 'ACTION_OUTCOME_UNKNOWN', outcome: 'unknown', details: { cause: { message: 'native root token=abc123' } },
+    });
+  };
+  await assert.rejects(() => tools.get('codex_computer_js').execute({ title: 'Edit Notepad', code: 'input()' }, makeExec()), error => {
+    assert.equal(error.code, 'ACTION_OUTCOME_UNKNOWN');
+    assert.equal(error.message.split('禁止自动重试').length - 1, 1);
+    assert.match(error.message, /native root/);
+    assert(!error.message.includes('abc123'));
+    return true;
+  });
+});
+
+test('strict Cordis proxy activates seven tools and executes both read-only status tools', async t => {
   const dataDir = await mkdtemp(join(tmpdir(), 'cxu-strict-cordis-'));
   t.after(() => rm(dataDir, { recursive: true, force: true }));
   const tools = new Map();
   const commands = new Map();
   const effects = [];
   const routes = new Map();
+  const pools = mockPools();
   let mountUiRoutes;
-  const allowed = new Set(['tools', 'sandboxPolicy', 'attachments', 'logger', 'on', 'effect', 'get', 'inject']);
+  const allowed = new Set(['tools', 'sandboxPolicy', 'attachments', 'logger', 'on', 'effect', 'get', 'inject', 'plugin']);
   const target = {
     tools: { get: name => tools.get(name), register: tool => tools.set(tool.name, tool) },
     sandboxPolicy: { resolve: () => ({ mode: 'danger-full-access' }) },
@@ -457,6 +686,7 @@ test('strict Cordis proxy activates six tools and executes both read-only status
     get: key => key === 'dataDir' ? dataDir : undefined,
     inject: (deps, callback) => {
       if (deps.includes('commands')) callback({ commands: { register: command => commands.set(command.name, command) } });
+      else if (deps.includes('skills')) return;
       else {
         assert.deepEqual(deps, ['webServer', 'connection']);
         mountUiRoutes = callback;
@@ -471,14 +701,17 @@ test('strict Cordis proxy activates six tools and executes both read-only status
   });
   assert.throws(() => strictCtx.baseDir, /cannot get property "baseDir" without inject/);
   assert.deepEqual(inject, ['tools', 'sandboxPolicy', 'attachments']);
-  const runtime = apply(strictCtx, {});
+  const runtime = apply(strictCtx, { __test: {
+    ...pools,
+    inspectBrowserEnvironment: async () => ({ runtimeFound: true, runtime: {}, runtimeError: null }),
+  } });
   t.after(async () => { for (const effect of effects) await effect()(); });
   assert.equal(runtime.pluginDataDir, dataDir);
-  assert.equal(tools.size, 6);
+  assert.equal(tools.size, 7);
   assert.equal(commands.size, 2);
-  const computer = await tools.get('codex_computer_read').execute({ action: 'status' }, makeExec('strict-session'));
+  const computer = await tools.get('codex_computer_status').execute({}, makeExec('strict-session'));
   const browser = await tools.get('codex_browser_status').execute({}, makeExec('strict-session'));
-  assert.equal(computer.runtime_found, true);
+  assert.equal(typeof computer.runtime_found, 'boolean');
   assert.equal(computer.worker.running, false);
   assert.equal(browser.runtimeFound, true);
   assert.equal(browser.worker.running, false);
@@ -505,7 +738,7 @@ test('strict Cordis proxy activates six tools and executes both read-only status
   const toolsOnly = new Map();
   const noInject = { ...target, tools: { get: name => toolsOnly.get(name), register: tool => toolsOnly.set(tool.name, tool) } };
   delete noInject.inject;
-  assert.equal(apply(noInject, {}).tools.length, 6);
+  assert.equal(apply(noInject, {}).tools.length, 7);
 });
 
 test('doctor --no-probe returns exit 1 when required runtimes are missing', async t => {

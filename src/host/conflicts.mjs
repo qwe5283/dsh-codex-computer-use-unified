@@ -1,4 +1,6 @@
-export const COMPUTER_TOOL_NAMES = Object.freeze(['codex_computer_read', 'codex_computer_action']);
+export const COMPUTER_TOOL_NAMES = Object.freeze([
+  'codex_computer_read', 'codex_computer_action', 'codex_computer_js', 'codex_computer_status', 'codex_computer_stop',
+]);
 export const BROWSER_TOOL_NAMES = Object.freeze(['codex_browser_status', 'codex_browser_setup', 'codex_browser_js', 'codex_browser_stop']);
 export const LEGACY_CONFLICT_BUNDLES = Object.freeze({ computer: 'dsh-codex-computer-use', browser: 'dsh-codex-browser-use' });
 export const COEXIST_BUNDLES = Object.freeze({ sidebarControl: 'dsh-sidebar-control', sidebarTool: 'builtin_browser' });
@@ -114,7 +116,8 @@ export function detectConflicts(ctx, { ownedTools = new Set() } = {}) {
     for (const name of names) {
       let existing;
       try { existing = ctx?.tools?.get?.(name); } catch {}
-      if (existing && !ownedTools.has(name)) conflictingTools[side].push(name);
+      const owned = ownedTools instanceof Map ? ownedTools.get(name) === existing : ownedTools.has(name);
+      if (existing && !owned) conflictingTools[side].push(name);
     }
   }
   const computerBundles = bundles.has(LEGACY_CONFLICT_BUNDLES.computer) ? [LEGACY_CONFLICT_BUNDLES.computer] : [];

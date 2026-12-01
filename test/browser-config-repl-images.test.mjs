@@ -215,6 +215,33 @@ test('sanitizeResponseMeta omits inline base64 data URLs while keeping useful me
   assert.deepEqual(sanitizeResponseMeta(cyclic), { name: 'root', self: '[Circular]' });
 });
 
+test('hardened shared evaluator keeps the bridge and native objects out of model code', async t => {
+  const requests = [];
+  const evaluator = new ReplEvaluator({
+    hardened: true,
+    bridge: { async dispatch(method, json) { requests.push([method, JSON.parse(json)]); return 'null'; } },
+  });
+  t.after(() => evaluator.close());
+  const isolation = await evaluator.evaluate('[typeof process, typeof require, typeof Buffer, typeof __bridge, typeof nodeRepl.rpc]');
+  assert.deepEqual(isolation.value, Array(5).fill('undefined'));
+  for (const code of ['Function("return 1")()', 'globalThis.constructor.constructor("return 1")()',
+    'nodeRepl.write.constructor("return 1")()', '(0, eval)("1")']) {
+    await assert.rejects(evaluator.evaluate(code), /Code generation from strings disallowed/);
+  }
+  await assert.rejects(evaluator.evaluate('new WebAssembly.Module(Uint8Array.of(0,97,115,109,1,0,0,0))'), /Wasm code generation disallowed/);
+  for (const code of ['await import("node:fs")', 'async () => import("@oai/sky")']) {
+    await assert.rejects(evaluator.evaluate(code), /Dynamic import is blocked/);
+  }
+  const result = await evaluator.evaluate('const { nested: { n }, ...rest } = await Promise.resolve({ nested: { n: 21 }, extra: 2 }); n * rest.extra // trailing comment');
+  assert.equal(result.value, 42);
+  assert.equal((await evaluator.evaluate('let n = 22; n * rest.extra')).value, 44);
+  assert.equal((await evaluator.evaluate('n')).value, 22);
+  await evaluator.evaluate('await nodeRepl.emitImage(new Uint8Array([137,80,78,71,13,10,26,10]))');
+  assert.deepEqual(requests, [['emitImage', { value: { data: MINIMAL_PNG.subarray(0, 8).toString('base64') } }]]);
+  evaluator.reset();
+  assert.equal((await evaluator.evaluate('typeof n')).value, 'undefined');
+});
+
 test('images.mjs detects JPEG/PNG and rejects invalid or oversized payloads', () => {
   assert.equal(detectImageMediaType(MINIMAL_JPEG), 'image/jpeg');
   assert.equal(detectImageMediaType(MINIMAL_PNG), 'image/png');
