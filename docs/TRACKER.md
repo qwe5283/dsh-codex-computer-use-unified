@@ -6,8 +6,8 @@
 
 | 项 | 值 |
 |---|---|
-| 当前阶段 | **P9（含 P8 合并项与 D22 热修）已全面收官（399/399 单测、3 档 DPI 全绿）→ 已转入 P10（原生 Codex Skill 运行时复用与双侧兼容层，D23）：前置实测已完成、文档章程与 4 份 Ticket 已拆分就绪，待用户指令派发** |
-| 下一步 | 待用户确认派发后，按 Wave 1（`P10-01` + `P10-02` 并行）→ Wave 2（`P10-03` + `P10-04` 并行）→ `P10-G` 验收执行，随后在 `desktop` profile 开展 `U4/U5` 实机终验；其后按优先级推进 P5（IAB backend） |
+| 当前阶段 | **P10 Wave 1 已审阅收官（`P10-01` + `P10-02`，422/422 全绿）→ Wave 2 进行中（`P10-03` + `P10-04` 并行派发中，D23）** |
+| 下一步 | 完成并审阅 Wave 2（`P10-03` + `P10-04`）→ `P10-G` 全量验收、3 档 DPI 与打包验证 → `desktop` profile `U4/U5` 实机终验 |
 | 阻塞 | 无 |
 | 最后更新 | 2026-12-01 · lead |
 
@@ -45,15 +45,15 @@
 > 3. DSH 工具管线无全局文本截断；原生 `chrome/docs/` 适用 `extension` included 文档 11 份 `25,359 chars` + `api.json` `76,501 chars`，离线探针验证 `agent.browsers.{list,get,getDefault,getForUrl}` 与 `agent.documentation.get` 直通；`MAX_OUTPUT_CHAR_BUDGET` 提至 `160,000` 可完整输出 `browser.documentation()`。
 > 4. 现有 `parseSkillMarkdown` 零修改解析原生 `computer-use`（1,416 chars）与 `control-chrome`（13,104 chars）。
 
-### Wave 1（2 路不相交写域并行，待派发）
+### Wave 1（2 路不相交写域并行，已审阅收官）
 
-- [ ] **P10-01** 沙箱外原生 Skill 镜像器与 Provider 重构（唯一读取本机 Codex `computer-use` + `chrome` 镜像、无降级回退、注册名保持 `codex-computer-use`/`codex-browser-use`、顶部薄 DSH 适配头、移除仓库 `skills/` 与打包项，WP-1/7）· Ticket：[P10-01-native-skill-mirror.md](tickets/P10-01-native-skill-mirror.md)
-- [ ] **P10-02** 受控动态 `import()` 词法拦截器与 REPL 持久化适配（`rewriteDynamicImports` + 白名单 `__cxuImport`、双模式通用 + VM 纵深防御，WP-1/2）· Ticket：[P10-02-repl-dynamic-import.md](tickets/P10-02-repl-dynamic-import.md)
+- [x] **P10-01** 沙箱外原生 Skill 镜像器与 Provider 重构（唯一读取本机 Codex `computer-use` + `chrome` 镜像、无降级回退、注册名保持 `codex-computer-use`/`codex-browser-use`、顶部薄 DSH 适配头、移除仓库 `skills/` 与打包项，WP-1/7）· 证据：[native-skills.mjs](../src/host/native-skills.mjs)、[skills.mjs](../src/host/skills.mjs)、[discovery.mjs](../src/shared/discovery.mjs)、[check.mjs](../scripts/check.mjs)、[ticket](tickets/P10-01-native-skill-mirror.md)；Lead 复审补修 Windows 大小写无关路径拦截与持久读失败 `mirrorState` 自愈；`npm run check` exit 0、`discovery`+`host-skills`+`host-tools` **51/51**、真实本机 Codex `26.1120.6357.1` 只读镜像与 Provider 冒烟通过
+- [x] **P10-02** 受控动态 `import()` 词法拦截器与 REPL 持久化适配（`rewriteDynamicImports` + 白名单 `__cxuImport`、双模式通用 + VM 纵深防御，WP-1/2）· 证据：[repl-eval.mjs](../src/shared/repl-eval.mjs)、[repl-eval-import.test.mjs](../test/repl-eval-import.test.mjs)、[ticket](tickets/P10-02-repl-dynamic-import.md)；Lead 复审完善 Promise 语义与 hardened 兜底防 unhandled rejection；`repl-eval-import`+`browser-config-repl-images`+`computer-cua-repl` **24/24**、全量合并 **422/422** 通过
 
-### Wave 2（2 路不相交写域并行，依赖 Wave 1 审阅通过，待派发）
+### Wave 2（2 路不相交写域并行，依赖 Wave 1 审阅通过，进行中）
 
-- [ ] **P10-03** 电脑侧受控 `sky` 兼容层（彻底统一为 `import("@oai/sky")` → 受控 `sky.*` Window2/3 契约、移除 `globalThis.cua` 双接口、截图自动发射附件 + 轻量化元数据、保留全部安全/D22/ActivityRow 行为，WP-2/1）· Ticket：[P10-03-computer-sky-bridge.md](tickets/P10-03-computer-sky-bridge.md)
-- [ ] **P10-04** 浏览器侧原生 `control-chrome` 衔接、输出预算提升（160K）与文档/验收（白名单拦截 `.../scripts/browser-client.mjs`、实测 `browser.documentation()`、更新 README/MIGRATION/notices/locale/validation 与全量回归，WP-3/1/7）· Ticket：[P10-04-browser-native-verify.md](tickets/P10-04-browser-native-verify.md)
+- [ ] **P10-03** 电脑侧受控 `sky` 兼容层（彻底统一为 `import("@oai/sky")` → 受控 `sky.*` Window2/3 契约、移除 `globalThis.cua` 双接口、截图自动发射附件 + 轻量化元数据、保留全部安全/D22/ActivityRow 行为，WP-2/1）· Ticket：[P10-03-computer-sky-bridge.md](tickets/P10-03-computer-sky-bridge.md)（进行中：`wp2-p10-03-sky-bridge`，2026-12-01）
+- [ ] **P10-04** 浏览器侧原生 `control-chrome` 衔接、输出预算提升（160K）与文档/验收（白名单拦截 `.../scripts/browser-client.mjs`、实测 `browser.documentation()`、更新 README/MIGRATION/notices/locale/validation 与全量回归，WP-3/1/7）· Ticket：[P10-04-browser-native-verify.md](tickets/P10-04-browser-native-verify.md)（进行中：`wp3-p10-04-browser-native`，2026-12-01）
 - [ ] **P10-G** 集成验收与发版（`build:client`+`build:harness`+`check`+`npm test`+3 档 DPI+`doctor`+验证 `.tgz` 零 `skills/` 文件，交付用户 Desktop 终验 `U4/U5`，WP-6/lead）
 
 ---

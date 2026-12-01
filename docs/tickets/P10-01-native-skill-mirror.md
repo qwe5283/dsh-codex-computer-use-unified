@@ -2,7 +2,7 @@
 
 - **所属阶段**：P10 Wave 1（D23）
 - **负责工作包**：WP-1（Host 发现与 Skill Provider）+ WP-7（打包清单与校验）
-- **状态**：待派发
+- **状态**：已完成（Lead 审阅通过，2026-12-01）
 - **依赖**：无（与 `P10-02` 写域完全不相交，可并行开工）
 
 ## 1. 背景、前置实测事实与目标
@@ -125,4 +125,103 @@
 
 ## 6. 交付证据
 
-> 待子代理完工后在此填写实现摘要、修改文件清单与上述命令实测输出。
+> 完工时间：2026-12-01 · 子代理 `wp1-p10-01-native-skills`（未 git commit，等 lead 审阅）
+
+### 6.1 实现摘要
+
+- **`src/shared/discovery.mjs`**：`discoverCodexPackage()` 返回值新增 `openaiBundledPluginsDir = join(resourcesDir, 'plugins', 'openai-bundled', 'plugins')`；既有 `~/.codex` 禁止访问校验、Windows 路径别名校验零改动。
+- **`src/host/native-skills.mjs`（新建，314 行）**：
+  - `NATIVE_SKILL_SPECS` 冻结配置表，字段与 ticket §2 完全一致（computer：`computer-use` + 3 份 docs + 中文 `descriptionSuffix`；browser：`control-chrome` + 2 行 `scripts/browser-client.mjs` 占位桩）。
+  - `syncNativeSkillsMirror({ codexPackage, pluginDataDir, fs, logger })`：
+    - 先校验 `pluginDataDir` 为绝对路径、且不落在 `~/.codex`（含任意 `.codex` 路径段）或 `codexPackage.installLocation` 内，非法即抛错且**不产生任何 IO**；`win32` 下所有比较统一 `.toLowerCase()`，大小写变体（`.CODEX`、盘符/目录名大小写）无法绕过；
+    - 版本号清洗为 `[A-Za-z0-9._-]`（截断 96 字符），`.`/`..`/空 → 双侧报错不落盘；目标根为 `<pluginDataDir>/native-skills/<safeVersion>/`；
+    - 每侧独立核查 `join(openaiBundledPluginsDir, pluginDir, relPath)` 全部存在且为普通文件，任一缺失只跳过该侧并写入 `errors[side]`（不生成半成品、无内置降级）；
+    - 缓存：`.mirror-manifest.json` 校验 `version`/`codexVersion`/`sourceDir` + 每个源文件 `size` + `mtimeMs` + 占位桩版本 + 目标文件存在；命中时**零写入**（实测第二次同步 `mkdir/writeFile/rename/rm` 调用数为 0）；
+    - 写入：单文件临时名 + `rename` 原子替换，Windows 覆盖失败（`EPERM/EACCES/EEXIST/ENOTEMPTY/EBUSY`）时先删目标再重试；随后写 manifest，并清理 `native-skills/` 下其他版本目录（删除失败仅 `logger.warn`）；
+    - 只读镜像白名单文件，`plugins/browser`（IAB）、`extension-host.exe`、原生 `browser-client.mjs` 源码等**从不复制**（测试断言镜像目录精确文件集）。
+  - `buildHostAdapterPreamble(side, entry)`：紧凑确定的 Markdown 适配头（电脑侧 373 字符、浏览器侧 725 字符），覆盖 ticket §4.2 全部映射（`node_repl`→`codex_computer_js`/`title`、`status`/`stop`、`confirm:true`+`reason`、`@oai/sky`；`mcp__node_repl__js`→`codex_browser_js`、`reset_repl:true` 取代 `js_reset`、忽略 `@exec max_output_tokens` pragma、仅外部 Chrome/Edge（无 `dot`/`iab`）、镜像插件根 POSIX 绝对路径、`setupBrowserRuntime` 受控拦截、`codex_browser_status` 诊断）。
+- **`src/host/skills.mjs`**：Provider 重构为唯一读取镜像；`list()` 过滤 conflict-blocked 侧、缓存发现与镜像结果、`complete` 区分持久/瞬时失败；`get()` 重新解析并注入适配头（`content = preamble + "\n\n---\n\n" + 原生正文`），持久失败 `control.invalidate()` + `undefined`；`UNIFIED_SKILL_NAMES`/`BUNDLED_SKILL_RANK`/`parseSkillMarkdown`/`createSkillActivationGate` 保留（gate 代码逐字节未改，既有 12 条用例零回归）。发现/镜像**全部延迟到 `list`/`get`**，注册阶段不探测 Codex（单测断言 `discoverCalls === 0`）。
+- **`src/index.mjs`**：仅 `registerUnifiedSkills(ctx, runtime, { pluginDataDir, logger })` 一行传参。
+- **删除仓库 `skills/` 全部 7 份文件**；`package.json` `files` 移除 `"skills"`。
+- **`scripts/check.mjs`**：新增 D23 断言——`files` 不得含 `skills`、仓库根不得存在 `skills/` 目录、`native-skills.mjs`/`skills.mjs` 导出与冻结契约（注册名/原生名/插件目录/镜像清单/2 行占位桩/禁止 `plugins/browser`/适配头关键字与 POSIX 绝对路径）完整、`src|bin|test|package.json|cordis.patch.yml` 无 OpenAI 专有残留、`src|assets|bin|lib|locale` 无原生专有资源文件名。
+
+### 6.2 修改文件清单
+
+| 文件 | 动作 |
+|---|---|
+| `src/shared/discovery.mjs` | 修改（+`openaiBundledPluginsDir`） |
+| `src/host/native-skills.mjs` | **新建** |
+| `src/host/skills.mjs` | 重构 Provider（gate/解析器不变） |
+| `src/index.mjs` | 1 行传参 |
+| `package.json` | `files` 移除 `"skills"` |
+| `scripts/check.mjs` | 重写 D23 检查 |
+| `test/discovery.test.mjs` | 新增 `openaiBundledPluginsDir` 断言 |
+| `test/host-skills.test.mjs` | 全量重写（23 条） |
+| `skills/codex-computer-use/**`、`skills/codex-browser-use/**`（7 文件） | **删除** |
+| `docs/tickets/P10-01-native-skill-mirror.md` | 状态栏 + 本节证据 |
+
+### 6.3 验收命令实测输出
+
+`node scripts/check.mjs`（exit 0）：
+
+```
+JavaScript 语法、插件清单、原生 Skill 镜像契约（D23）、本地化、图标与 Client 构建检查通过。
+```
+
+`node --test test/discovery.test.mjs test/host-skills.test.mjs test/host-tools.test.mjs`（exit 0）：
+
+```
+ℹ tests 51
+ℹ pass 51
+ℹ fail 0
+ℹ duration_ms 4526.4517
+```
+
+附加全量回归 `node --test test/*.test.mjs`（exit 0，含并行 `P10-02` 新增用例）：
+
+```
+ℹ tests 422
+ℹ pass 422
+ℹ fail 0
+```
+
+`test/host-skills.test.mjs` 26 条覆盖：双侧镜像与精确文件集、同版本缓存零重拷、升级清理旧版本、单侧缺失、禁止写入 `~/.codex`/安装目录/相对路径（0 IO）、**Windows 大小写变体绕过拦截（`.CODEX`/`.Codex`/安装目录大小写）**、版本清洗与 `..` 拒绝、Codex 缺失/缺 `openaiBundledPluginsDir`、适配头映射与确定性、真实注册（`codex-native`/POSIX `resourceBase`/描述 ≤500/正文逐字节保留）、无 Codex 无降级、单侧 conflict 过滤、持久失效 `invalidate` 与瞬时重试、**镜像文件运行期被删后 `get()` invalidate + 下次 `list()` 重同步自愈**、**`list()` 持久读失败同样丢弃镜像缓存并在下次重同步**、瞬时发现失败重试、rank 覆盖、`ctx.inject`/直接 registry/minimal host、gate 既有 4 条零回归。
+
+本机真实 Codex `26.1120.6357.1` 只读镜像冒烟（临时 `pluginDataDir`，测后删除）：
+
+```
+codexPackage.version = 26.1120.6357.1
+openaiBundledPluginsDir = C:\Program Files\WindowsApps\OpenAI.Codex_26.1120.6357.1_x64__2p2nqsd0c76g0\app\resources\plugins\openai-bundled\plugins
+mirrorRoot = C:\Users\Wu\AppData\Local\Temp\cxu-real-mirror-*\native-skills\26.1120.6357.1
+errors = {"computer":null,"browser":null}
+computer -> codex-computer-use nativeName=computer-use bodyChars=1416
+browser  -> codex-browser-use  nativeName=control-chrome bodyChars=13104 stubs=1
+browser stub = "// Virtual browser-client entry intercepted inside codex_browser_js.\nexport {};\n"
+```
+
+真实 Provider 冒烟（真实 `discoverCodexPackage` + 真实镜像，mock `ctx.skills`）：
+
+```
+complete = true
+codex-computer-use | source=codex-native | rank=30 | descChars=102 | resourceBase=C:/Users/Wu/AppData/Local/Temp/cxu-real-provider-*/native-skills/26.1120.6357.1/computer-use/skills/computer-use
+  contentChars=1796 | endsWithNativeBody=true
+codex-browser-use | source=codex-native | rank=30 | descChars=185 | resourceBase=C:/Users/Wu/AppData/Local/Temp/cxu-real-provider-*/native-skills/26.1120.6357.1/chrome/skills/control-chrome
+  contentChars=13838 | endsWithNativeBody=true
+```
+
+（`bodyChars` 1416 / 13104 与 ticket §1 前置实测事实一致；`endsWithNativeBody=true` 证明 `get()` 只在顶部追加适配头、原生正文逐字节保留。）
+
+### 6.4 交接备注（不属本 ticket 写域）
+
+- `README.md`、`docs/MIGRATION.md`、`docs/third-party-notices.md`、`docs/validation.md` 仍描述“随包分发 `skills/` 原创文档”，与 D23 现状不符；按 ticket 分工留给 **P10-04**（“更新 README/MIGRATION/notices/locale/validation”）一并修正，本 ticket 未越界修改。
+- `src/shared/repl-eval.mjs`、`src/computer/**`、`src/browser/**`、`src/host/tools.*.mjs`、`src/host/status.mjs`、`client/**`、`docs/TRACKER.md`、`docs/PLAN.md` 均未改动（`git status` 中 `repl-eval.mjs`/`repl-eval-import.test.mjs` 为并行 `P10-02` 子代理改动，与本 ticket 无关）。
+- 未执行 `git commit`，等 lead 审阅 diff 后统一处理。
+
+### 6.5 Lead 复审补修（2026-12-01，已完成）
+
+1. **Windows 大小写无关路径拦截**（`src/host/native-skills.mjs`）：新增 `pathComparator(platform)`，`win32` 下把 `pluginDataDir` 与 `~/.codex`、`codexPackage.installLocation` 及每个路径段统一 `.toLowerCase()` 后再比较；`syncNativeSkillsMirror` 新增可选 `platform` 参数（默认 `process.platform`，供测试注入）。补单测 `syncNativeSkillsMirror blocks case-variant Codex paths on Windows`：`.CODEX`、`Data/.Codex`、安装目录大小写反转（`OPENAI.CODEX_INSTALL` vs `openai.codex_install/mirror`）全部拒绝且**零 IO**；正常 `pluginDataDir` 仍放行。
+2. **持久读失败后清空镜像缓存以自愈**（`src/host/skills.mjs`）：`get()` 在 `read.persistent === true` 时除 `control.invalidate()` 外新增 `mirrorState = undefined`；`list()` 遇到 `read.persistent` 同样重置缓存（瞬时失败仍只置 `complete: false`）。补 2 条单测：
+   - `a mirror file deleted at runtime invalidates and the next list re-syncs to self-heal`：删除镜像内 `SKILL.md` → `get()` 返回 `undefined` 且 `invalidate` 1 次 → 下次 `list()` 重新调用 `syncMirror`（计数 1→2）、文件被重新镜像、两侧候选恢复；
+   - `list() also drops the cached mirror after a persistent read failure`：删除镜像文件后 `list()` 只返回另一侧且 `complete: true`、不触发 `invalidate`；下次 `list()` 重新同步并自愈。
+3. 复跑验收（同一工作树，全绿）：`node scripts/check.mjs` exit 0；`node --test test/discovery.test.mjs test/host-skills.test.mjs test/host-tools.test.mjs` → **51/51 pass**；全量 `node --test test/*.test.mjs` → **422/422 pass**。
+   - 注：复跑过程中曾有一次 `check.mjs` 因并行 `P10-02` 子代理正在编辑的 `src/shared/repl-eval.mjs`（第 915 行注释）瞬时语法错误而失败，等待其落盘后已恢复 exit 0；该文件不属本 ticket 写域、也未由本 ticket 改动。

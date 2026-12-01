@@ -23,7 +23,6 @@
     "bin",
     "locale/*.json",
     "assets",
-    "skills",
     "cordis.patch.yml",
     "icon.svg",
     "README.md",

@@ -81,6 +81,7 @@ export async function discoverCodexPackage(options = {}) {
   const resourcesDir = join(installLocation, 'app', 'resources');
   return {
     installLocation, packageVersion, version: packageVersion, resourcesDir,
+    openaiBundledPluginsDir: join(resourcesDir, 'plugins', 'openai-bundled', 'plugins'),
     packageFullName: raw.packageFullName ?? raw.PackageFullName ?? null,
     cuaNodeDir: join(resourcesDir, 'cua_node'),
     packageCodexPath: join(resourcesDir, 'codex.exe'),

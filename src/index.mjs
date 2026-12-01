@@ -109,7 +109,7 @@ export function createUnifiedPlugin(ctx, rawConfig = {}, injected = {}) {
     probeWin32Permissions: overrides.probeWin32Permissions ?? probeWin32Permissions,
   };
 
-  const skillRegistration = registerUnifiedSkills(ctx, runtime);
+  const skillRegistration = registerUnifiedSkills(ctx, runtime, { pluginDataDir, logger });
   const guardDisposer = ctx.tools.guard?.(createToolGuard(config));
   lifecycle.disposal.signal.addEventListener('abort', () => {
     disposeResource(guardDisposer);

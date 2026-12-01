@@ -51,6 +51,8 @@ test('Store discovery is dynamic and resolves the four packages with version and
   const first = await discoverCodexPackage(options);
   assert.equal(first.packageVersion, version);
   assert.equal(first.installLocation, join(root, `Codex_${version}`));
+  assert.equal(first.resourcesDir, join(first.installLocation, 'app', 'resources'));
+  assert.equal(first.openaiBundledPluginsDir, join(first.resourcesDir, 'plugins', 'openai-bundled', 'plugins'));
   for (const name of ['sky', 'browser-desktop', 'cua', 'cua-repl']) putPackage(entry, first.cuaNodeDir, name, `${version}-${name}`);
   entry(first.cuaNodeDir, null, true);
   entry(first.packageCodexPath, '');

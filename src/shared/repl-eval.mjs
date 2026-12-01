@@ -375,6 +375,366 @@ export function rewriteTopLevelDeclarations(source) {
   return out;
 }
 
+/**
+ * Previous significant tokens that can precede a *method definition* named `import`
+ * (`{ import(x) {} }`, `class C { async import(x) {} }`, `class C { static import(x) {} }`).
+ * A method definition is only assumed when the matching `)` is followed by `{`, so an ordinary
+ * call in an argument list (`f(a, import("x"))`) is still rewritten.
+ */
+const IMPORT_METHOD_PREV_TOKENS = new Set(['{', ',', ';', 'async', 'get', 'set', 'static', '*']);
+
+/** Characters after which a `/` starts a regex literal rather than a division operator. */
+const REGEX_PREV_CHARS = new Set([
+  '(', '[', '{', '}', ',', ';', ':', '?', '!', '~', '=', '+', '-', '*', '/', '%',
+  '&', '|', '^', '<', '>',
+]);
+
+const IMPORT_HELPER_NAME = '__cxuImport';
+
+function skipQuotedLiteral(source, start) {
+  const quote = source[start];
+  let pos = start + 1;
+  const len = source.length;
+  while (pos < len) {
+    if (source[pos] === '\\' && pos + 1 < len) {
+      pos += 2;
+      continue;
+    }
+    const ch = source[pos];
+    pos += 1;
+    if (ch === quote || ch === '\n' || ch === '\r') break;
+  }
+  return pos;
+}
+
+function skipRegexLiteral(source, start) {
+  const len = source.length;
+  let pos = start + 1;
+  let inClass = false;
+  while (pos < len) {
+    const ch = source[pos];
+    if (ch === '\\' && pos + 1 < len) {
+      pos += 2;
+      continue;
+    }
+    if (ch === '\n' || ch === '\r') break;
+    if (ch === '[') inClass = true;
+    else if (ch === ']') inClass = false;
+    else if (ch === '/' && !inClass) {
+      pos += 1;
+      while (pos < len && /[a-zA-Z]/.test(source[pos])) pos += 1;
+      return pos;
+    }
+    pos += 1;
+  }
+  return pos;
+}
+
+/**
+ * Index just past the delimiter closing the `open` at `openIndex`, or `-1` when unbalanced.
+ * Strings, templates, comments and regex literals are skipped; nested `open`/`close` pairs count.
+ */
+function skipBalancedJs(source, openIndex, open, close) {
+  const len = source.length;
+  let pos = openIndex + 1;
+  let depth = 1;
+  let prev = open;
+  while (pos < len) {
+    const ch = source[pos];
+    if (ch === '\'' || ch === '"') {
+      pos = skipQuotedLiteral(source, pos);
+      prev = 'literal';
+      continue;
+    }
+    if (ch === '`') {
+      pos = skipTemplateLiteral(source, pos);
+      prev = 'literal';
+      continue;
+    }
+    if (ch === '/' && source[pos + 1] === '/') {
+      pos += 2;
+      while (pos < len && source[pos] !== '\n' && source[pos] !== '\r') pos += 1;
+      continue;
+    }
+    if (ch === '/' && source[pos + 1] === '*') {
+      pos += 2;
+      while (pos < len && !(source[pos] === '*' && source[pos + 1] === '/')) pos += 1;
+      if (pos < len) pos += 2;
+      continue;
+    }
+    if (ch === '/' && REGEX_PREV_CHARS.has(prev)) {
+      pos = skipRegexLiteral(source, pos);
+      prev = 'literal';
+      continue;
+    }
+    if (ch === open) {
+      depth += 1;
+      prev = ch;
+      pos += 1;
+      continue;
+    }
+    if (ch === close) {
+      depth -= 1;
+      prev = ch;
+      pos += 1;
+      if (depth === 0) return pos;
+      continue;
+    }
+    if (ch === ' ' || ch === '\t' || ch === '\v' || ch === '\f' || ch === '\uFEFF'
+      || ch === '\n' || ch === '\r') {
+      pos += 1;
+      continue;
+    }
+    prev = ch;
+    pos += 1;
+  }
+  return -1;
+}
+
+function skipTemplateLiteral(source, start) {
+  const len = source.length;
+  let pos = start + 1;
+  while (pos < len) {
+    const ch = source[pos];
+    if (ch === '\\' && pos + 1 < len) {
+      pos += 2;
+      continue;
+    }
+    if (ch === '`') return pos + 1;
+    if (ch === '$' && source[pos + 1] === '{') {
+      // Skip the `${ ... }` interpolation; unbalanced input just consumes the rest.
+      const end = skipBalancedJs(source, pos + 1, '{', '}');
+      pos = end < 0 ? len : end;
+      continue;
+    }
+    pos += 1;
+  }
+  return pos;
+}
+
+/** Index just past the `)` matching the `(` at `openIndex`, or `-1` when unbalanced. */
+function findClosingParen(source, openIndex) {
+  return skipBalancedJs(source, openIndex, '(', ')');
+}
+
+
+function isDynamicImportCall(source, afterWord, prevToken) {
+  // `obj.import(...)`, `obj?.import(...)` and private fields `this.#import(...)` are property access.
+  if (prevToken === '.' || prevToken === '?.' || prevToken === '#') return false;
+  // `import.meta` / static `import ... from ...` never have `(` right after the keyword.
+  const { nextPos } = skipTrivia(source, afterWord);
+  if (source[nextPos] !== '(') return false;
+  if (!IMPORT_METHOD_PREV_TOKENS.has(prevToken)) return true;
+  // `{ import(x) {} }` / `class C { async import(x) {} }`: a `{` after the parameter list means a method.
+  const closePos = findClosingParen(source, nextPos);
+  if (closePos < 0) return true;
+  const { nextPos: afterParams } = skipTrivia(source, closePos);
+  return source[afterParams] !== '{';
+}
+
+/**
+ * Rewrite expression-position dynamic `import(...)` calls into a controlled helper call
+ * (`__cxuImport(...)` by default) so the hardened VM never needs `--experimental-vm-modules`.
+ *
+ * Only expression-position dynamic imports are rewritten. String literals, the static text of
+ * template literals (interpolations `${ ... }` *are* rewritten), line/block comments, regex
+ * literals, property access (`obj.import`, `obj?.import`, `#import`), method declarations
+ * (`{ import(x) {} }`, `class C { async import(x) {} }`), identifier suffixes (`myImport(`) and
+ * `import.meta` are all preserved byte for byte.
+ */
+export function rewriteDynamicImports(source, helperName = IMPORT_HELPER_NAME) {
+  if (typeof source !== 'string' || !source.includes('import')) return source;
+
+  let out = '';
+  let i = 0;
+  const len = source.length;
+  let prevToken = null;
+  const braceStack = [];
+
+  const scanTemplatePart = start => {
+    let pos = start;
+    while (pos < len) {
+      const ch = source[pos];
+      if (ch === '\\' && pos + 1 < len) {
+        out += source.slice(pos, pos + 2);
+        pos += 2;
+        continue;
+      }
+      if (ch === '`') {
+        out += '`';
+        prevToken = 'literal';
+        return pos + 1;
+      }
+      if (ch === '$' && source[pos + 1] === '{') {
+        out += '${';
+        braceStack.push('template');
+        prevToken = '{';
+        return pos + 2;
+      }
+      out += ch;
+      pos += 1;
+    }
+    prevToken = 'literal';
+    return pos;
+  };
+
+  while (i < len) {
+    const ch = source[i];
+
+    // Whitespace
+    if (ch === ' ' || ch === '\t' || ch === '\v' || ch === '\f' || ch === '\uFEFF') {
+      out += ch;
+      i += 1;
+      continue;
+    }
+    if (ch === '\n' || ch === '\r') {
+      out += ch;
+      i += 1;
+      continue;
+    }
+
+    // Comments
+    if (ch === '/' && source[i + 1] === '/') {
+      const start = i;
+      i += 2;
+      while (i < len && source[i] !== '\n' && source[i] !== '\r') i += 1;
+      out += source.slice(start, i);
+      continue;
+    }
+    if (ch === '/' && source[i + 1] === '*') {
+      const start = i;
+      i += 2;
+      while (i < len && !(source[i] === '*' && source[i + 1] === '/')) i += 1;
+      if (i < len) i += 2;
+      out += source.slice(start, i);
+      continue;
+    }
+
+    // String literals
+    if (ch === '\'' || ch === '"') {
+      const start = i;
+      i = skipQuotedLiteral(source, i);
+      out += source.slice(start, i);
+      prevToken = 'literal';
+      continue;
+    }
+
+    // Template literal (static text is copied verbatim; `${ ... }` is scanned as code)
+    if (ch === '`') {
+      out += '`';
+      i = scanTemplatePart(i + 1);
+      continue;
+    }
+
+    // Regex literal vs division operator
+    if (ch === '/' && (prevToken === null || REGEX_PREV_TOKENS.has(prevToken))) {
+      const start = i;
+      i = skipRegexLiteral(source, i);
+      out += source.slice(start, i);
+      prevToken = 'literal';
+      continue;
+    }
+
+    // Number literals
+    if (ch >= '0' && ch <= '9') {
+      const start = i;
+      i += 1;
+      while (i < len && /[0-9a-zA-Z_.]/.test(source[i])) {
+        if ((source[i] === 'e' || source[i] === 'E') && (source[i + 1] === '+' || source[i + 1] === '-')) {
+          i += 2;
+          continue;
+        }
+        i += 1;
+      }
+      out += source.slice(start, i);
+      prevToken = 'literal';
+      continue;
+    }
+
+    // Identifiers and keywords
+    if (isIdentStart(ch)) {
+      const { word, end } = readIdent(source, i);
+      if (word === 'import' && isDynamicImportCall(source, end, prevToken)) {
+        out += helperName;
+        prevToken = helperName;
+        i = end;
+        continue;
+      }
+      out += word;
+      prevToken = word;
+      i = end;
+      continue;
+    }
+
+    // Grouping delimiters
+    if (ch === '(' || ch === '[') {
+      out += ch;
+      prevToken = ch;
+      i += 1;
+      continue;
+    }
+    if (ch === ')' || ch === ']') {
+      out += ch;
+      prevToken = ch;
+      i += 1;
+      continue;
+    }
+    if (ch === '{') {
+      braceStack.push('brace');
+      out += ch;
+      prevToken = ch;
+      i += 1;
+      continue;
+    }
+    if (ch === '}') {
+      out += ch;
+      if (braceStack.length > 0 && braceStack.pop() === 'template') {
+        i = scanTemplatePart(i + 1);
+      } else {
+        prevToken = ch;
+        i += 1;
+      }
+      continue;
+    }
+
+    // Spread `...` must not be confused with `.` property access.
+    if (ch === '.' && source.startsWith('...', i)) {
+      out += '...';
+      prevToken = '...';
+      i += 3;
+      continue;
+    }
+
+    // Multi-char operators (avoid splitting `?.`, `=>`, `++`, `--`, etc.)
+    let matchedOp = null;
+    for (const op of MULTI_CHAR_OPS) {
+      if (source.startsWith(op, i)) {
+        matchedOp = op;
+        break;
+      }
+    }
+    if (matchedOp) {
+      // `?.` followed by a digit (e.g. `cond ?.5 : 1`) is ternary `?` + `.5`, not optional chaining.
+      if (matchedOp === '?.' && source[i + 2] >= '0' && source[i + 2] <= '9') {
+        out += '?';
+        prevToken = '?';
+        i += 1;
+      } else {
+        out += matchedOp;
+        prevToken = matchedOp;
+        i += matchedOp.length;
+      }
+      continue;
+    }
+
+    out += ch;
+    prevToken = ch;
+    i += 1;
+  }
+
+  return out;
+}
+
 export function formatConsoleArgs(args) {
   return args.map(arg => (
     typeof arg === 'string'
@@ -548,7 +908,28 @@ const HARDENED_BOOTSTRAP = String.raw`
     emitImage: value => call('emitImage', { value: imageValue(value) }),
   }) });
   __FACADE_SOURCE__
-  return async (id, value, thrown) => {
+  // A facade may install its own controlled module loader in this realm; otherwise install a
+  // read-only blocker so a stray __cxuImport(...) still fails closed instead of being undefined.
+  const importLoader = typeof globalThis.__cxuImport === 'function';
+  if (!importLoader && !('__cxuImport' in globalThis)) {
+    // Dynamic import() always yields a promise, so the blocker rejects rather than throwing.
+    // The no-op handler keeps an un-awaited call from becoming an unhandled rejection that would
+    // take down the computer worker; awaiting the same promise still observes the rejection.
+    function __cxuImport() {
+      const promise = new NativePromise((_accept, reject) => {
+        reject(new SafeError('Dynamic import is blocked by the computer REPL policy.'));
+      });
+      apply(then, promise, [undefined, () => {}]);
+      return promise;
+    }
+    Object.defineProperty(globalThis, '__cxuImport', {
+      value: __cxuImport,
+      writable: false,
+      enumerable: false,
+      configurable: false,
+    });
+  }
+  const settle = async (id, value, thrown) => {
     try {
       if (thrown) throw value;
       const result = await value;
@@ -563,6 +944,7 @@ const HARDENED_BOOTSTRAP = String.raw`
       } catch { notify(id, '{"rejected":true,"message":"JavaScript evaluation failed."}'); }
     }
   };
+  return { settle, importLoader };
 })();
 `;
 
@@ -607,11 +989,14 @@ function collectBindings(pattern, names) {
   }
 }
 
-function hardenedSource(code) {
-  let source = code;
+function hardenedSource(code, { importLoader = false } = {}) {
+  // When the VM realm has a controlled module loader, expression-position `import(...)` is rewritten
+  // to `__cxuImport(...)` before parsing (zero experimental flags). Without a loader the source is
+  // left untouched so `analyzeAst` keeps hard-blocking dynamic imports (including ones that never run).
+  let source = importLoader ? rewriteDynamicImports(code) : code;
   let ast;
-  if (code.trim().startsWith('{')) {
-    const expression = `(${code.trimEnd().replace(/;$/, '')}\n)`;
+  if (source.trim().startsWith('{')) {
+    const expression = `(${source.trimEnd().replace(/;$/, '')}\n)`;
     try { ast = parseHardened(expression); source = expression; } catch {}
   }
   ast ??= parseHardened(source);
@@ -660,6 +1045,7 @@ export class ReplEvaluator {
     hardened = false,
     bridge = null,
     facadeSource = '',
+    importResolver = null,
   } = {}) {
     this.agent = agent;
     this.cua = cua;
@@ -670,6 +1056,8 @@ export class ReplEvaluator {
     this.hardened = hardened;
     this.bridge = bridge;
     this.facadeSource = facadeSource;
+    this.importResolver = typeof importResolver === 'function' ? importResolver : null;
+    this.importLoader = false;
     this.context = null;
     this.pending = new Map();
     this.nextId = 0;
@@ -699,7 +1087,10 @@ export class ReplEvaluator {
         },
       }), { codeGeneration: { strings: false, wasm: false } });
       const bootstrap = HARDENED_BOOTSTRAP.replace('__FACADE_SOURCE__', () => this.facadeSource);
-      this.settle = new vm.Script(bootstrap).runInContext(context, { timeout: 1000 });
+      const boot = new vm.Script(bootstrap).runInContext(context, { timeout: 1000 });
+      this.settle = boot.settle;
+      // The facade opts into controlled `import()` by installing `globalThis.__cxuImport` in this realm.
+      this.importLoader = boot.importLoader === true;
       this.context = context;
       this.server = {};
       return;
@@ -750,6 +1141,24 @@ export class ReplEvaluator {
       btoa,
     });
 
+    if (this.importResolver) {
+      const resolveImport = this.importResolver;
+      // Read-only, non-configurable: model code can neither overwrite nor delete the controlled loader.
+      // `async` keeps native `import()` semantics: every call returns a promise, so an invalid
+      // specifier or a throwing resolver surfaces as a rejected promise (never a synchronous throw).
+      Object.defineProperty(server.context, IMPORT_HELPER_NAME, {
+        value: async specifier => {
+          if (typeof specifier !== 'string') {
+            throw new TypeError('import() 的模块名必须是字符串。');
+          }
+          return await resolveImport(specifier);
+        },
+        writable: false,
+        enumerable: false,
+        configurable: false,
+      });
+    }
+
     this.server = server;
   }
 
@@ -763,7 +1172,7 @@ export class ReplEvaluator {
 
   async #evaluateHardened(code, signal) {
     const context = this.context;
-    const source = hardenedSource(code);
+    const source = hardenedSource(code, { importLoader: this.importLoader });
     const script = new vm.Script(source, {
       filename: 'codex-computer-use.js',
       importModuleDynamically() { throw new Error('Dynamic import is blocked by the computer REPL policy.'); },
@@ -804,7 +1213,10 @@ export class ReplEvaluator {
 
     // Rewrite top-level `const`/`let`/`class` to redeclarable `var` bindings so repeated
     // calls do not fail with `SyntaxError: Identifier '...' has already been declared`.
-    const rewritten = rewriteTopLevelDeclarations(code);
+    let rewritten = rewriteTopLevelDeclarations(code);
+    // With a controlled `importResolver` the read-only `__cxuImport` helper is installed in the REPL
+    // context, so dynamic imports are redirected through it. Without a resolver nothing changes.
+    if (this.importResolver) rewritten = rewriteDynamicImports(rewritten);
     // Ensure a trailing newline so Node's internal processTopLevelAwait does not
     // append closing parens onto a trailing single-line `// comment`.
     const source = rewritten.endsWith('\n') ? rewritten : `${rewritten}\n`;
