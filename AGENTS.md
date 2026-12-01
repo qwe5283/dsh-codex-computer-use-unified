@@ -11,18 +11,18 @@
 ## 开工
 
 1. 先读 [docs/PLAN.md](docs/PLAN.md) §0（交接须知），再读 [docs/TRACKER.md](docs/TRACKER.md) 的「当前状态」。
-2. 只做 TRACKER 中的「下一步」或用户指定的条目；按 TRACKER 的更新规则认领。
+2. 只做 TRACKER 中的「下一步」或用户指定的条目；若该条目已拆出单任务 ticket（`docs/tickets/<ID>-*.md`，D16），子代理直接按 ticket 的写域与规格开工，无需通读历史归档。
 3. 涉及 DSH 插件 API 时先加载 `dsh-doc` skill，以已安装版本的文档和源码为准；需要 Codex 事实时查 `docs/research/`，必要时回到 `.research/` 或 Codex 安装目录核对。
 
 ## 红线（详见 PLAN §0.5）
 
-- 不读写 `~/.codex`，不写入 Codex 安装目录（只读引用）；不打包、不提交任何 OpenAI 专有资源（`.research/`、`docs/research/assets/`、`golden/`）。
-- 浏览器与电脑运行时分处独立进程；不削弱 `BrowserAccessBroker` 默认拒绝、`confirm:true` 人工确认和 OTP fail-closed。
+- 允许只读访问 `~/.codex`（调研/对照原生插件与日志），严禁写入或修改 `~/.codex` 与 Codex 安装目录；插件运行时须继续使用插件数据目录的独立私有 `CODEX_HOME`。不打包、不提交任何 OpenAI 专有资源（`.research/`、`docs/research/assets/`、`golden/`）。
+- 浏览器与电脑运行时保持分处独立进程（安全/故障/生命周期隔离，D19）；不削弱 `BrowserAccessBroker` 默认拒绝、`confirm:true` 人工确认、独立应用/站点授权（D20）和 OTP fail-closed。
 - 会在用户桌面上实际点击或输入的操作（如 P0-S4、P0-S7、实机测试），执行前先征得用户同意。
 - Client 类名加 `cxu-` 前缀；toolview key 等于工具 wire name 且 `priority:-1`。
 
 ## 收工
 
-- 勾选条目必须附证据；更新 TRACKER「当前状态」并追加会话日志。
+- 勾选条目必须附证据；已拆 ticket 的任务由子代理把详细交付证据写回自己的 `docs/tickets/<ID>-*.md`（避免并发编辑 `docs/TRACKER.md`），由 lead 审阅后勾选 TRACKER、更新「当前状态」并追加会话日志。
 - 改变规格的决策先记入 TRACKER 决策日志，再同步 PLAN。
-- 多个 Agent 并行时按 PLAN §6 的写域分工；`docs/TRACKER.md` 是共享文件，只改自己负责的条目和自己的日志行。
+- 多个 Agent 并行时按 PLAN §6 与 ticket 的写域分工。

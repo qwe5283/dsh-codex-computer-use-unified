@@ -4,24 +4,33 @@
 
 本插件为社区插件，**不是 OpenAI 或 DeepSeek 官方产品**，亦无官方从属关系。
 
-## 1. DeepSeek Harness 宿主包
+## 1. 内置 Skill 文档（MIT 原创，非 OpenAI 文案）
+
+`skills/` 下的全部内容均为本项目原创撰写，遵循本仓库 MIT 许可证，**不包含任何 OpenAI 专有文案、许可证头、版权声明或从 Codex 安装目录复制的文件**：
+
+- `skills/codex-computer-use/`（`SKILL.md`、`docs/guidance.md`、`docs/api.md`、`docs/confirmations.md`）
+- `skills/codex-browser-use/`（`SKILL.md`、`docs/guidance.md`、`docs/confirmations.md`）
+
+这些 Markdown 与附属文档随包分发，运行期仅由本插件通过 `resourceBase` 只读引用包内文件，不读取、不修改、不打包任何外部专有文档。`scripts/check.mjs` 会对两份 Skill 及其附属文档做专有许可证/版权残留扫描。
+
+## 2. DeepSeek Harness 宿主包
 
 运行期由宿主 DeepSeek Harness（`0.2.2-rc.5`）提供的包与客户端模块（`@deepseek-ai/*`、宿主提供的 `react` / `react/jsx-runtime` 等）均遵循其各自许可证，不随本插件分发。本插件运行期 `dependencies` 为空；开发期工具（`esbuild`、`react`、`react-dom`）仅用于构建与测试。
 
-## 2. 本机动态发现的外部 Codex 组件（不随包分发）
+## 3. 本机动态发现的外部 Codex 组件（不随包分发）
 
 本插件在运行期**仅以只读方式动态发现并调用**用户本机已安装的以下外部组件，**绝不包含、不修改、不打包、不再分发**任何 OpenAI 专有代码、二进制程序、字体、美术资源、浏览器扩展或用户账户凭据：
 
-- **Codex Desktop Windows 运行时与 CLI**：`@oai/sky`、`@oai/browser-desktop`、`codex.exe` 及 Windows 原生 Computer Use 辅助程序（`codex-computer-use*.exe` 等），版权归 OpenAI 所有。
+- **Codex Desktop Windows 运行时与 CLI**：`@oai/cua`（含 `tinyskyAlt` 与原生 helper 协议类型）、`@oai/sky`、`@oai/browser-desktop`、`codex.exe` 及 Windows 原生 Computer Use 辅助程序（`codex-computer-use*.exe` 等），版权归 OpenAI 所有。电脑侧持久 REPL 与浏览器侧持久 REPL 都只在本机加载这些模块，模块路径与版本由运行期动态发现。
 - **外部浏览器原生消息宿主与扩展**：`com.openai.codexextension`（`codex-chrome-native-host.exe` / `extension-host.exe`）及用户在 Microsoft Edge / Google Chrome 中自行安装的 ChatGPT 浏览器扩展，版权归 OpenAI 所有。
 
-本插件的 MIT 许可证仅适用于本仓库源码与自绘资源，**不适用于上述任何外部专有组件**。使用本插件前，用户应已合法安装并遵守其本机 Codex Desktop 及相关扩展的许可条款。
+本插件的 MIT 许可证仅适用于本仓库源码、自绘资源与内置 Skill 文档，**不适用于上述任何外部专有组件**。使用本插件前，用户应已合法安装并遵守其本机 Codex Desktop 及相关扩展的许可条款。
 
-## 3. 可选本机资源桥（`assets.useLocalCodexAssets`，默认关闭）
+## 4. 可选本机资源桥（`assets.useLocalCodexAssets`，默认关闭）
 
 本插件默认仅使用系统字体与自绘资源。若用户在设置中**主动开启** `assets.useLocalCodexAssets: true`，Host 进程会以只读方式从用户本机 Codex 安装目录读取界面字体与雪碧图，并仅通过带鉴权的本地回环接口提供给当前 DSH 页面渲染使用；这些资源不会被复制到插件包中，也不会对外分发。若本机文件不可用、版本变化或开关关闭，插件自动退回默认系统字体与自绘资源。
 
-## 4. 隐私与本地目录边界
+## 5. 隐私与本地目录边界
 
-- 本插件**绝不读写用户的 `~/.codex` 目录**，亦不向 Codex 安装目录写入任何文件。
+- 本插件**运行时不读写用户的 `~/.codex` 目录**，亦不向 Codex 安装目录写入任何文件（只读访问 `~/.codex` 仅用于开发期调研与对照，不属插件运行时行为）。
 - 电脑操控工作进程使用位于 DSH 插件数据目录内的隔离私有 `CODEX_HOME`，仅写入原生桌面状态条配置（`computer-use/config.json`）与最小离线防护配置（`config.toml`，关闭后台插件同步以避免无关网络请求与残留进程）。

@@ -380,3 +380,23 @@ Windows 安装版 DSH `0.2.2-rc.5` 通过 `dsh --profile web --patch <临时启�
 - **隔离 `dsh-desktop-host` A/B 启动实测（`DSH_CLIENT_VERSION=0.2.2-rc.5`）**：
   - 空白 `desktop` profile 3 轮交替实测：未安装基线均值 **2,080 ms**（`2005 / 2040 / 2195 ms`） vs 安装新 `.tgz` 均值 **2,101 ms**（`2137 / 2104 / 2062 ms`，修复前为 **10,569 ms**），每轮 `authenticateWebHost` `303`、`/cxu/ui-config/v1` `200`、`shutdown-complete` exit `0` 且 stderr 为空。
   - 克隆用户真实 `desktop` profile（654 行 `cordis.patch.yml` + 4 个 MCP 服务 + 第三方插件，隔离 `DSH_HOME`）：`ready` 耗时从修复前的 **21,344 ms** 降至 **8,475 ms**（与无本插件基线 **7,990 ms** 持平），`authenticateWebHost=303`、`/cxu/ui-config/v1=200`、关闭耗时 **316 ms**（`shutdown-complete` exit `0`），零残留。
+
+---
+
+## P9（Agent Loop 与原生 Codex CUA 深度对齐 + P8 实机缺陷合并收口）
+
+**通过（2026-12-01）。** 完成 D17–D21 定案、Wave 1（`P9-S1` / `P9-01` / `P9-03` / `P8-03`）与 Wave 2（`P9-02` 合并 `P8-01/02/04` + `P9-04` + `WP-7`）全量自动化与只读原生回归验收：
+
+- **P9-S1 Spike（[P9-S1-cua-computer.md](spikes/P9-S1-cua-computer.md)）**：实测 computer-only `@oai/cua/tinyskyAlt` + `@oai/sky/service`（私有 `CODEX_HOME` + `plugins=false`，0 浏览器逻辑，0 桌面动作，0 新增残留），定案 D21（方案 A + Host 受控 facade + 加固 VM/JSON 桥 + Window2/Window3 动态能力协商 + worker 正常退出清理）。
+- **P9-01 渐进式 Skill**：[src/host/skills.mjs](../src/host/skills.mjs) 通过 `ctx.plugin({ name, inject: ['skills'], apply })` + `ctx.inject` 回退注册 7 份 100% 原创 `skills/**` 文档（附 POSIX `resourceBase`），配合 `createSkillActivationGate`（`when` 动态解锁 + 无 `skills`/`skill` 自动降级）；`host-skills.test.mjs` **12/12 通过**。
+- **P9-03 审批边界与安全管线（D20）**：[src/shared/security-policy.mjs](../src/shared/security-policy.mjs)（17 条可审计敏感应用规则、进程/显示名与精确系统标题分离防误杀、严格同步 `createToolGuard`），移除 `app-consent.mjs` / `elicitation.mjs` 中 `danger-full-access + approval=never` 免审；5 组测试 **31/31 通过**。
+- **P8-03 对话流 ActivityRow 修复与流式 `title`**：可读应用名解析、`failed` 独立中英文案与亮暗/双外观样式、电脑多图层主窗口 `frameRef`、`block.args.text('title')` 三阶段流式标题及 9 个 `priority:-1` toolview 注册；定向 **53/53**，3 档 DPI（`100%` / `125%` / `150%`）无头 Chrome 矩阵全绿（每档 **A 16/16 + B 22/22 + S7 §4.4 7/7 + 4/4 handoff**，0 溢出，`cleanup.processTree=[]`）。
+- **P9-02 共享加固 REPL 与 Toolset 对齐（合并 P8-01/02/04）**：[src/shared/repl-eval.mjs](../src/shared/repl-eval.mjs)（`codeGeneration: { strings: false, wasm: false }`、拒绝动态 `import()`、JSON 桥防构造器逃逸）、[src/shared/node-repl-host.mjs](../src/shared/node-repl-host.mjs)、[src/computer/computer-cua.mjs](../src/computer/computer-cua.mjs)（受控 `cua.getState`/`getApp`/`launchApp`/`activateWindow` + Window2/Window3 能力协商 + 语义化 `pluginsDisabled` 校验兼容原生 `notify` 重写）、主工具 `codex_computer_js`/`_status`/`_stop` + `computer.legacyTools` 旧工具（含 `text_mode: 'focus'`、`query`、`set_value` 预检 `NOT_EXECUTED`、脱敏 `details.cause` 与去重 `formatErrorWithHint`）。全部 9 个工具的输入/输出 JSON Schema 通过已安装 DSH `0.2.2-rc.5` 真实 `assertSupportedJsonSchema` / `validateJsonSchemaValue` 与 PTC `renderToolsSdk` 校验。
+- **P9-04 暖连接保活与零残留生命周期**：[src/shared/pools.mjs](../src/shared/pools.mjs) / [src/computer/worker.mjs](../src/computer/worker.mjs) / [src/host/lifecycle.mjs](../src/host/lifecycle.mjs) 支持 `computer.warmHelper`（默认 `false`：冷模式 `turn/end` 后经 worker 退出回收 helper；暖模式同 owner 跨轮复用并通过 `warmIdleMs`/跨会话/指纹变更/取消/超时/停止/卸载立即退出），同步补齐 [src/shared/ipc.mjs](../src/shared/ipc.mjs) `js`/`paste`/`warmHelper` 校验与 [docs/contracts/ipc.md](contracts/ipc.md)。实测冷/暖两路径原生只读 `codex_computer_js`（`await cua.getState()`）PID+创建时间基线差分 **0 新增残留**。
+- **总回归与 `.tgz` 打包验收**：
+  - `npm run build:client && npm run build:harness && npm run check` exit `0`。
+  - `npm test`：**399/399 通过，0 失败，0 跳过**（耗时 57.6 s）。
+  - `node scripts/visual/run-dpi-matrix.mjs`：3 档 DPI（100%/125%/150%）全绿，零残留。
+  - `node bin/cli.mjs doctor`：exit `0`（`browser.ok=true`、`computer.ok=true`、`sky 0.7.26`、`cua 0.2.8`、`window_count=9`、零残留）。
+  - `npm pack --pack-destination .tmp` 产出 `.tmp/dsh-codex-computer-use-unified-0.1.0.tgz`（**65 文件 / 207.0 kB**，解包 **663.0 kB**，SHA-1 `9ea3da502f58cf0e9fac55a8cef594e02a6eb11a`）；`tar -tzf` 核实包含 `package/lib/client.js`（136.1 kB）与全部 7 份 `package/skills/**` 文档，**零** `.research/`、`golden/`、`spikes/`、`test/`、`docs/research/`。
+- **留待用户 Desktop 终验（`U4/U5`）**：在卸载 `desktop` profile 下旧包 `dsh-codex-browser-use` / `dsh-codex-computer-use` 后安装新 `.tgz`，由用户实机验收 Skill 按需加载、`codex_computer_js` 画图同剧本对话流、原生蓝色顶栏在 `warmHelper: true` 下的视觉消失、以及真实外部浏览器扩展多步任务与人工接管（若本机 Codex 未来升级为真 Window3 helper，再复核 Window3 `paste`/`disable_diff` 矩阵）。

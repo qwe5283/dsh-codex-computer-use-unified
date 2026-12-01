@@ -1,19 +1,23 @@
 # dsh-codex-computer-use-unified
 
-在 Windows 上复用本机已安装的 Codex Desktop 运行时（`@oai/sky`、`@oai/browser-desktop` 与配套原生组件），为 DeepSeek Harness（DSH）提供统一的**电脑操控**与**外部浏览器操控**体验。
+在 Windows 上复用本机已安装的 Codex Desktop 运行时（`@oai/cua`、`@oai/sky`、`@oai/browser-desktop` 与配套原生组件），为 DeepSeek Harness（DSH）提供统一的**电脑操控**与**外部浏览器操控**体验，并按原生 Codex CUA 的 Agent Loop 形态对齐 Skill、工具集与授权边界。
 
-> **免责声明**：本插件为社区插件，仅在运行期只读调用用户本机已安装的 Codex 运行时，**不是 OpenAI 或 DeepSeek 官方产品**，亦不包含、不打包、不再分发任何 OpenAI 专有代码、二进制程序、字体或品牌标识。详情见 [第三方组件说明](docs/third-party-notices.md)。
+> **免责声明**：本插件为社区插件，仅在运行期只读调用用户本机已安装的 Codex 运行时，**不是 OpenAI 或 DeepSeek 官方产品**，亦不包含、不打包、不再分发任何 OpenAI 专有代码、二进制程序、字体或品牌标识；随包分发的 `skills/` 文档均为本项目 MIT 原创。运行期使用插件数据目录内的私有 `CODEX_HOME`，不读写用户的 `~/.codex`。详情见 [第三方组件说明](docs/third-party-notices.md)。
 
 ---
 
 ## 核心特性
 
-- **双运行时隔离**：电脑操控（单主 `SingleOwnerPool`）与外部浏览器操控（每会话独立 `PerSessionPool`，上限 8 会话）运行在独立 Node 子进程中，互不干扰。
+- **内置渐进式 Skill**：随包分发 100% 原创的 `codex-computer-use` 与 `codex-browser-use` 两个 Skill（含操作规程、API 速查与确认/安全矩阵），进入 `<available_skills>` 后按需 `skill()` 加载，替代冗长的工具描述。默认 `toolActivation: 'skill'` 下按 Skill 的 `when` 动态解锁对应工具集；宿主缺少 `skills` 服务或 `skill` 工具时自动降级为常驻可用。
+- **电脑侧持久 JS REPL**：`codex_computer_js` 在独立 computer worker 内运行持久 JavaScript，暴露受控 `cua` facade（`cua.getState()`、`cua.getApp({ windowId })` 与窗口绑定方法），并用加固 VM（`codeGeneration: { strings: false, wasm: false }`、拒绝动态 `import()`）+ JSON 字符串桥隔离宿主；每次调用带前置 `title` 作为活动行流式摘要。能力按 `setup.methods` 动态协商 Window2/Window3：Window2 fallback 下 `paste` 退化为 `type_text`、`disable_diff` 不下发。配套 `codex_computer_status`（零 worker 只读诊断）与 `codex_computer_stop`（显式停止并失效旧观察）。
+- **浏览器侧持久 JS REPL**：`codex_browser_js` 在同一会话内保持 REPL 变量与标签页绑定，支持前置 `title`，执行期间通过鉴权 long-poll 实时刷新 `BrowserUseCard` 预览帧、代理光标与人工接管态。
+- **结构化工具输出**：全部工具声明对象化的 `output.schema`（结果、输出流、截图、窗口、能力与状态字段），改善 DSH PTC（`run_code`）的 SDK 类型提示；卡片所需的结构化元数据仍经 `output.presentationMeta` → `block.meta.cxu` 传递（模型不可见）。
+- **双运行时隔离**：电脑操控（单主 `SingleOwnerPool`）与外部浏览器操控（每会话独立 `PerSessionPool`，上限 8 会话）运行在独立 Node 子进程中，互不干扰；电脑侧 REPL 与浏览器侧 REPL 分处不同 worker 进程（安全、故障与生命周期隔离）。
 - **对话流原生卡片体验**：
-  - **电脑操控活动行（ActivityRow）**：紧凑单行展示操作摘要、动画图标与可展开参数/结果/截图详情，支持 `codex` / `host` 双外观与亮暗主题。
-  - **浏览器操控卡片（BrowserUseCard）**：支持执行期间通过鉴权 long-poll 实时推送页面预览帧、代理光标平滑移动、登录/验证码/OTP 人工接管态（`handoff`）、完成后自适应摘要卡（54×36 缩略图）以及右侧栏实时预览面板。
+  - **电脑操控活动行（ActivityRow）**：紧凑单行展示操作摘要、动画图标与可展开参数/结果/截图详情，运行态标题按 `title` 流式更新，失败态单独标注，支持 `codex` / `host` 双外观与亮暗主题。
+  - **浏览器操控卡片（BrowserUseCard）**：执行期间实时推送页面预览帧、代理光标平滑移动、登录/验证码/OTP 人工接管态（`handoff`）、完成后自适应摘要卡（54×36 缩略图）以及右侧栏实时预览面板。
   - **统一审批与设置**：全部应用授权、站点授权、外部浏览器访问授权与 `confirm: true` 敏感操作确认统一复用 DSH 原生审批卡片（带风险提示、防合成点击守卫及按 profile 持久化的「始终允许」/即时撤销），并提供 **设置 → 电脑操控 / 浏览器操控** 双面板。
-- **原生桌面状态条中文化**：通过插件数据目录内的私有 `CODEX_HOME` 写入 `computer-use/config.json`，使原生蓝色状态条跟随 DSH 语言与主题强调色，**绝不读写用户的 `~/.codex`**。
+- **原生桌面状态条中文化**：通过插件数据目录内的私有 `CODEX_HOME` 写入 `computer-use/config.json`，使原生蓝色状态条跟随 DSH 语言与主题强调色，**运行时不读写用户的 `~/.codex`**。
 
 ---
 
@@ -22,7 +26,7 @@
 - **操作系统**：Windows（仅支持 `win32`）
 - **Node.js**：`>= 24.9.0`
 - **DeepSeek Harness**：`>= 0.2.2-rc.5 < 0.3.0`（桌面版 `desktop` profile 为最终目标；开发期可用 `web` profile 验证）
-- **本机 Codex Desktop**：已安装并包含 `@oai/sky`、`@oai/browser-desktop` 与 `codex.exe`（已实测适配 Codex Desktop `26.1120.6357.1`：`@oai/sky 0.7.26`、`@oai/browser-desktop 0.1.1`）
+- **本机 Codex Desktop**：已安装并包含 `@oai/cua`、`@oai/sky`、`@oai/browser-desktop` 与 `codex.exe`（已实测适配 Codex Desktop `26.1120.6357.1`：`@oai/sky 0.7.26`、`@oai/browser-desktop 0.1.1`）
 - **外部浏览器操控前置**：Microsoft Edge 或 Google Chrome 已安装并启用 ChatGPT 扩展，且已注册原生消息宿主 `com.openai.codexextension`
 
 ---
@@ -68,16 +72,24 @@ dsh plugin --profile desktop remove dsh-codex-computer-use-unified
 - `/codex-computer-use <任务描述 | status | stop>`：提交桌面任务，或零 token 检查本机 `@oai/sky` 状态 / 立即停止本会话电脑操控并释放原生状态条。
 - `/codex-browser-use <任务描述 | status | stop>`：提交外部浏览器任务，或零 token 检查扩展与运行时状态 / 立即停止本会话浏览器工作进程与授权管道。
 
-### 注册工具（6 个）
+### 注册工具（7 个；开启 `computer.legacyTools` 后 9 个）
 
 | 表面 | 工具名 | 能力 |
 |---|---|---|
-| 电脑操控 | `codex_computer_read` | `status`、`stop`、`list_windows`、`list_apps`、`get_window_state` |
-| 电脑操控 | `codex_computer_action` | `launch_app`、`click`、`press_key`、`type_text`、`scroll`、`set_value`、`drag`、`perform_secondary_action`、`activate_window` |
+| 电脑操控 | `codex_computer_js` | 在持久 JavaScript REPL 中用受控 `cua` facade 观察并操作桌面应用，带前置 `title` 与结构化结果 |
+| 电脑操控 | `codex_computer_status` | 只读检查 `@oai/cua`/`@oai/sky`、`codex.exe` 与当前 worker，不启动 worker、不访问桌面 |
+| 电脑操控 | `codex_computer_stop` | 停止当前会话的电脑 worker，使旧窗口绑定、观察与截图引用失效 |
 | 浏览器操控 | `codex_browser_status` | 只读检查 `@oai/browser-desktop`、Edge/Chrome 扩展与原生消息宿主状态 |
 | 浏览器操控 | `codex_browser_setup` | 申请外部浏览器访问授权、初始化会话隔离 REPL 并列出可用浏览器与标签页 |
-| 浏览器操控 | `codex_browser_js` | 在持久化 REPL 中通过高层 `cua` + AX 无障碍树或 `agent` 操作浏览器并实时回传预览帧 |
+| 浏览器操控 | `codex_browser_js` | 在持久化 REPL 中通过高层 `cua` + AX 无障碍树操作浏览器并实时回传预览帧 |
 | 浏览器操控 | `codex_browser_stop` | 停止当前会话的浏览器工作进程、关闭命名管道并清除会话授权缓存 |
+| 旧工具（默认隐藏） | `codex_computer_read` / `codex_computer_action` | v1.0 离散工具，仅 `computer.legacyTools: true` 时注册；历史会话日志的 ActivityRow 永久保留 |
+
+### Skill 与工具解锁
+
+- 默认 `toolActivation: 'skill'`：电脑侧与浏览器侧工具分别由 `codex-computer-use`、`codex-browser-use` 两个 Skill 解锁。在本会话调用 `skill({ name: 'codex-computer-use' })` 或执行 `/codex-computer-use` 后，对应工具集即进入模型工具表。
+- 需要工具始终常驻（例如自定义提示词或自动化脚本直接调用工具名）时，配置 `toolActivation: 'always'`。
+- 宿主缺少 `skills` 服务或 `skill` 工具时，插件自动降级为常驻，不会因最小 profile 丢工具。
 
 ### 设置面板
 
@@ -90,53 +102,49 @@ dsh plugin --profile desktop remove dsh-codex-computer-use-unified
 
 ## 安全模型与权限边界
 
-1. **默认拒绝的 Browser Access 管道**：每个浏览器会话由 Host 创建独立命名管道与 Ed25519 密钥对，仅在用户授权后按 `(sessionId, turnId)` 签发短期令牌，轮次结束自动撤销。
-2. **敏感操作强制人工确认**：凡设置 `confirm: true`（付款、删除、提交、账号/安全变更、对外发送等），在包括「完全权限」在内的**所有权限模式下**都强制弹出原生确认卡且不提供「始终允许」，并在捕获期拦截非可信（`isTrusted: false`）合成点击。
-3. **凭据与验证码 fail-closed**：遇到登录认证、验证码、一次性口令（OTP）或含表单输入字段的原生 elicitation，一律拒绝自动代填并切换为人工接管（`handoff`）。
-4. **物理中断与自动清理**：操控桌面期间随时按物理 `Esc` 键即可立即终止本轮操作并锁定本轮；取消、超时、轮次结束、会话切换/销毁或插件卸载均自动释放工作进程、命名管道与临时目录。
-5. **不触碰 `~/.codex` 与可选本机资源（D2）**：默认只使用系统字体与自绘资源；`assets.useLocalCodexAssets` 默认关闭，开启后仅只读读取用户本机 Codex 安装目录资源供本地界面渲染，风险与版权边界见 [第三方组件说明](docs/third-party-notices.md)。
+1. **授权独立于完全权限（D20）**：应用授权、外部浏览器访问授权与站点授权不再因为会话处于 `danger-full-access` 且审批策略为 `never` 而自动放行——与原生 Codex 和官方 `dsh-cua` 一致。免询问只有两条途径：已有会话级/持久授权（授权卡上的「始终允许」），或显式配置 `autoApprove.{ apps, browserAccess, sites }: true`。
+2. **敏感应用硬拦截**：内置敏感应用规则表（Windows 锁屏/登录界面、UAC 与凭据对话框、Windows 安全中心、任务管理器、密码管理器、认证器）在 Host 侧同步 `ctx.tools.guard()` 与 worker 受控 facade 两层硬拒绝，`confirm: true` 与 `autoApprove` 均不能绕过。
+3. **敏感操作强制人工确认**：凡设置 `confirm: true`（付款、删除、提交、账号/安全变更、对外发送等），在包括「完全权限」在内的**所有权限模式下**都强制弹出原生确认卡且不提供「始终允许」，并在捕获期拦截非可信（`isTrusted: false`）合成点击。
+4. **凭据与验证码 fail-closed**：遇到登录认证、验证码、一次性口令（OTP）或含表单输入字段的原生 elicitation，一律拒绝自动代填并切换为人工接管（`handoff`）。
+5. **默认拒绝的 Browser Access 管道**：每个浏览器会话由 Host 创建独立命名管道与 Ed25519 密钥对，仅在用户授权后按 `(sessionId, turnId)` 签发短期令牌，轮次结束自动撤销。
+6. **物理中断与自动清理**：操控桌面期间随时按物理 `Esc` 键即可立即终止本轮操作并锁定本轮；取消、超时、轮次结束、会话切换/销毁或插件卸载均自动释放工作进程、命名管道与临时目录。
+7. **不触碰 `~/.codex` 与可选本机资源（D2）**：运行期使用插件数据目录内的私有 `CODEX_HOME`；默认只使用系统字体与自绘资源，`assets.useLocalCodexAssets` 默认关闭，开启后仅只读读取用户本机 Codex 安装目录资源供本地界面渲染，风险与版权边界见 [第三方组件说明](docs/third-party-notices.md)。
 
 ---
 
 ## 配置参考
 
-`cordis.patch.yml` 中的显式默认配置：
+下表为内置默认值（`src/config.mjs`）；未写进 `cordis.patch.yml` 的新键同样按此默认值生效。旧顶层键仍可自动回填，对照见 [迁移指南](docs/MIGRATION.md)。
 
-```yaml
-- insert:
-    - id: dsh-codex-computer-use-unified
-      name: dsh-codex-computer-use-unified
-      config:
-        computer:
-          timeoutMs: 30000          # 1000–120000 ms
-          approvalTimeoutMs: 120000 # 1–600000 ms
-          skyDir: null              # 可选覆盖 @oai/sky 路径
-          codexPath: null           # 可选覆盖 codex.exe 路径
-          allowedApps: []           # 可选应用白名单
-          observationTtlMs: 120000  # 1000–600000 ms
-          overlay:
-            enabled: true
-            accentColor: null       # '#rrggbb' 或 null（跟随主题）
-            locale: null            # 如 'zh-CN' / 'en-US' 或 null（跟随 DSH）
-        browser:
-          timeoutMs: 60000          # 1000–300000 ms
-          approvalTimeoutMs: 120000 # 1–600000 ms
-          browserDesktopDir: null   # 可选覆盖 @oai/browser-desktop 路径
-          availableBackends: chrome # 外部浏览器扩展 backend（v1 自动过滤 iab）
-        autoApprove:
-          browserAccess: false
-          apps: false
-        appearance: codex           # 'codex' | 'host'
-        assets:
-          useLocalCodexAssets: false
-```
-
-从旧插件升级的旧键兼容对照见 [迁移指南](docs/MIGRATION.md)。
+| 配置键 | 默认值 | 说明 |
+|---|---|---|
+| `toolActivation` | `'skill'` | `'skill'`：按 Skill `when` 动态解锁工具（缺 `skills`/`skill` 时自动降级常驻）；`'always'`：工具始终注册 |
+| `computer.timeoutMs` | `30000` | 电脑工具单次执行超时（`1000–120000` ms） |
+| `computer.approvalTimeoutMs` | `120000` | 电脑侧审批等待上限（`1–600000` ms） |
+| `computer.skyDir` | `null` | 可选覆盖 `@oai/sky` 目录（自动发现） |
+| `computer.codexPath` | `null` | 可选覆盖 `codex.exe` 路径（自动发现） |
+| `computer.allowedApps` | `[]` | 静态应用白名单；非空时仅允许列表内应用 |
+| `computer.observationTtlMs` | `120000` | 观察结果有效期（`1000–600000` ms） |
+| `computer.legacyTools` | `false` | 是否额外注册旧离散工具 `codex_computer_read` / `codex_computer_action` |
+| `computer.warmHelper` | `false` | 预留的 helper 暖连接保活开关（由 `P9-04` 生命周期回归决定启用策略） |
+| `computer.overlay.enabled` | `true` | 是否写入插件私有 `CODEX_HOME` 的原生状态条配置 |
+| `computer.overlay.accentColor` | `null` | 状态条强调色（`#rrggbb`）；`null` 时随主题派生 |
+| `computer.overlay.locale` | `null` | 状态条语言（如 `zh-CN` / `en-US`）；`null` 时跟随 DSH |
+| `browser.timeoutMs` | `60000` | 浏览器工具单次执行超时（`1000–300000` ms） |
+| `browser.approvalTimeoutMs` | `120000` | 浏览器侧审批等待上限（`1–600000` ms） |
+| `browser.browserDesktopDir` | `null` | 可选覆盖 `@oai/browser-desktop` 目录（自动发现） |
+| `browser.availableBackends` | `'chrome'` | 外部浏览器扩展 backend；v1 自动过滤 `iab` |
+| `autoApprove.apps` | `false` | `true` 时跳过应用首次授权；敏感应用拦截与 `confirm: true` 仍然生效 |
+| `autoApprove.browserAccess` | `false` | `true` 时跳过外部浏览器访问授权；`confirm: true` 仍然询问 |
+| `autoApprove.sites` | `false` | `true` 时跳过站点授权询问；OTP/表单仍 fail-closed |
+| `appearance` | `'codex'` | 对话流卡片配色：`'codex'` 或 `'host'` |
+| `assets.useLocalCodexAssets` | `false` | 可选只读桥：从本机 Codex 安装目录读取字体/雪碧图，不随包分发 |
 
 ---
 
 ## 已知限制与路线图
 
+- **Window2 fallback 能力边界**：本机实测 helper 协商为 Window2，`cua` facade 的 `paste` 会退化为 `type_text`、`disable_diff` 不下发；Window3 专属能力（原生 `paste` 剪贴板恢复、diff 开关）待运行时升级后自动启用。
 - **Windows 原生浏览器 URL 策略停止**：通过电脑操控直接操作部分桌面浏览器时，原生运行时可能因平台 URL 策略限制终止本轮；插件会识别并锁定本轮，请改用 `codex_browser_*` 浏览器操控工具。
 - **内置浏览器（IAB backend）**：v1 聚焦外部浏览器扩展操控，DSH 内置浏览器作为 IAB backend 规划在 **v1.1**；当前版本可与 `dsh-sidebar-control` 安全共存。
 - **Codex 升级兼容**：运行时与 CLI 均采用动态发现与版本指纹；如本机 Codex Store 升级导致异常，请先运行 `doctor` 诊断。

@@ -1,7 +1,29 @@
 {
   "meta": {
     "title": "Codex computer & browser use",
-    "description": "Reuses the locally installed Codex runtime on Windows for desktop control (codex_computer_*, /codex-computer-use) and external browser control (codex_browser_*, /codex-browser-use), with conversation activity rows, live browser previews, side panel view, native approval cards, and Settings → Computer use / Browser use. Sensitive actions (confirm=true) always ask for confirmation; turning the plugin off stops workers and removes tools. Unofficial community plugin, unaffiliated with OpenAI or DeepSeek.",
+    "description": "Reuses the locally installed Codex runtime on Windows for desktop and external browser control in DeepSeek Harness: bundled progressive skills (codex-computer-use / codex-browser-use) and persistent JS REPL tools on both surfaces (codex_computer_js/_status/_stop, codex_browser_js/_status/_setup/_stop), unlocked by skill by default or always-on, with conversation activity rows, live browser preview cards, side panel view, and Settings → Computer use / Browser use. App, browser-access and site grants stay independent of full-access mode, Always Allow persists per profile, sensitive apps are hard-blocked, confirm=true always asks for confirmation; turning the plugin off stops workers and removes tools. Unofficial community plugin, unaffiliated with OpenAI or DeepSeek.",
     "detail": "docs/DETAIL.md"
+  },
+  "settings": {
+    "toolActivation": {
+      "label": "Tool activation",
+      "description": "skill (default): tools unlock through the bundled skill's when gate and fall back to always-on when the host has no skills/skill tool; always: tools are always registered."
+    },
+    "computer": {
+      "legacyTools": {
+        "label": "Legacy discrete computer tools",
+        "description": "Also register codex_computer_read and codex_computer_action (v1.0 discrete tools). Off by default; historical activity rows and conflict detection are unaffected."
+      },
+      "warmHelper": {
+        "label": "Helper warm connection",
+        "description": "Off by default; when enabled, same-owner turns send end_turn to keep the desktop helper warm across turns and exit the worker immediately on session switch, idle timeout, cancellation, stop, or unload."
+      }
+    },
+    "autoApprove": {
+      "sites": {
+        "label": "Auto-approve site grants",
+        "description": "When true, site grant prompts are skipped; sensitive-app blocking, confirm confirmations and OTP/form fail-closed behavior still apply."
+      }
+    }
   }
 }

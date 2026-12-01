@@ -11,7 +11,31 @@
 
 ---
 
-## 1. 迁移步骤
+## 1. 从 v1.0 升级到 P9（v1.1）
+
+P9 把插件从 v1.0 的 6 个工具（电脑侧为离散 `codex_computer_read` / `codex_computer_action`）升级为对齐原生 Codex CUA 的 Skill + 持久 REPL 形态（7 个主工具，可选恢复 2 个旧工具）。升级无需手工迁移配置，但以下三处行为变化需要确认。
+
+### 1.1 电脑主工具切换为持久 JS REPL
+
+- 电脑主工具由 `codex_computer_read` / `codex_computer_action` 切换为 `codex_computer_js`（前置 `title`，在独立 worker 的持久 JavaScript REPL 中通过受控 `cua` facade 观察与操作桌面）、`codex_computer_status`（只读诊断，不启动 worker）与 `codex_computer_stop`（显式停止并失效旧观察）。
+- 若旧提示词、技能或自动化脚本仍按离散工具名调用，可显式配置 `computer.legacyTools: true` 恢复注册；默认 `false` 时这两个工具不进入模型工具表。
+- v1.0 历史会话中的 `codex_computer_read` / `codex_computer_action` 调用日志仍以 ActivityRow 正常渲染（toolview 永久保留），与 `legacyTools` 取值无关。
+
+### 1.2 默认按 Skill 动态解锁工具
+
+- 默认 `toolActivation: 'skill'`：电脑侧与浏览器侧工具分别在加载 `codex-computer-use` / `codex-browser-use` Skill（`skill()` 或对应斜杠命令）后才对模型可见，与 `dsh-tool-office` 的 `when` 模式一致。
+- 如需工具始终常驻（例如外部编排直接调用工具名），配置 `toolActivation: 'always'`。
+- 宿主缺少 `skills` 服务或 `skill` 工具时自动降级为常驻，无需额外配置。
+
+### 1.3 权限收紧（D20）
+
+- `danger-full-access` 且审批策略为 `never` 时，**不再**自动跳过应用授权、外部浏览器访问授权与站点授权（对齐原生 Codex 与官方 `dsh-cua`）。
+- 如确需全自动，请显式开启 `autoApprove.{ apps, browserAccess, sites }: true`，或在授权卡上点击「始终允许」（按 DSH profile 持久保存，可随时在设置页撤销）。
+- 敏感应用（锁屏/登录界面、UAC 与凭据对话框、Windows 安全中心、任务管理器、密码管理器、认证器）由 Host 同步 `ctx.tools.guard()` 与 worker 受控 facade 双层硬拒绝，任何配置都无法放行；`confirm: true` 仍始终要求当次人工确认。
+
+---
+
+## 2. 迁移步骤
 
 ### 第一步：记录旧配置（如有自定义）
 
@@ -46,7 +70,7 @@ dsh plugin --profile desktop add "C:\路径\dsh-codex-computer-use-unified" --ig
 
 ---
 
-## 2. 旧配置键 → 新配置键对照表
+## 3. 旧配置键 → 新配置键对照表
 
 本插件支持自动读取旧顶层配置键作为兼容回退，**但推荐迁移到新的命名空间配置**。
 
@@ -63,8 +87,9 @@ dsh plugin --profile desktop add "C:\路径\dsh-codex-computer-use-unified" --ig
 | `observationTtlMs` | `computer.observationTtlMs` | `120000`（`1000–600000` ms） | `get_window_state` 返回的 `observation_id` 有效期 |
 | `browserDesktopDir` | `browser.browserDesktopDir` | `null`（自动发现） | 显式指定本机 `@oai/browser-desktop` 目录 |
 | `availableBackends` | `browser.availableBackends` | `'chrome'` | 外部浏览器扩展 backend；v1 会自动过滤 `iab` |
-| `autoApproveBrowserAccess` | `autoApprove.browserAccess` | `false` | `true` 时非完全权限也跳过外部浏览器访问授权；`confirm: true` 仍始终询问 |
-| `autoApproveApps` | `autoApprove.apps` | `false` | `true` 时非完全权限也跳过应用首次授权；`confirm: true` 仍始终询问 |
+| `autoApproveBrowserAccess` | `autoApprove.browserAccess` | `false` | `true` 时跳过外部浏览器访问授权询问；`confirm: true` 仍始终询问 |
+| `autoApproveApps` | `autoApprove.apps` | `false` | `true` 时跳过应用首次授权；`confirm: true` 与敏感应用拦截仍始终生效 |
+| `autoApproveSites` | `autoApprove.sites` | `false` | `true` 时跳过站点授权询问；OTP/表单仍 fail-closed（P9 新增别名） |
 
 ### 统一插件新增配置键
 
@@ -73,12 +98,16 @@ dsh plugin --profile desktop add "C:\路径\dsh-codex-computer-use-unified" --ig
 | `computer.overlay.enabled` | `true` | 是否在插件私有 `CODEX_HOME` 写入原生桌面状态条配置（绝不读写 `~/.codex`） |
 | `computer.overlay.accentColor` | `null` | 原生状态条强调色（`#rrggbb`）；`null` 时随主题派生 |
 | `computer.overlay.locale` | `null` | 原生状态条语言（如 `zh-CN` / `en-US`）；`null` 时跟随 DSH 界面语言 |
+| `toolActivation` | `'skill'` | `'skill'`：按内置 Skill 的 `when` 动态解锁工具（缺 `skills`/`skill` 时自动降级常驻）；`'always'`：工具始终注册 |
+| `computer.legacyTools` | `false` | 是否额外注册旧离散工具 `codex_computer_read` / `codex_computer_action`；历史会话 toolview 与冲突检测不受影响 |
+| `computer.warmHelper` | `false` | 预留的 helper 暖连接保活开关（由 `P9-04` 生命周期回归决定启用策略，默认关闭） |
+| `autoApprove.sites` | `false` | `true` 时跳过站点授权询问；OTP/表单输入仍 fail-closed（兼容旧别名 `autoApproveSites`） |
 | `appearance` | `'codex'` | 对话流卡片配色：`codex`（Codex 风格）或 `host`（继承 DSH 主题） |
 | `assets.useLocalCodexAssets` | `false` | 可选只读桥：默认关闭（系统字体 + 自绘资源）；开启后仅从本机 Codex 安装目录只读加载本地界面字体/雪碧图 |
 
 ---
 
-## 3. 配置迁移示例
+## 4. 配置迁移示例
 
 将旧的平铺配置：
 
@@ -107,6 +136,8 @@ dsh plugin --profile desktop add "C:\路径\dsh-codex-computer-use-unified" --ig
       allowedApps:
         - 'process:C:\Windows\System32\notepad.exe'
       observationTtlMs: 120000
+      legacyTools: false
+      warmHelper: false
       overlay:
         enabled: true
         accentColor: null
@@ -118,6 +149,8 @@ dsh plugin --profile desktop add "C:\路径\dsh-codex-computer-use-unified" --ig
     autoApprove:
       browserAccess: false
       apps: false
+      sites: false
+    toolActivation: skill
     appearance: codex
     assets:
       useLocalCodexAssets: false
@@ -125,7 +158,7 @@ dsh plugin --profile desktop add "C:\路径\dsh-codex-computer-use-unified" --ig
 
 ---
 
-## 4. 迁移后验证
+## 5. 迁移后验证
 
 1. **离线自检（零桌面操作、不接管真实标签页）**：
    ```powershell
@@ -136,3 +169,7 @@ dsh plugin --profile desktop add "C:\路径\dsh-codex-computer-use-unified" --ig
    - 在任意会话运行 `/codex-computer-use status` 与 `/codex-browser-use status`，确认无冲突报错。
    - 打开 **设置 → 电脑操控 / 浏览器操控**，确认 Windows 权限状态、Edge/Chrome 扩展诊断、已授权列表与外观选项正常显示。
 3. **授权说明**：旧插件基于内存的会话授权不会自动迁移；升级后如开启了「始终允许」，会在当前 DSH profile 作用域内持久保存，并可随时在设置页一键撤销（撤销即刻停止对应工作进程）。
+4. **P9 升级检查**：
+   - 默认 `toolActivation: 'skill'` 下，新会话先调用 `skill({ name: 'codex-computer-use' })`（或执行 `/codex-computer-use`），确认 `codex_computer_js` / `codex_computer_status` / `codex_computer_stop` 出现在工具表；未加载 Skill 时它们不可见属预期行为。
+   - 若自动化脚本仍按 `codex_computer_read` / `codex_computer_action` 调用，请设置 `computer.legacyTools: true`。
+   - 若升级前依赖完全权限自动放行应用/浏览器/站点授权，升级后需改为在授权卡点击「始终允许」或显式配置 `autoApprove.{ apps, browserAccess, sites }`。

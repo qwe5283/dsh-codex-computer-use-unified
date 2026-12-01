@@ -1,0 +1,426 @@
+{
+  "schema": 1,
+  "startedAt": "2026-12-01T05:08:55.182Z",
+  "probePid": 14744,
+  "desktopActionsExecuted": [],
+  "safeguards": {
+    "allowedNativeMethods": [
+      "list_apps",
+      "close"
+    ],
+    "getAppCalled": false,
+    "pasteCalled": false,
+    "elicitationPolicy": "always-decline-without-ui"
+  },
+  "baselineProcesses": [
+    {
+      "pid": 17628,
+      "name": "codex.exe",
+      "parentPid": 26476,
+      "created": "2026-12-01T00:53:00.6812980Z"
+    },
+    {
+      "pid": 17960,
+      "name": "codex.exe",
+      "parentPid": 14464,
+      "created": "2026-12-01T00:59:40.0653760Z"
+    },
+    {
+      "pid": 28224,
+      "name": "codex-computer-use-swift.exe",
+      "parentPid": 18904,
+      "created": "2026-12-01T01:00:13.1431020Z"
+    }
+  ],
+  "discovery": {
+    "codexVersion": "26.1120.6357.1",
+    "cua": {
+      "version": "0.2.8",
+      "root": "C:\\Program Files\\WindowsApps\\OpenAI.Codex_26.1120.6357.1_x64__2p2nqsd0c76g0\\app\\resources\\cua_node\\bin\\node_modules\\@oai\\cua",
+      "mainEntry": "C:\\Program Files\\WindowsApps\\OpenAI.Codex_26.1120.6357.1_x64__2p2nqsd0c76g0\\app\\resources\\cua_node\\bin\\node_modules\\@oai\\cua\\dist\\lib\\js\\oai_js_cua\\src\\index.js",
+      "tinySkyEntry": "C:\\Program Files\\WindowsApps\\OpenAI.Codex_26.1120.6357.1_x64__2p2nqsd0c76g0\\app\\resources\\cua_node\\bin\\node_modules\\@oai\\cua\\dist\\lib\\js\\oai_js_cua\\src\\tinysky_alt\\globals.js"
+    },
+    "sky": {
+      "version": "0.7.26",
+      "root": "C:\\Program Files\\WindowsApps\\OpenAI.Codex_26.1120.6357.1_x64__2p2nqsd0c76g0\\app\\resources\\cua_node\\bin\\node_modules\\@oai\\sky",
+      "mainEntry": "C:\\Program Files\\WindowsApps\\OpenAI.Codex_26.1120.6357.1_x64__2p2nqsd0c76g0\\app\\resources\\cua_node\\bin\\node_modules\\@oai\\sky\\dist\\project\\cua\\sky_js\\src\\index.js",
+      "serviceEntry": "C:\\Program Files\\WindowsApps\\OpenAI.Codex_26.1120.6357.1_x64__2p2nqsd0c76g0\\app\\resources\\cua_node\\bin\\node_modules\\@oai\\sky\\dist\\project\\cua\\sky_js\\src\\service.js",
+      "replEntry": "C:\\Program Files\\WindowsApps\\OpenAI.Codex_26.1120.6357.1_x64__2p2nqsd0c76g0\\app\\resources\\cua_node\\bin\\node_modules\\@oai\\sky\\dist\\project\\cua\\sky_js\\src\\repl.js"
+    },
+    "codexCliPath": "C:\\Program Files\\WindowsApps\\OpenAI.Codex_26.1120.6357.1_x64__2p2nqsd0c76g0\\app\\resources\\codex.exe"
+  },
+  "exports": {
+    "skyMain": [
+      "sky"
+    ],
+    "skyService": [
+      "handleRpc"
+    ],
+    "skyRepl": [
+      "get_computer"
+    ],
+    "cuaMain": [
+      "cua"
+    ],
+    "handleRpc": {
+      "type": "function",
+      "arity": 1
+    },
+    "getComputer": {
+      "type": "function",
+      "arity": 0
+    }
+  },
+  "isolation": {
+    "temporaryRoot": "C:\\Users\\Wu\\AppData\\Local\\Temp\\p9-s1-cua-computer-LdCxzq",
+    "codexHome": "C:\\Users\\Wu\\AppData\\Local\\Temp\\p9-s1-cua-computer-LdCxzq\\codex-home",
+    "defaultCodexHomeUsed": false,
+    "configToml": "[features]\nplugins = false\n",
+    "surfaces": "computer",
+    "trustedServices": "{\"sky\":\"@oai/sky/service\"}",
+    "nativePipeSet": false,
+    "browserEnvKeys": []
+  },
+  "computerOnlyImport": {
+    "success": true,
+    "cuaKeys": [
+      "computer",
+      "getApp",
+      "getState",
+      "initialize",
+      "listApps",
+      "listWindows",
+      "rewriteDocumentation"
+    ],
+    "computerKeys": [
+      "activate_window",
+      "click",
+      "drag",
+      "get_window",
+      "get_window_state",
+      "launch_app",
+      "list_apps",
+      "list_windows",
+      "perform_secondary_action",
+      "press_key",
+      "scroll",
+      "set_value",
+      "target",
+      "type_text"
+    ],
+    "browserApiKeys": [],
+    "agentInstalled": false,
+    "rpcServices": [
+      "sky"
+    ],
+    "turnHandlerCount": 1,
+    "transportDiagnostics": {
+      "serviceInfo": [
+        {
+          "error": "unsupported method: service_info"
+        }
+      ],
+      "closeCalls": 1
+    }
+  },
+  "window3FactorySynthetic": {
+    "success": true,
+    "keys": [
+      "activate_window",
+      "click",
+      "drag",
+      "get_window",
+      "get_window_state",
+      "launch_app",
+      "list_apps",
+      "list_windows",
+      "move",
+      "paste",
+      "perform_secondary_action",
+      "press_key",
+      "scroll",
+      "select_text",
+      "set_value",
+      "target",
+      "type_text"
+    ],
+    "methods": {
+      "get_window": "function",
+      "paste": "function",
+      "select_text": "function",
+      "get_window_state": "function",
+      "close": "undefined"
+    },
+    "serviceInfoRequests": [
+      "service_info"
+    ],
+    "closeCalls": 0
+  },
+  "firstState": {
+    "keys": [
+      "apps",
+      "browsers"
+    ],
+    "apps": 40,
+    "windowsField": null,
+    "windowsFromApps": 10,
+    "browsers": 0,
+    "errors": 0,
+    "appKeys": [
+      "displayName",
+      "id",
+      "isRunning",
+      "windows"
+    ],
+    "windowKeys": [
+      "app",
+      "id",
+      "title"
+    ]
+  },
+  "window3": {
+    "target": "windows",
+    "methods": {
+      "get_window": "function",
+      "paste": "undefined",
+      "disable_diff": "undefined",
+      "disableDiffing": "undefined",
+      "get_window_state": "function",
+      "close": "undefined"
+    },
+    "rpcLog": [
+      {
+        "service": "sky",
+        "type": "setup",
+        "method": "setup",
+        "suspended": false,
+        "windowProtocolVersion": 1,
+        "responseMethods": [
+          "activate_window",
+          "click",
+          "drag",
+          "get_window",
+          "get_window_state",
+          "launch_app",
+          "list_apps",
+          "list_windows",
+          "perform_secondary_action",
+          "press_key",
+          "scroll",
+          "set_value",
+          "type_text"
+        ]
+      },
+      {
+        "service": "sky",
+        "type": "execute",
+        "method": "list_apps",
+        "suspended": true,
+        "windowProtocolVersion": 1
+      }
+    ],
+    "withSuspendedTimeout": {
+      "suspendedCallsAtFirstState": 1,
+      "suspendedMethodsAtFirstState": [
+        "list_apps"
+      ],
+      "maxSuspendedDepth": 1,
+      "elicitationAttempts": 0
+    },
+    "outputSummary": {
+      "writes": 2,
+      "images": 0
+    },
+    "transportDiagnostics": {
+      "serviceInfo": [
+        {
+          "error": "unsupported method: service_info"
+        }
+      ],
+      "closeCalls": 1
+    }
+  },
+  "diffingAndPaste": {
+    "syntheticOnly": true,
+    "boundAppKeys": [
+      "click",
+      "drag",
+      "getAXState",
+      "getAXStateAndScreenshot",
+      "getScreenshot",
+      "paste",
+      "performSecondaryAction",
+      "pressKey",
+      "scroll",
+      "selectText",
+      "setValue",
+      "typeText"
+    ],
+    "getAXStateArity": 1,
+    "mappedDisableDiff": true,
+    "mappedWindowIdentity": "synthetic-window",
+    "standaloneBoundDisableDiffing": "undefined",
+    "pasteContractPath": "C:\\Program Files\\WindowsApps\\OpenAI.Codex_26.1120.6357.1_x64__2p2nqsd0c76g0\\app\\resources\\cua_node\\bin\\node_modules\\@oai\\sky\\dist\\project\\cua\\sky_js\\src\\types\\window\\Paste.d.ts",
+    "pasteContractSaysRestoreClipboard": true,
+    "nativePasteExecuted": false,
+    "qualification": "The public Window3 type contract promises restoration; the closed native helper was not execution-tested because paste is forbidden in this read-only spike."
+  },
+  "window2FallbackSynthetic": {
+    "disableDiffKeyPresent": false,
+    "disableDiffValue": null,
+    "pasteFallbackArguments": {
+      "window": {
+        "id": "synthetic-window",
+        "app": "SyntheticApp.exe",
+        "owner": "synthetic-owner"
+      },
+      "text": "synthetic-only"
+    },
+    "pasteUsesTypeText": true,
+    "nativeInputExecuted": false
+  },
+  "actualProtocolNegotiation": {
+    "serviceInfo": [
+      {
+        "error": "unsupported method: service_info"
+      }
+    ],
+    "transportCloseCalls": 1,
+    "remoteWindow3MethodsPresent": false,
+    "classification": "window2-fallback"
+  },
+  "helperAfterFirstState": [
+    {
+      "pid": 37224,
+      "name": "codex-computer-use.exe",
+      "parentPid": 14744,
+      "created": "2026-12-01T05:08:59.8378520Z"
+    }
+  ],
+  "endTurn": {
+    "handlers": [
+      {
+        "ok": true,
+        "result": null,
+        "timeoutMs": 4000
+      }
+    ],
+    "secondState": {
+      "keys": [
+        "apps",
+        "browsers"
+      ],
+      "apps": 40,
+      "windowsField": null,
+      "windowsFromApps": 10,
+      "browsers": 0,
+      "errors": 0,
+      "appKeys": [
+        "displayName",
+        "id",
+        "isRunning",
+        "windows"
+      ],
+      "windowKeys": [
+        "app",
+        "id",
+        "title"
+      ]
+    },
+    "helperPid": 37224,
+    "helperAliveAfterEndTurnAndSecondState": true,
+    "helperProcessReused": true
+  },
+  "resetRepl": {
+    "evaluator": "src/browser/repl-eval.mjs",
+    "facadeKeys": [
+      "getState"
+    ],
+    "rawComputerExposed": false,
+    "beforeReset": 42,
+    "bindingAfterReset": "undefined",
+    "nativeGetStateAfterReset": "ok",
+    "helperProcessReused": true,
+    "note": "Functional reset only; VM/facade hostile-code security is tested separately."
+  },
+  "withSuspendedTimeoutTotals": {
+    "suspendedCalls": 4,
+    "suspendedMethods": [
+      "list_apps",
+      "list_apps",
+      "list_apps",
+      "list_apps"
+    ],
+    "maxSuspendedDepth": 1,
+    "elicitationAttempts": 0
+  },
+  "processExitLifecycle": {
+    "helperPid": 37224,
+    "helperAliveBeforeWorkerExit": true,
+    "remoteComputerCloseType": "undefined",
+    "window3FactoryCloseType": "undefined",
+    "serviceStandaloneCloseSupported": false,
+    "transportCloseLocation": "targets/windows/internal/helper_transport.js#WindowsHelperTransport.close (internal, not exposed by service)",
+    "cleanupMode": "worker-process-exit",
+    "cleanupDeferredToParent": true
+  },
+  "cleanup": {
+    "mode": "worker-process-exit",
+    "forcedCleanup": [],
+    "freshResidualProcesses": [],
+    "zeroFreshResidualProcesses": true,
+    "temporaryRootRemoved": true,
+    "temporaryRootError": null,
+    "finalMatchingProcesses": [
+      {
+        "pid": 17628,
+        "name": "codex.exe",
+        "parentPid": 26476,
+        "created": "2026-12-01T00:53:00.6812980Z"
+      },
+      {
+        "pid": 17960,
+        "name": "codex.exe",
+        "parentPid": 14464,
+        "created": "2026-12-01T00:59:40.0653760Z"
+      },
+      {
+        "pid": 28224,
+        "name": "codex-computer-use-swift.exe",
+        "parentPid": 18904,
+        "created": "2026-12-01T01:00:13.1431020Z"
+      }
+    ]
+  },
+  "finishedAt": "2026-12-01T05:09:06.128Z",
+  "success": true,
+  "parentRunner": {
+    "baselineProcesses": [
+      {
+        "pid": 17628,
+        "name": "codex.exe",
+        "parentPid": 26476,
+        "created": "2026-12-01T00:53:00.6812980Z"
+      },
+      {
+        "pid": 17960,
+        "name": "codex.exe",
+        "parentPid": 14464,
+        "created": "2026-12-01T00:59:40.0653760Z"
+      },
+      {
+        "pid": 28224,
+        "name": "codex-computer-use-swift.exe",
+        "parentPid": 18904,
+        "created": "2026-12-01T01:00:13.1431020Z"
+      }
+    ],
+    "childExit": {
+      "code": 0,
+      "signal": null,
+      "pid": 14744
+    },
+    "freshRemainingImmediatelyAfterChildExit": []
+  },
+  "parentFinishedAt": "2026-12-01T05:09:09.299Z"
+}

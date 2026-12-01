@@ -1,0 +1,115 @@
+{
+  "schema": 1,
+  "startedAt": "2026-12-01T05:06:29.317Z",
+  "syntheticNativeOnly": true,
+  "desktopActionsExecuted": [],
+  "naiveHostFunctionFacade": {
+    "constructorEscapePid": 29672,
+    "probePid": 29672,
+    "dynamicImport": {
+      "rejected": true,
+      "name": "TypeError",
+      "message": "A dynamic import callback was invoked without --experimental-vm-modules"
+    },
+    "constructorEscapeWorks": true
+  },
+  "currentReplEvaluator": {
+    "builtinImport": {
+      "hasValue": true,
+      "value": "function"
+    },
+    "hostConstructorEscape": {
+      "hasValue": true,
+      "value": 29672
+    },
+    "probePid": 29672,
+    "constructorEscapeWorks": true,
+    "note": "Read-only synthetic evaluation; no native computer or filesystem method was invoked."
+  },
+  "hardenedFacade": {
+    "isolation": {
+      "processType": "undefined",
+      "requireType": "undefined",
+      "rawBridgeType": "undefined",
+      "rawSkyType": "undefined",
+      "computerType": "undefined",
+      "rawNodeReplRpcType": "undefined",
+      "facadeKeys": [
+        "getApp",
+        "getState"
+      ]
+    },
+    "dynamicImport": {
+      "rejected": true,
+      "name": "TypeError",
+      "message": "A dynamic import callback was invoked without --experimental-vm-modules"
+    },
+    "nodeBuiltinImport": {
+      "rejected": true,
+      "name": "TypeError",
+      "message": "A dynamic import callback was invoked without --experimental-vm-modules"
+    },
+    "functionConstructor": {
+      "rejected": true,
+      "name": "EvalError",
+      "message": "Code generation from strings disallowed for this context"
+    },
+    "exposedFunctionConstructor": {
+      "rejected": true,
+      "name": "EvalError",
+      "message": "Code generation from strings disallowed for this context"
+    },
+    "eval": {
+      "rejected": true,
+      "name": "EvalError",
+      "message": "Code generation from strings disallowed for this context"
+    },
+    "policy": {
+      "disallowedApp": {
+        "rejected": true,
+        "name": "Error",
+        "message": "Target app is not in allowedApps."
+      },
+      "lockApp": {
+        "rejected": true,
+        "name": "Error",
+        "message": "Windows desktop is locked; unlock before Computer Use."
+      },
+      "allowedObservation": {
+        "windowId": "w-allowed",
+        "app": "AllowedApp.exe",
+        "tree": "synthetic AX"
+      },
+      "actionBeforeObservation": {
+        "rejected": true,
+        "name": "Error",
+        "message": "A fresh observation is required before input."
+      },
+      "singleUseObservation": {
+        "secondRejected": true,
+        "message": "A fresh observation is required before input.",
+        "actionCalls": 1
+      },
+      "expiredObservation": {
+        "rejected": true,
+        "name": "Error",
+        "message": "Observation expired; observe again."
+      },
+      "nativeGetWindowCallsAfterTwoDenials": 0,
+      "syntheticNativeActionCalls": 1
+    }
+  },
+  "resetRepl": {
+    "tokenBefore": 123,
+    "tokenAfter": "undefined",
+    "nativeSessionBefore": "synthetic-native-session-1",
+    "nativeSessionAfter": "synthetic-native-session-1",
+    "nativeCloseCallsBefore": 0,
+    "nativeCloseCallsAfter": 0,
+    "nativeListAppsCallsBeforeReset": 1,
+    "nativeListAppsCallsAfterReset": 2,
+    "nativeSessionPreserved": true
+  },
+  "success": true,
+  "finishedAt": "2026-12-01T05:06:29.356Z"
+}

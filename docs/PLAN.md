@@ -21,8 +21,11 @@
 | 文件 | 作用 | 何时修改 |
 |---|---|---|
 | [AGENTS.md](../AGENTS.md) | 协作规则与红线，DSH 会作为工作区说明加载 | 规则变化时 |
-| `docs/PLAN.md`（本文件） | 规格：架构、工具面、阶段、验收、风险、决策 | 决策变化时，并注明决策号 |
-| [TRACKER.md](TRACKER.md) | 阶段待办、负责人、证据、阻塞、决策日志、会话日志 | 每次会话 |
+| `docs/PLAN.md`（本文件） | 稳定架构规格：架构、工具/技能面、阶段概要、风险、决策、契约索引 | 决策变化时，并注明决策号 |
+| [TRACKER.md](TRACKER.md) | 活跃状态索引：当前状态、活跃待办链接、决策日志、待定问题、近期会话 | 每次会话 |
+| `docs/tickets/*.md` | 渐进式单任务 Ticket（D16）：单任务的根因、写域、实施规格、验收与交付证据 | 新阶段开工前按需创建，完工填证据 |
+| `docs/diagnostics/*.md` | 实机对照与架构诊断快照（如 [2026-12-01-codex-parity.md](diagnostics/2026-12-01-codex-parity.md)） | 只增不改 |
+| `docs/archive/*.md` | 已收官版本的历史追踪归档（如 [v1.0-tracker.md](archive/v1.0-tracker.md)） | 版本收官时只读归档 |
 | [research/01–04](research/) | 调研事实快照（带源码路径和行号），基于 §0.3 所列版本 | 只读；版本变化后需复核 |
 | `docs/contracts/*.md` | 三份接口契约（§9），P0 结束时创建并冻结 | 冻结后修改须记录决策 |
 | `docs/validation.md` | 每项验证的证据（命令、输出、截图路径） | 只追加 |
@@ -59,7 +62,7 @@
 
 ### 0.5 硬约束（任何阶段都不得违反）
 
-1. 不读写 `~/.codex` 和 Codex 安装目录，只读引用运行时；如需私有 `CODEX_HOME`，只能放在插件数据目录。
+1. 允许只读访问 `~/.codex` 与 Codex 安装目录（调研/对照原生插件与日志，D17），严禁写入或修改；插件运行时仍须使用插件数据目录内的独立私有 `CODEX_HOME`，不依赖也不污染 `~/.codex`。
 2. 不打包、不提交任何 OpenAI 专有资源（字体、雪碧图、插画、图标 SVG、解包代码）；`.research/` 和 `docs/research/assets/` 不进仓库、不进 tgz。
 3. 浏览器和电脑两套运行时必须分处独立进程（F5）；`BrowserAccessBroker` 的默认拒绝语义不得削弱。
 4. `confirm:true` 在任何权限模式下都要人工确认；`browser_auth`/OTP 类 elicitation 一律 fail-closed；授权只能由用户本人给出。
@@ -94,7 +97,7 @@ i18n 文案（`.research/locales/*.keys.*.json`、`computer-i18n-zh.csv` 等）�
 | F2 | 浏览器使用在对话流中是 `BrowserUseCard`（360px 宽、18/11 预览、handoff CTA、shimmer、clip-path 入场动画）；电脑使用是紧凑的「活动行」（16px 雪碧图标、`Clicking in {app}` 文案、折叠箭头） | 两套不同的 toolview 组件 | 02 §1–2 |
 | F3 | DSH 工具卡片可以通过 `tool.call.toolview` 按工具名**替换**，必须设置 `priority:-1`，但不能包装 | 每个工具名一个视图，key 必须与 wire tool name 完全相同 | 04 §3.2 |
 | F4 | DSH **没有工具执行期的流式进度通道**，只有 `preparing` 和最终 `result` 两个阶段 | Codex 的 `browser_preview` 帧流和运行中状态需要插件自建 Host→Client 旁路通道（RPC/long-poll） | 04 §2.1 |
-| F5 | `@oai/browser-desktop` 与 `@oai/sky` 都会独占进程级全局 `globalThis.nodeRepl` | 必须保留**两个独立 worker 进程**：浏览器每个会话一个 worker（最多 8 个），桌面全局只有一个 owner | 03 §0-4/6 |
+| F5 | 原生 `cua_repl` 实际通过 `nodeRepl.rpc("sky" \| "browser", ...)` 在单进程内分流两套服务（2026-12-01 复核，D19），并非原生不可共存；但本插件仍**主动保留两个独立 worker 进程**作为安全/故障与生命周期边界（桌面单 owner vs 浏览器每会话 ≤8、各自独立的 `CODEX_HOME` 与 `BrowserAccessBroker`），同时抽取共享的 `NodeReplHost` + `ReplEvaluator` 底座供两侧复用 | 保留双独立 worker 进程隔离，同时统一 `nodeRepl` 协议与 REPL 评估基础设施 | 03 §0-4/6；P9 调研 |
 | F6 | 浏览器链路硬依赖 `BrowserAccessBroker`（Ed25519 命名管道授权，默认拒绝） | 原样迁移，不重写 | 03 §0-5 |
 | F7 | DSH 已有官方 `computerUse` 独占单槽和 `dsh-cua`（授权卡、权限页），目前仅启用 darwin，Windows 支持在官方开发中 | **D5 已定：继续自有工具，不占单槽**（详见 [S5-provider.md](spikes/S5-provider.md)）；低成本吸收其 `intent.kind='approval'`、win32 权限语义与 `storageDomain` 授权存储模式 | 03 附录 A、S5 |
 | F8 | 插件 asset 路由只服务 svg/png/webp/jpg，woff2 会 404；页面没有 CSP，也没有 Shadow DOM | 字体只能用 base64/blob 加载；所有类名统一加 `cxu-` 前缀 | 04 §5 |
@@ -175,80 +178,62 @@ dsh-codex-computer-use-unified/
 
 ---
 
-## 4. 工具面（与 A/B 保持兼容）
+## 4. 技能与工具面（对齐原生 Codex CUA，兼顾旧工具兼容）
 
-| 工具 | 来源 | Client 视图 | 备注 |
+| 入口 | 来源 | Client 视图 | 备注 |
 |---|---|---|---|
-| `codex_computer_read`（status / list_windows / list_apps / get_window_state / stop） | B | ActivityRow（`getAppState` 文案） | |
-| `codex_computer_action`（click / type_text / press_key / scroll / set_value / drag / perform_secondary_action / launch_app / activate_window） | B | ActivityRow（按 action 映射 `codex.mcpTool.computerUse.*`） | `launch_app` 和 `activate_window` 在 Codex 中没有对应文案，需要自写 |
-| `codex_browser_setup` / `_status` / `_stop` | A | 紧凑活动行 | |
-| `codex_browser_js` | A | **BrowserUseCard** | 一次调用对应一张卡片，卡片内按动作刷新帧 |
+| 内置 Skill：`codex-computer-use` / `codex-browser-use`（P9-01，D19） | 新增（子插件 `ctx.plugin({inject:['skills']})` + `registerProvider`） | —（进入 `<available_skills>` 与 `skill()` 加载） | 100% 原创 Markdown + 附属文档 `resourceBase`（操作规程、API 速查、4 级确认矩阵、硬拒绝清单）；替代工具 `description` 长文。`toolActivation: 'skill'`（默认）下按 `dsh-tool-office` 模式通过 `when` 解锁对应工具集，缺 `skills`/`skill` 工具时自动降级常驻 |
+| `codex_computer_js`（P9-02，D19） | 新增（对称 `codex_browser_js`） | ActivityRow（流式读取 `title` 为主摘要） | 独立 computer worker 内的持久 JS REPL（受控 `cua` facade、前置 `title` 参数、JS 侧过滤、Window3 AX diff / `paste`） |
+| `codex_computer_status` / `codex_computer_stop`（P9-02，D19） | 新增（对称 `codex_browser_status`/`_stop`） | 紧凑 ActivityRow | 仅只读环境诊断与显式停止 worker（不诱导常规必走） |
+| `codex_computer_read` / `codex_computer_action`（旧工具，D19） | B（默认隐藏：`computer.legacyTools: false`） | ActivityRow（历史日志永久保留 toolview） | 显式开启 `computer.legacyTools: true` 时注册；并入 P8 修复（`text_mode: 'focus'` 默认、控件树保留、`query`、`set_value` 预检、错误根因、`paste`/`get_window`/`disable_diff`） |
+| `codex_browser_setup` / `_status` / `_stop` | A | 紧凑 ActivityRow | 保持兼容；精简描述并补齐结构化 `output.schema` |
+| `codex_browser_js` | A | **BrowserUseCard**（支持流式 `title`） | 一次调用对应一张卡片，卡片内按动作刷新帧；补齐前置 `title` 与结构化 `output.schema` |
 | （P5）IAB backend | C 的思路 | 同上 + 侧栏工具栏 | 作为 `cua.getTab` 的一个 backend 暴露，不新增工具名 |
 
-- 输出 `output.schema` 统一为 `{}`；`render` 返回给模型的文本和图片保持原样。卡片需要的**结构化元数据**（surface、action、app、status、handoff、cursor、frameRef）放在卡片可读、模型看不到的位置，可行性由 P0-S2 验证。
-- 统一 `confirm:true` 语义：任何权限模式下都必须人工确认，以修复 B 的缺陷。
-- 配置键改为命名空间形式：`computer.timeoutMs`、`browser.timeoutMs`、`*.approvalTimeoutMs`，并兼容读取旧键。
+- v1.0 输出 `output.schema` 为 `{}`；P9 统一补齐结构化对象 `output.schema` 以改善 DSH PTC（`run_code`）SDK 类型提示。卡片需要的**结构化元数据**（surface、action、app、title、status、handoff、cursor、frameRef）继续通过 `output.presentationMeta` → `block.meta.cxu` 传递（D9）；运行态 `title` 由 Client 通过 `block.args.text('title')` 流式读取。
+- 审批与安全管线（D12/D20）：`confirm:true` 在任何权限模式下都必须人工确认；应用授权、浏览器访问授权与站点授权解耦于 `danger-full-access + approval=never`（对齐原生 Codex 与官方 `dsh-cua`），仅已有会话/持久授权或显式配置 `autoApprove.{apps,browserAccess,sites}: true` 才免询问；新增敏感应用拦截表与同步 `ctx.tools.guard()` 硬拒绝层。
+- 配置键保持命名空间形式：`computer.timeoutMs`、`computer.legacyTools`、`browser.timeoutMs`、`*.approvalTimeoutMs`、`toolActivation`、`autoApprove.{apps,browserAccess,sites}`，并兼容读取旧键。
 
 ---
 
 ## 5. 分阶段计划
 
-### P0 · 技术验证 Spike（3–4 天，阻断后续阶段）
+### v1.0 已收官基线（P0–P4、P6、P7，详见 [archive/v1.0-tracker.md](archive/v1.0-tracker.md) 与 [validation.md](validation.md)）
 
-| ID | 验证项 | 通过标准 |
+| 阶段 | 目标与交付摘要 | 状态 |
 |---|---|---|
-| S1 | `tool.call.toolview` + `priority:-1` 能否替换 `codex_computer_action` 的卡片 | DSH GUI 中显示自定义 DOM，刷新后仍生效 |
-| S2 | 卡片 props.`block` 中能否读到不进入模型上下文的结构化结果 | 确定元数据的承载方式（结果对象字段或附件 meta）；不行就退回解析 render 文本 |
-| S3 | 工具执行期间 Host→Client 推送（`connection.rpc` / webServer long-poll），以 callId 关联 | 卡片在 result 返回前收到 ≥5 帧，延迟 <300ms |
-| S4 | computer worker 设置私有 `CODEX_HOME`（插件数据目录）并写入 `computer-use/config.json`，看 helper 能否使用自定义 locale/strings/accent，且不影响 `codex.exe` 定位与鉴权 | 原生顶栏显示中文「正在使用你的电脑 / 按 Esc 取消」；不读写 `~/.codex` |
-| S5 | 能否以 Windows provider 身份注册官方 `computerUse` 单槽，并复用 `dsh-cua` 的授权卡和权限页 | 能：评估改为 provider 模式；不能：继续使用自有工具（默认） |
-| S6 | composer chain 接管自有 PendingApproval，渲染自定义授权卡 | 只能由用户本人授权；超时和取消路径都正确 |
-| S7 | **静态规格推演（D14）**：剖析 `.research/codex-asar/webview/` 的 JS bundle 与 CSS，关闭 02 §7 未核实项 #1/#3，抽出 ActivityRow 与 BrowserUseCard 全状态的逐元素 DOM/CSS 几何规格与状态机 | 产出 `docs/spikes/S7-static-spec.md`；最终实机视觉观感由用户在 P2/P3/P6 验收（D8） |
+| P0 · 技术验证 Spike | S1–S7 验证 toolview、presentationMeta、LiveFeed long-poll、私有 `CODEX_HOME` overlay、官方 provider 评估（D5）、原生授权卡复用（D12/D13）与静态规格推演（D14）；冻结三份契约 v1 | ✅ 已完成 |
+| P1 · 骨架与运行时迁移 | `package.json` / `cordis.patch.yml`、双独立 worker 池、6 工具 + 2 命令、A/B/C 冲突检测与 `doctor` | ✅ 已完成 |
+| P2 · 设计系统与 ActivityRow | `tokens.css`（codex/host 双主题，D1）、自绘雪碧图、ActivityRow（`A-01..15`）与私有 overlay 配置 | ✅ 已完成 |
+| P3 · BrowserUseCard 与 LiveFeed | 动作截帧、`/cxu/livefeed/v1`、`BrowserUseCard` / `AgentCursor` / Handoff / Summary、右侧预览栏（`B-01..22`） | ✅ 已完成 |
+| P4 · 授权与设置 | 复用 DSH 原生 `conversation.approval.card`、`storageDomain` 持久授权与撤销、电脑/浏览器双 `settings.section` | ✅ 已完成 |
+| P6 · 视觉回归与生命周期 QA | pixelmatch + 自动文字 mask、3 档 DPI（Harness + Web 12/12）与 16 项实进程零残留清理回归 | ✅ 已完成 |
+| P7 · 文档、发布与启动热修 | `README`、`DETAIL`、自绘资源、`MIGRATION`、`.tgz` 打包安装验证及 `conflicts.mjs` 启动热修（339/339 单测） | ✅ 已完成 |
 
-### P1 · 骨架与运行时迁移（4–5 天）
-- 编写 `package.json`、`cordis.patch.yml` 和 `index.mjs`；实现双 worker 和 `shared/*`。
-- 按 03 §5.4 迁移原生层，A 的 27 个、B 的 36 个测试全部通过。
-- 合并 doctor：`/codex-computer-use status`、`/codex-browser-use status` 和 `bin/cli.mjs doctor`。
-- 检测 A、B、C 是否同时安装：同名工具冲突时 fail-closed，并给出迁移提示。
-- **验收**：`npm run check`、`npm test` 通过；在 DSH 中真实调用两个只读工具成功。
+### P9 · Agent Loop 与原生 Codex CUA 深度对齐（当前活跃阶段，D15/D18–D20，优先落地）
 
-### P2 · 设计系统与电脑使用活动行（5 天）
-- `tokens.css`：按 [S7-static-spec.md](spikes/S7-static-spec.md) §1 精确定义间距（4px 基数）、圆角（8/10/12/16）、DOM 强调色 `#0285ff`（原生 overlay 默认 `#339cff`、ChatGPT 主题 `#3a83f7`）、light/dark 双主题（`appearance: codex | host`，D1）和字号；用 `body[data-ds-dark-theme]` 切换。
-- 基础组件：ActivityRow 节奏扫光（600ms 延迟 + 1s `steps(48,end)` / 4s 周期）、BrowserUseCard 标题持续扫光（2s `steps(48,end) infinite`）、Reveal（`0.3s cubic-bezier(.19,1,.22,1)`）、IconCrossfade（0.15s easeOut）、自绘 computer 雪碧图（90×2 帧、1.5s/3s 带 hold 关键帧序列，非匀速）。
-- ActivityRow：active / completed / failed / cancelled 形态，`WithDetailAndApp` / `WithDetail` / `WithApp` 退化链，展开后显示参数、结果和截图（`tool.call.images`；按 S7 #1 绝不新增条件式 `ComputerUseCard`）。
-- 原生 overlay 配置：使用 S4/S4b 实测方案（插件私有 `CODEX_HOME` + 原子写 `computer-use/config.json`，新 worker 生效，缺失/损坏自然退回英文；`requestMeta` 注入规范化 `session_id`/`turn_id`）。
-- **验收**：对照 [S7-static-spec.md](spikes/S7-static-spec.md) §4.2 断言表（A-01..A-15，盒模型 ±1px、RGBA 通道容差 ±0.01）全绿 + 用户 Desktop 实机视觉验收（D8/D14）。
+> 调研与诊断依据：[2026-12-01-codex-parity.md](diagnostics/2026-12-01-codex-parity.md) §4、DSH `0.2.2-rc.5` 源码核实及原生 `@oai/cua/tinyskyAlt` 调研；单任务规格见 `docs/tickets/P9-*.md` 与 `docs/tickets/P8-*.md`（D16）。
 
-### P3 · 浏览器使用卡片与 LiveFeed（7 天）
-- 在 browser worker 中对 `browser-cua` 的动作方法加 hook：每个动作完成后截取标签页 JPEG 帧（常规限流 ≤2fps、突发合并上限 4fps、长边 ≤960px、≤256 KiB），并记录点击坐标，推送到 LiveFeed（经 `ctx.webServer` 鉴权 long-poll，D10）。
-- BrowserUseCard（以实际挂载路径 `311901` 规格为准，见 [S7-static-spec.md](spikes/S7-static-spec.md) §3）：360px 宽展开卡、头部图标/标题（2s infinite shimmer）/副标题、有效宽 334px 的 18/11 预览（首帧 0.3s / 后续 0.15s 淡入）、加载与无预览占位；代理光标浮层（2× 自绘源图 46×48、DOM 基准 23×24 CSS px、24×24 运动盒、scoot/Bezier 弹簧与双层 accent 光晕；按 S7 §3.7 不额外加点击涟漪 DOM）。
-- handoff 态：识别登录（`authentication`）、验证码（`captcha`）和 OTP（fail-closed）场景，显示「Needs your input / 需要你操作」与 20% 黑遮罩 CTA；完成后收缩为 summary 形态（10px 圆角、50% alpha 底、54×36 缩略图）。
-- 「打开 / 在侧栏打开」：注册 `sidebar.right.pane.tab`，点击卡片/header 聚焦侧栏实时帧，已在侧栏时预览显示 `Browser open in side panel` 占位态。
-- **验收**：一次 `codex_browser_js` 多步任务中卡片实时刷新；刷新页面后最终态完整；对照 [S7-static-spec.md](spikes/S7-static-spec.md) §4.3 断言表（B-01..B-22）全绿 + 用户 Desktop 实机视觉验收（D8/D14）。
+- **Wave 1（4 路不相交写域并行）**：
+  - **P9-S1（WP-2 Spike）**：实测 computer-only `NodeReplHost` 加载 `@oai/cua/tinyskyAlt` + `@oai/sky/service`（`CUA_REPL_ENABLED_SURFACES=computer`、私有 `CODEX_HOME`、`withSuspendedTimeout`、`end_turn` 暖连接与零残留、受控 facade 隔离），产出 `docs/spikes/P9-S1-cua-computer.md` 定案方案 A/B。
+  - **P9-01（WP-1/7）**：实现 `src/host/skills.mjs`（子插件 `ctx.plugin({ inject: ['skills'] })` + `registerProvider` + `createSkillActivationGate`）与 100% 原创内置 Skill 包 `skills/codex-computer-use/`、`skills/codex-browser-use/`（含附属 docs），接入 `package.json` `files` 与 `scripts/check.mjs`。
+  - **P9-03（WP-1/2/3/5，D20）**：实现 `src/shared/security-policy.mjs`（敏感应用拦截表 + 同步 `ctx.tools.guard()`）、解耦 `app-consent.mjs` / `elicitation.mjs` 与 `danger-full-access + never` 的免审、扩展 `config.mjs`（`computer.legacyTools`、`toolActivation`、`autoApprove.sites`）。
+  - **P8-03（WP-1/4，UI 优先合并）**：修复 ActivityRow 4 项渲染缺陷（可读应用名、`failed` 文案与样式、多图层主窗口 `frameRef`、运行态与 `title` 流式展示 `block.args.text('title')`），并提前注册 `codex_computer_js`/`_status`/`_stop` toolview 与 `codex_browser_js` `title` 展示。
+- **Wave 2（依赖 `P9-S1` 与 Wave 1 审阅通过）**：
+  - **P9-02（WP-1/2/3/4，并入 P8-01/02/04）**：抽取共享 `NodeReplHost` + `ReplEvaluator`，落地 `codex_computer_js` / `codex_computer_status` / `codex_computer_stop`（带前置 `title` 与结构化 `output.schema`）、接入 Skill `when` 动态解锁与 Slash Command 联动、瘦身全量工具 `description`；同步修复 `errors.mjs` 脱敏根因透传、`set_value` 预检及 `computer.legacyTools` 模式下的 `text_mode: 'focus'` / `query` / `paste` / `get_window` / `disable_diff`。
+  - **P9-04（WP-2）**：按 `P9-S1` 结论落地 `turn/end` 发送 `end_turn` RPC 暖连接保活（含空闲超时与强制回收），通过全量 P6-04 生命周期零残留回归。
+- **验收（P9-G）**：全量单测、视觉/DPI 回归与 `dsh --profile web` Skill→REPL 实机闭环全绿；以模型无关指标验收（画图同剧本单步工具文本字节显著收敛、零误报失败、主帧正确、零残留）；更新 README / MIGRATION / DETAIL 并打包交付用户 Desktop 终验（`U4`/`U5` 合并验收）。
 
-### P4 · 授权与设置（4 天）
-- 授权与确认 UI（**D13**）：所有应用授权、站点授权、浏览器访问授权与 `confirm:true` 确认卡**统一直接复用 DSH 原生公共工厂槽 `conversation.approval.card`**（经 `props.renderFactorySlot('conversation.approval.card', …)`，含主体图标、Risks 悬停提示、「始终允许」第 3 按钮与 Enter/Esc 快捷键），不再自绘 Codex 风格授权卡；视觉 1:1 聚焦于 ActivityRow 与 BrowserUseCard。
-- 授权持久化：「始终允许」借鉴 `dsh-cua` 的 profile-scoped `storageDomain` + `revoked/revision` 模式，支持撤销即时失效，会话级授权放在内存（D5）。
-- 交互入口（D12）：确认卡和授权卡经 `userQuestions.ask`（`intent.kind='approval'`，`id` 用 `cxu-` 前缀）发起，底层复用并合并 A/B 的 `approval.mjs` 与 `BrowserAccessBroker`，由轻薄的 `conversation.composer` chain 桥接到 `conversation.approval.card`；`ctx.approval.request` 只用于沙箱提权（它在 `approval=never` 下会自动拒绝）。
-- `settings.section`：电脑操控（win32 权限状态 `sessionLocked/captureAvailable/elevated`、已授权应用列表和撤销、overlay 强调色、`appearance` 切换、本机资源开关、Esc 中断说明）和浏览器（默认浏览器 backend、已授权站点、扩展诊断）。
-- **验收**：workspace-write 和 danger-full-access 两种模式的审批矩阵测试全部通过；原生 `conversation.approval.card` 渲染与交互（含 Risks 提示、「始终允许」与撤销）在 web/desktop 实测通过。
+### P8 · 旧离散工具与实机缺陷治理（D18：已拆解并入 P9 Wave 1/2 协同交付）
 
-### P5 · （v1.1，已决定延后）DSH 内置浏览器作为 IAB backend（7 天）
-- 参考 C 的 webview 驱动（lease、`capturePage`、`executeJavaScript`、`sendInputEvent`），实现兼容 `cua.getTab` 子集的 IAB adapter，在同一个 REPL 中通过 backend 选择。
-- 在 `sidebar.right` 叠加 Codex 风格工具栏（32px 高、地址栏、前进/后退、刷新）。
-- 限制：Web 构建中是跨域 iframe，只支持 tabs/focus；仅 Desktop 版完整可用。
+- `P8-03`（ActivityRow 渲染与 `title` 流式展示）前置至 Wave 1 独立交付。
+- `P8-01`（观测默认 `text_mode: 'focus'` 保留 worker 控件树 + `query` + 放宽 `type_text` 焦点门槛 + 清理废步诱导）、`P8-02`（脱敏根因透传 + `set_value` 预检 + 提示去重）、`P8-04`（`paste` 含剪贴板保护 / `get_window` / `disable_diff`）与 `P9-02` 同写域（`controller.mjs`/`tools.computer.mjs`/`errors.mjs`），合并至 Wave 2 由同批实现一次收口，避免两次重写冲突。
 
-### P6 · 视觉回归与 QA（贯穿各阶段，收尾 3 天）
-- `scripts/visual/harness.html`：在 DSH 主题变量环境中用 fixture props 挂载各组件；对照 `S7-static-spec.md` 做几何/配色/比例断言 + 自回归快照对比（D14）。
-- 开发期校验（子代理）：在 web profile 页面中刷新后截图（D7）；覆盖 zh/en、亮/暗。
-- 最终验收（用户）：在 desktop profile 中做视觉验收和 E2E，覆盖 3 档 DPI 和 Electron 专属路径（webview、原生 overlay）。
-- 生命周期回归：取消、超时、turn/end、会话切换、插件停用时，worker、管道和 overlay 都能清理干净。
+### P5 · （v1.1，D4 已延后）DSH 内置浏览器作为 IAB backend（7 天）
 
-### P7 · 文档与发布（2 天）
-- README、DETAIL（单图）、自绘 icon、third-party-notices（只引用本机 Codex 运行时，不打包）和 validation.md。
-- 打 tgz，用 `dsh plugin add` 安装，重启后验证；给出 A/B 用户的迁移指南。
+- 参考 C 的 webview 驱动（lease、`capturePage`、`executeJavaScript`、`sendInputEvent`），在同一个 REPL 中作为 `cua.getTab` 的 IAB backend 暴露，并在 `sidebar.right` 叠加 32px 工具栏；开工前按 D16 拆 Ticket。仅 Desktop 版完整可用。
 
-**工期**：单人约 5–6 周；按 §6 分工并行约 3–4 周，P5 不计入。
+**工期**：v1.0（P0–P4、P6、P7）已收官；P9（含 P8 合并项）按 Wave 1/2 并行约 5–7 天；P5（IAB，7 天）其后推进。
 
 ---
 
@@ -289,6 +274,9 @@ dsh-codex-computer-use-unified/
 | 与 A/B/C 同名工具冲突 | 启动时检测并 fail-closed；提供迁移文档；C 的 `builtin_browser` 不重名 |
 | 版权和商标 | 不打包任何 OpenAI 资源；美术自绘；文案改写。产品名可以含「Codex」（D6：插件复用 Codex 的 CUA 运行时），但须在 README/DETAIL 标明「社区插件，非 OpenAI 或 DeepSeek 官方」，且不使用 OpenAI/ChatGPT 的 logo |
 | DSH 版本升级导致 Slot 变化 | 依赖的 Slot 写入清单，并在启动时自检；`dsh.bundle` 锁定版本范围 |
+| AX 树体积膨胀与 WinUI3 重复节点（P8/P9） | 主路径 `codex_computer_js` 走 Window3 AX diff 与 JS 侧按需筛选；旧离散工具保留 worker 内部完整控件树以支持 `element_index` 与 `set_value` 预检，Host 默认 `text_mode: 'focus'` + `query` 过滤输出 |
+| 电脑侧 REPL 进程/沙箱越权与最小 profile 缺 `skills`（P9） | 保留双独立 worker 进程隔离（F5/D19）；REPL 仅暴露受控 `cua` facade（隐藏原始 `sky`/`computer`，不暴露 `BrowserAccessBroker`）；`skills` 通过子 `ctx.plugin({ inject: ['skills'] })` 注册，缺 `skills`/`skill` 工具时 `when` 自动降级为直接可用 |
+| Helper 跨轮保活导致孤儿进程或状态串扰（P9-04） | 先经 `P9-S1` Spike 实测 `end_turn` 清理与空闲超时回收，必须通过 P6-04 全量 16 项生命周期/退出零残留回归才允许合入 |
 
 ---
 
@@ -310,8 +298,15 @@ dsh-codex-computer-use-unified/
 | D12 | 人工交互入口 | `confirm:true`、应用授权、站点授权统一走 `userQuestions.ask`（`intent.kind='approval'`）+ 自有 composer chain（`priority:-1`，按 `cxu-` 前缀接管）；`ctx.approval.request` 仅用于沙箱提权 | P1、P4 |
 | D13 | 授权卡外观（用户拍板） | **所有授权卡与确认卡统一直接复用 DSH 原生提权卡片 `conversation.approval.card`**（`renderFactorySlot`，含主体图标、Risks 提示、「始终允许」与快捷键），不再自绘 Codex 风格授权卡；像素级 1:1 精力集中于对话流的 ActivityRow 与 BrowserUseCard | P0（S6c）、P4、S7 |
 | D14 | S7 金标准方式（用户拍板） | **P0-S7 改为基于 `.research/codex-asar/webview/` 的静态代码/CSS 推演**（产出 `S7-static-spec.md`），不提前手工在 Codex 采集截图集；自动化回归改为对照静态规格断言 + 自回归快照，最终观感由用户在 P2/P3/P6 实机视觉验收（D8） | P0（S7）、P2、P3、P6 |
+| D15 | 实机对照修复与 Agent Loop 对齐排期（2026-12-01） | 基于实机对照原生 Codex 日志诊断与 DSH Agent Loop 审查，新增两阶段排期：**P8（v1.0.1，零破坏兼容）** 优先修复上下文 5× 膨胀、错误根因吞没、ActivityRow 渲染缺陷（应用名/`failed`/主帧）与过死焦点门槛；**P9（v1.1）** 补齐 `ctx.skills` 渐进式 Skill、电脑侧持久 REPL（`codex_computer_js`）+ Toolsets/PTC 对齐、独立应用授权边界与 helper 暖连接评估（工具兼容与权限细则由 TRACKER `Q3–Q5` 待用户拍板） | P8、P9、§4、§9 |
+| D16 | 文档冷热分离与渐进式 Ticket 治理（用户同意，2026-12-01） | v1.0 已收官条目与旧日志归档至 `docs/archive/v1.0-tracker.md`；实测诊断沉淀至 `docs/diagnostics/`；新阶段待办开工前按单任务拆为 `docs/tickets/<ID>-*.md`（子代理在各自 ticket 填写交付证据，避免并发改 `TRACKER.md`），主 `TRACKER.md` 与 `PLAN.md` 保持轻量索引 | §0.2、§5、TRACKER、AGENTS.md |
+| D17 | `~/.codex` 访问边界修订（用户拍板，2026-12-01） | **允许只读访问 `~/.codex`**（用于调研、对照原生 Codex 插件与实测日志分析），仍严禁任何写入/修改；插件运行时仍使用插件数据目录的独立私有 `CODEX_HOME`，不依赖也不污染 `~/.codex`，且不打包任何 OpenAI 专有内容 | §0.5、AGENTS.md、P9 |
+| D18 | P9 优先排期与 P8 合并治理（用户授权 lead 掌舵，2026-12-01，解决 `Q5`） | 先将 Agent Loop 所需的 Skill、Toolset 与插件架构向原生 Codex CUA 对齐（P9 提至当前活跃阶段）；`P8-03`（ActivityRow 渲染与 `title` 流式展示）作为独立写域在 Wave 1 并行先行，`P8-01`/`P8-02`/`P8-04` 与 `P9-02` 共享 `controller.mjs`/`tools.computer.mjs` 写域，合并至 Wave 2 一次收口；`U4` 与 `U5` 合并终验 | §5、TRACKER |
+| D19 | Skill / Toolset 对齐与架构定案（2026-12-01，解决 `Q3`） | ① 原生 `cua_repl` 实为单进程多 service，本插件主动保留双独立 worker 进程隔离（修订 F5）并抽取共享 `NodeReplHost` + `ReplEvaluator`；② 通过子插件 `ctx.plugin({ inject: ['skills'] })` 注册原创内置 Skill `codex-computer-use` / `codex-browser-use`；③ 电脑主工具集升级为 `codex_computer_js`（前置 `title`、受控 `cua` facade）+ `codex_computer_status` + `codex_computer_stop`，旧 `codex_computer_read`/`_action` 经 `computer.legacyTools` 默认关闭（`false`）但永久保留历史 toolview 与冲突检测；④ 默认 `toolActivation: 'skill'`（复刻 `dsh-tool-office` `when` 动态解锁，缺 `skills`/`skill` 工具时自动降级为直接可用），全工具补齐结构化 `output.schema` | §1 F5、§4、P9-01/02 |
+| D20 | 审批边界与安全管线对齐（修订 D12，2026-12-01，解决 `Q4`） | 对齐原生 Codex 与 DSH 官方 `dsh-cua`：移除 `app-consent.mjs` 与 `elicitation.mjs` 中 `danger-full-access + approval=never` 的自动免审放行；应用、浏览器访问与站点授权严格依赖会话/持久授权或显式配置 `autoApprove.{apps,browserAccess,sites}: true`；新增敏感应用拦截表（密码管理器、UAC/安全中心、锁屏等）并通过 `ctx.tools.guard()` + worker 受控 facade 双层硬拒绝 | §4、P9-03 |
+| D21 | 电脑侧 REPL 方案定案与安全边界（基于 `P9-S1` 实证，2026-12-01） | 采纳**方案 A（原生 `@oai/cua/tinyskyAlt` + `@oai/sky/service` 于独立 computer worker 内）+ Host 受控 facade + 加固 VM/JSON 桥**（VM 内创建包装函数/Promise、JSON 字符串跨界、`codeGeneration: { strings: false, wasm: false }`、拒绝动态 `import()`，杜绝构造器逃逸）；按 `service_info`/`setup.methods` 动态协商 Window2 vs Window3 能力（实机当前为 Window2 fallback，不得硬假设 Window3 `paste`/`disable_diff`）；`@oai/sky/service` 无公开 `close()`，最终清理由 worker 正常退出触发（已实证零残留） | P9-02、P9-04、§4 |
 
-新决策先追加到 [TRACKER.md](TRACKER.md) 的决策日志（D15 起编号），影响规格时再同步修改本文件对应章节。
+新决策先追加到 [TRACKER.md](TRACKER.md) 的决策日志（D22 起编号），影响规格时再同步修改本文件对应章节。
 
 ---
 
@@ -321,6 +316,6 @@ dsh-codex-computer-use-unified/
 
 | 文件 | 内容 | 生产方 → 消费方 |
 |---|---|---|
-| `contracts/ipc.md` | Host↔worker 消息（call / result / error / approval / elicitation / turn-ended / shutdown / feed）、字段、超时与暂停计时、错误 `stage`/`code` 枚举 | WP-1 ↔ WP-2、WP-3 |
+| `contracts/ipc.md` | Host↔worker 消息（call / result / error / approval / elicitation / turn-ended / shutdown / feed）、字段、超时与暂停计时、错误 `stage`/`code` 枚举（P8 增补脱敏 `cause` 摘要；P9 扩展电脑侧 REPL / `end_turn` 保活契约） | WP-1 ↔ WP-2、WP-3 |
 | `contracts/livefeed.md` | 通道形式（S3 结论）、订阅键（sessionId + callId）、事件类型（action-start / action-end / frame / cursor / handoff / status）、帧格式与限流、断线重连与降级 | WP-2、WP-3 → WP-1 → WP-4 |
-| `contracts/card-meta.md` | 卡片从工具结果中读取的结构化字段（surface、action、app、status、handoff、frameRef、cursor）、承载位置（S2 结论）、版本号 | WP-1 → WP-4、WP-5 |
+| `contracts/card-meta.md` | 卡片从工具结果中读取的结构化字段（surface、action、app、status、handoff、frameRef、cursor）、承载位置（S2 结论）、版本号（P8 增补可读应用名/可选 `title` 与主窗口 `frameRef` 约定；P9 适配 `codex_computer_js` 语义标题） | WP-1 → WP-4、WP-5 |
