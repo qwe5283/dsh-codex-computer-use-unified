@@ -543,9 +543,11 @@ test('computer and browser REPL tools put title first, preserve metadata and val
   assert.equal(computerMeta.title, args.title);
   assert.equal(computerMeta.frameRef.name, 'computer-use-desk-js.png');
   const computerRender = computerTool.output.render(args, computer);
-  assert(computerRender.some(block => block.type === 'text' && block.text === 'computer done'));
+  assert.deepEqual(computerRender[0], { type: 'text', text: 'computer done' });
   assert(computerRender.some(block => block.type === 'image' && block.attachment.attachmentId === 'att-0'));
-  assert(!computerRender[0].text.includes('computer done'));
+  assert(computerRender.some(block => block.type === 'image' && block.attachment.attachmentId === 'att-1'));
+  const computerText = computerRender.filter(block => block.type === 'text').map(block => block.text).join('\n');
+  assert(!/capabilities|coordinate_note|screenshot_id=|has_result/.test(computerText));
 
   const browserTool = tools.get('codex_browser_js');
   assert.deepEqual(Object.keys(browserTool.parameters.properties).slice(0, 2), ['title', 'code']);
@@ -554,6 +556,144 @@ test('computer and browser REPL tools put title first, preserve metadata and val
   assertCanonicalOutput(browserTool, browser);
   assert.equal('title' in browserPool.calls.at(-1).args, false);
   assert.equal(browserTool.output.presentationMeta(browserArgs, browser).cxu.title, browserArgs.title);
+});
+
+test('codex_computer_js description and renderComputerJsResult match native node_repl parity (D24)', async t => {
+  const { tools } = await fixture(t, { computer: { legacyTools: true } });
+  const jsTool = tools.get('codex_computer_js');
+
+  // 1. Description removes AX bias and documents native node_repl contract.
+  assert(!jsTool.description.includes('优先用 AX'));
+  assert(!jsTool.description.includes('优先使用 AX'));
+  assert(jsTool.description.includes('nodeRepl.write'));
+  assert(jsTool.description.includes('@oai/sky'));
+  assert(jsTool.description.includes('codex-computer-use'));
+
+  const attPrimary = {
+    attachmentId: 'att-primary', mediaType: 'image/png', bytes: PNG.length, width: 1280, height: 720,
+    name: 'computer-use-shot-1.png',
+  };
+  const attPopup = {
+    attachmentId: 'att-popup', mediaType: 'image/png', bytes: PNG.length, width: 320, height: 240,
+    name: 'computer-use-shot-2.png',
+  };
+
+  // 2a. Pure screenshot with has_result + WindowState result (trailing assignment) -> image blocks only, 0 text blocks.
+  const pureShotValue = {
+    ok: true,
+    has_result: true,
+    result: { window: { id: 42, title: 'Untitled - Paint' }, controls: [{ index: 1, name: 'Canvas' }] },
+    outputs: [],
+    screenshots: [
+      { id: 'shot-popup', width: 320, height: 240, zIndex: 1, mediaType: 'image/png', bytes: PNG.length, attachment: attPopup },
+      { id: 'shot-1', width: 1280, height: 720, zIndex: 0, mediaType: 'image/png', bytes: PNG.length, attachment: attPrimary },
+    ],
+    window: { id: 42, app: 'mspaint.exe', displayName: 'Paint', title: 'Untitled - Paint' },
+    action: 'get_window_state',
+    capabilities: { protocol: 'window3', paste: true, disable_diff: true },
+    reset_performed: false,
+  };
+  const pureShotRendered = jsTool.output.render({ title: 'Inspect Paint', code: 's = await sky.get_window_state({ window })' }, pureShotValue);
+  assert.deepEqual(pureShotRendered, [
+    { type: 'image', attachment: attPopup },
+    { type: 'image', attachment: attPrimary },
+  ]);
+  assert.equal(pureShotRendered.filter(block => block.type === 'text').length, 0);
+  const serializedPure = JSON.stringify(pureShotRendered);
+  for (const noise of ['capabilities', 'reset_performed', 'coordinate_note', 'screenshot_id=', 'Canvas']) {
+    assert(!serializedPure.includes(noise), `unexpected noise "${noise}" in pure screenshot output`);
+  }
+
+  // presentationMeta still extracts app, title, and zIndex: 0 primary window frameRef from untouched value.
+  const pureMeta = jsTool.output.presentationMeta({ title: 'Inspect Paint', code: 's = await sky.get_window_state({ window })' }, pureShotValue).cxu;
+  assert.equal(pureMeta.app, 'Paint');
+  assert.equal(pureMeta.title, 'Inspect Paint');
+  assert.deepEqual(pureMeta.frameRef, attPrimary);
+
+  // 2b. Explicit outputs + multiple 1:1 screenshots -> 1 pure text block + N pure image blocks.
+  const outputsAndShots = jsTool.output.render({}, {
+    ok: true,
+    has_result: true,
+    result: { ignored: true },
+    outputs: ['line 1', '', null, 'line 2'],
+    screenshots: [
+      { id: 'shot-1', width: 1280, height: 720, attachment: attPrimary },
+      { id: 'shot-2', width: 320, height: 240, attachment: attPopup },
+    ],
+    capabilities: { protocol: 'window3', paste: true, disable_diff: true },
+    reset_performed: false,
+  });
+  assert.deepEqual(outputsAndShots, [
+    { type: 'text', text: 'line 1\nline 2' },
+    { type: 'image', attachment: attPrimary },
+    { type: 'image', attachment: attPopup },
+  ]);
+
+  // 2c. Explicit outputs only, no screenshots -> 1 pure text block.
+  const outputsOnly = jsTool.output.render({}, {
+    ok: true,
+    has_result: false,
+    outputs: ['only text'],
+    screenshots: [],
+    capabilities: { protocol: 'window3', paste: true, disable_diff: true },
+    reset_performed: false,
+  });
+  assert.deepEqual(outputsOnly, [{ type: 'text', text: 'only text' }]);
+
+  // 2d. No outputs and no screenshots (e.g. launch_app) -> '(no output)' fallback.
+  const emptyResult = jsTool.output.render({}, {
+    ok: true,
+    has_result: true,
+    result: { launched: true },
+    outputs: ['', '   '],
+    screenshots: [],
+    capabilities: { protocol: 'window3', paste: true, disable_diff: true },
+    reset_performed: false,
+  });
+  assert.deepEqual(emptyResult, [{ type: 'text', text: '(no output)' }]);
+
+  // 2e. Boundary conditions: reset_performed, outputs_truncated, screenshots_dropped, and scaled screenshot.
+  const attScaled = {
+    attachmentId: 'att-scaled', mediaType: 'image/png', bytes: PNG.length, width: 1280, height: 720,
+    name: 'computer-use-shot-scaled.png',
+  };
+  const boundaryRendered = jsTool.output.render({}, {
+    ok: true,
+    has_result: false,
+    outputs: ['partial'],
+    outputs_truncated: true,
+    reset_performed: true,
+    screenshots_dropped: 2,
+    screenshots: [
+      { id: 'shot-scaled', width: 1920, height: 1080, attachment: attScaled },
+      { id: 'shot-missing-attachment', width: 100, height: 100 },
+    ],
+    capabilities: { protocol: 'window3', paste: true, disable_diff: true },
+  });
+  assert.equal(boundaryRendered.length, 3);
+  assert.deepEqual(boundaryRendered[0], { type: 'text', text: 'partial' });
+  assert.equal(boundaryRendered[1].type, 'text');
+  assert.match(boundaryRendered[1].text, /REPL 已重置/);
+  assert.match(boundaryRendered[1].text, /输出已按上限截断/);
+  assert.match(boundaryRendered[1].text, /2/);
+  assert.match(boundaryRendered[1].text, /shot-scaled/);
+  assert.match(boundaryRendered[1].text, /1920x1080/);
+  assert.match(boundaryRendered[1].text, /1280x720/);
+  assert.deepEqual(boundaryRendered[2], { type: 'image', attachment: attScaled });
+
+  // 2f. Legacy codex_computer_action keeps renderComputerResult JSON envelope & screenshot_id text block unchanged.
+  const legacyAction = tools.get('codex_computer_action');
+  const legacyRendered = legacyAction.output.render({ action: 'launch_app' }, {
+    action: 'launch_app',
+    window: { app: 'notepad.exe' },
+    screenshots: [{ id: 'legacy-1', width: 1280, height: 720, attachment: attPrimary }],
+  });
+  assert.equal(legacyRendered.length, 3);
+  assert.equal(legacyRendered[0].type, 'text');
+  assert(legacyRendered[0].text.includes('coordinate_note'));
+  assert(legacyRendered[0].text.includes('displayed_width'));
+  assert.deepEqual(legacyRendered[1], { type: 'text', text: 'screenshot_id=legacy-1' });
+  assert.deepEqual(legacyRendered[2], { type: 'image', attachment: attPrimary });
 });
 
 test('all primary canonical return values satisfy their structured output schemas', async t => {
