@@ -6,10 +6,10 @@ import { tmpdir } from 'node:os';
 import { dirname, join, sep } from 'node:path';
 import {
   BUNDLED_SKILL_RANK, UNIFIED_SKILL_NAMES, createSkillActivationGate,
-  parseSkillMarkdown, registerUnifiedSkills,
+  describeSkill, parseSkillMarkdown, registerUnifiedSkills,
 } from '../src/host/skills.mjs';
 import {
-  NATIVE_SKILL_SPECS, buildHostAdapterPreamble, syncNativeSkillsMirror,
+  NATIVE_SKILL_SPECS, adaptSkillDescription, buildHostAdapterPreamble, syncNativeSkillsMirror,
 } from '../src/host/native-skills.mjs';
 
 const DEFAULT_VERSION = '26.1120.6357.1';
@@ -360,6 +360,58 @@ test('buildHostAdapterPreamble maps DSH tools and prints the absolute mirror plu
   assert.throws(() => buildHostAdapterPreamble('nope', {}), /未知的 Skill 侧/);
 });
 
+test('adaptSkillDescription and describeSkill align catalog descriptions with D25 boundaries', () => {
+  assert.equal(NATIVE_SKILL_SPECS.computer.descriptionSuffix, undefined);
+
+  assert.equal(
+    adaptSkillDescription('computer', 'Control Windows apps from ChatGPT'),
+    'Control Windows apps from DeepSeek Harness',
+  );
+  assert.equal(
+    adaptSkillDescription('computer', 'Control Windows desktop apps'),
+    'Control Windows desktop apps',
+  );
+  assert.equal(
+    adaptSkillDescription('computer', 'Control Windows apps from ChatGPTPlus'),
+    'Control Windows apps from ChatGPTPlus',
+  );
+  assert.equal(
+    adaptSkillDescription('computer', 'Control Windows apps xfrom ChatGPT'),
+    'Control Windows apps xfrom ChatGPT',
+  );
+  assert.equal(
+    adaptSkillDescription('browser', 'Control Chrome from ChatGPT'),
+    'Control Chrome from ChatGPT',
+  );
+  assert.equal(adaptSkillDescription('computer', null), '');
+  assert.equal(adaptSkillDescription('browser', undefined), '');
+  assert.throws(() => adaptSkillDescription('nope', 'Control Windows apps from ChatGPT'), /未知的 Skill 侧/);
+
+  assert.equal(
+    describeSkill('computer', 'Control Windows apps from ChatGPT'),
+    'Control Windows apps from DeepSeek Harness',
+  );
+  assert.equal(
+    describeSkill('computer', 'Control Windows desktop apps'),
+    'Control Windows desktop apps',
+  );
+  assert.equal(
+    describeSkill('browser', 'Control Chrome from ChatGPT'),
+    'Control Chrome from ChatGPT',
+  );
+  assert.throws(() => describeSkill('unknown', 'Control Windows apps'), /未知的 Skill 侧/);
+
+  const longComputer = `${'a'.repeat(485)}   from ChatGPT and more trailing text`;
+  const truncatedComputer = describeSkill('computer', longComputer);
+  assert.equal(truncatedComputer.length, 500);
+  assert.equal(truncatedComputer, `${'a'.repeat(485)}   from DeepSee`);
+
+  const trailingSpacesAtBoundary = `${'b'.repeat(495)}     ${'c'.repeat(20)}`;
+  const truncatedSpaces = describeSkill('browser', trailingSpacesAtBoundary);
+  assert.equal(truncatedSpaces.length, 495);
+  assert.equal(truncatedSpaces, 'b'.repeat(495));
+});
+
 test('registerUnifiedSkills registers the two Codex-native skills from the mirror', async t => {
   const fixture = await providerFixture(t);
   assert.equal(fixture.pluginOptions.name, 'dsh-cxu-skills');
@@ -389,7 +441,8 @@ test('registerUnifiedSkills registers the two Codex-native skills from the mirro
   assert.equal(browser.locator, join(mirrorRoot, 'chrome', 'skills', 'control-chrome', 'SKILL.md'));
 
   const nativeComputer = parseSkillMarkdown(COMPUTER_SKILL);
-  assert.equal(computer.description, `${nativeComputer.description}${NATIVE_SKILL_SPECS.computer.descriptionSuffix}`);
+  assert.equal(NATIVE_SKILL_SPECS.computer.descriptionSuffix, undefined);
+  assert.equal(computer.description, 'Control Windows apps from DeepSeek Harness');
   assert(computer.description.length <= 500);
   assert.equal(browser.description, parseSkillMarkdown(CHROME_SKILL).description);
 

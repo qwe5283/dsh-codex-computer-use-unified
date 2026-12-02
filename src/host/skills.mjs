@@ -1,7 +1,9 @@
 import { readFile } from 'node:fs/promises';
 import { isAbsolute, sep } from 'node:path';
 import { discoverCodexPackage } from '../shared/discovery.mjs';
-import { NATIVE_SKILL_SPECS, buildHostAdapterPreamble, syncNativeSkillsMirror } from './native-skills.mjs';
+import {
+  NATIVE_SKILL_SPECS, adaptSkillDescription, buildHostAdapterPreamble, syncNativeSkillsMirror,
+} from './native-skills.mjs';
 
 const SIDES = Object.freeze(['computer', 'browser']);
 const MAX_DESCRIPTION_LENGTH = 500;
@@ -76,12 +78,10 @@ function posixPath(value) {
   return String(value ?? '').split(sep).join('/');
 }
 
-function describeSkill(side, description) {
-  const suffix = NATIVE_SKILL_SPECS[side].descriptionSuffix ?? '';
-  const text = `${description}${suffix}`;
+export function describeSkill(side, description) {
+  const text = adaptSkillDescription(side, description);
   if (text.length <= MAX_DESCRIPTION_LENGTH) return text;
-  const room = Math.max(0, MAX_DESCRIPTION_LENGTH - suffix.length);
-  return `${description.slice(0, room).trimEnd()}${suffix}`;
+  return text.slice(0, MAX_DESCRIPTION_LENGTH).trimEnd();
 }
 
 /**

@@ -32,7 +32,6 @@ export const NATIVE_SKILL_SPECS = Object.freeze({
       'docs/api.md',
       'docs/confirmations.md',
     ]),
-    descriptionSuffix: '（Windows 桌面应用观察与操控；通过 codex_computer_js 复用本机 Codex Computer Use 原生规程）',
   }),
   browser: Object.freeze({
     registeredName: 'codex-browser-use',
@@ -309,6 +308,16 @@ function browserPreamble(pluginRoot) {
 export function buildHostAdapterPreamble(side, entry) {
   if (side === 'computer') return COMPUTER_PREAMBLE;
   if (side === 'browser') return browserPreamble(toPosix(entry?.pluginRoot));
+  fail(`未知的 Skill 侧：${String(side)}。`);
+}
+
+const COMPUTER_BRAND_PATTERN = /\bfrom ChatGPT\b/gu;
+
+/** Adapt a native skill catalog description for DSH without appending extra suffixes (D25). */
+export function adaptSkillDescription(side, description) {
+  const text = String(description ?? '');
+  if (side === 'computer') return text.replace(COMPUTER_BRAND_PATTERN, 'from DeepSeek Harness');
+  if (side === 'browser') return text;
   fail(`未知的 Skill 侧：${String(side)}。`);
 }
 

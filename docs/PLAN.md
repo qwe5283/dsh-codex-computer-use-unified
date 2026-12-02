@@ -322,8 +322,9 @@ dsh-codex-computer-use-unified/
 | D22 | 完全权限免审恢复与默认蓝色保留（用户实机验收拍板，修订 D20，2026-12-01） | ① 在 `danger-full-access + approval=never` 下恢复应用授权、浏览器访问与站点授权自动放行（回归 `b5c054c` 体验）；仍保留敏感应用硬拦截表（先于放行）、OTP/表单 fail-closed 与 `confirm:true` 永远询问；② `computer.overlay.accentColor` 未显式配置时**始终默认保留 Codex 经典蓝 `#339cff`**，DOM `--cxu-accent` 在 `appearance: host` 下亦保留 `#0285ff`，不再跟随 DSH 灰色的 `--dsw-alias-border-selected`（`#adb2b8`） | P9-03、P2-06、§4、§8 |
 | D23 | 复用本机 Codex 原生 Skill 与双侧兼容层（用户拍板，修订 D19/D21，2026-12-01） | ① 仅复用后两者：本机 Codex Desktop 原生 `plugins/computer-use`（桌面）与 `plugins/chrome`（外部浏览器），继续排除 `plugins/browser`（IAB）；② **无降级回退**：移除仓库内原创 `skills/` 副本与 `package.json` `"skills"` 打包项，由宿主进程在沙箱外只读镜像至 `<pluginDataDir>/native-skills/<codexVersion>/`（不修改原生文件，不入 git/`.tgz`），并在 `provider.get()` 正文顶部动态注入极薄 DSH 宿主适配头；③ **注册名采用方案一**：保持 DSH 注册名为 `codex-computer-use` / `codex-browser-use`（兼顾 Slash 命令与防撞名；电脑侧描述附简明中文触发提示）；④ **电脑侧接口采用方案一**：`codex_computer_js` 彻底统一为受控 `import("@oai/sky")` → `sky.*`（对齐 `computer-use/docs/api.md` Window2/3 契约，不再保留 `globalThis.cua` 双接口）；⑤ 采用词法重写 `import(...)` → 白名单 `__cxuImport(...)`（零 Node 实验 flag + VM 硬拦截纵深防御）同时支持 `@oai/sky` 与 `.../scripts/browser-client.mjs` | §0.5、§4、§5 P10、§7、P10-01..04 |
 | D24 | `codex_computer_js` 工具描述与输出渲染对齐原生 `node_repl`（同配置对照实测后用户拍板，2026-12-02） | ① 移除 `codex_computer_js.description` 中「优先用 AX 控件编号」的策略偏向，改为对齐原生 `mcp__node_repl__js` 的 REPL 契约说明（`nodeRepl.write`、默认截屏、`globalThis`、操作策略交原生 Skill）；② `renderComputerJsResult` 对齐原生 `node_repl` 返回格式，仅向模型输出显式 `outputs` 文本与纯图片块（去除外层 JSON 信封、`coordinate_note`、`screenshot_id=` 行与末尾表达式回显；仅在重置/截断/丢帧/实际缩放时附加极简提示，全空兜底 `(no output)`），同时保留结构化 `value` 供 `output.schema` 与 `presentationMeta` 使用 | §4、P10-05、tools.computer.mjs |
+| D25 | 电脑侧 Skill 目录描述改为定向替换 `from ChatGPT`（用户拍板，修订 D23，2026-12-02） | 移除 `NATIVE_SKILL_SPECS.computer.descriptionSuffix` 中文后缀与提前暴露的工具名，改为仅定向正则替换 `/\bfrom ChatGPT\b/gu` → `from DeepSeek Harness`（未命中时无损透传原生描述），与原版极简目录风格和浏览器侧保持一致，同时消除宿主身份冲突 | §4、native-skills.mjs、skills.mjs |
 
-新决策先追加到 [TRACKER.md](TRACKER.md) 的决策日志（D25 起编号），影响规格时再同步修改本文件对应章节。
+新决策先追加到 [TRACKER.md](TRACKER.md) 的决策日志（D26 起编号），影响规格时再同步修改本文件对应章节。
 
 ---
 
