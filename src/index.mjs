@@ -16,7 +16,6 @@ import { createLifecycle } from './host/lifecycle.mjs';
 import { createLiveFeedHub, registerLiveFeedRoutes } from './host/livefeed.mjs';
 import { registerComputerTools } from './host/tools.computer.mjs';
 import { registerBrowserTools } from './host/tools.browser.mjs';
-import { registerCommands } from './host/commands.mjs';
 import { UNIFIED_SKILL_NAMES, createSkillActivationGate, registerUnifiedSkills } from './host/skills.mjs';
 import { registerSettingsRoutes } from './host/settings-api.mjs';
 import { createUiState, registerUiAssetRoutes } from './host/ui-assets.mjs';
@@ -89,16 +88,24 @@ export function createUnifiedPlugin(ctx, rawConfig = {}, injected = {}) {
   const liveFeed = overrides.liveFeed ?? createLiveFeedHub({ logger });
   const gateContext = {
     on: ctx.on.bind(ctx),
-    get: key => ctx.get?.(key),
+    get: (key, ...rest) => ctx.get?.(key, ...rest),
     tools: ctx.tools,
-    get agents() { return ctx.get?.('agents'); },
+    get agents() {
+      try {
+        const found = ctx.get?.('agents', false);
+        if (found) return found;
+      } catch {}
+      try { return ctx.get?.('agents'); } catch { return undefined; }
+    },
   };
+  let skillRegistration;
+  const hasSkillsService = () => Boolean(skillRegistration?.isSkillsMounted?.());
   const skillGates = {
     computer: createSkillActivationGate(gateContext, {
-      skillName: UNIFIED_SKILL_NAMES.computer, toolNames: COMPUTER_TOOL_NAMES, mode: config.toolActivation,
+      skillName: UNIFIED_SKILL_NAMES.computer, toolNames: COMPUTER_TOOL_NAMES, mode: config.toolActivation, hasSkillsService,
     }),
     browser: createSkillActivationGate(gateContext, {
-      skillName: UNIFIED_SKILL_NAMES.browser, toolNames: BROWSER_TOOL_NAMES, mode: config.toolActivation,
+      skillName: UNIFIED_SKILL_NAMES.browser, toolNames: BROWSER_TOOL_NAMES, mode: config.toolActivation, hasSkillsService,
     }),
   };
   const lifecycle = createLifecycle(ctx, { computerPool, browserPool, approveApp, approveBrowserAccess, permissionStore, liveFeed, logger });
@@ -109,7 +116,7 @@ export function createUnifiedPlugin(ctx, rawConfig = {}, injected = {}) {
     probeWin32Permissions: overrides.probeWin32Permissions ?? probeWin32Permissions,
   };
 
-  const skillRegistration = registerUnifiedSkills(ctx, runtime, { pluginDataDir, logger });
+  skillRegistration = registerUnifiedSkills(ctx, runtime, { pluginDataDir, logger });
   const guardDisposer = ctx.tools.guard?.(createToolGuard(config));
   lifecycle.disposal.signal.addEventListener('abort', () => {
     disposeResource(guardDisposer);
@@ -124,7 +131,6 @@ export function createUnifiedPlugin(ctx, rawConfig = {}, injected = {}) {
   for (const note of conflicts.coexistenceNotes) logger.info(note);
   if (!conflicts.computer.blocked) registered.push(...registerComputerTools(ctx, runtime, skillGates.computer));
   if (!conflicts.browser.blocked) registered.push(...registerBrowserTools(ctx, runtime, skillGates.browser));
-  registerCommands(ctx, runtime);
   ctx.inject?.(['webServer', 'connection'], child => {
     registerUiAssetRoutes(child, runtime);
     registerLiveFeedRoutes(child, runtime);

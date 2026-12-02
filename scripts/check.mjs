@@ -46,6 +46,11 @@ let skillsDirectoryExists = false;
 try { skillsDirectoryExists = (await stat(path('skills'))).isDirectory(); } catch {}
 assert(!skillsDirectoryExists, '仓库根下不得存在 skills/ 目录（D23：原生 Skill 由宿主运行时只读镜像）。');
 
+// D26: slash commands were removed in favor of pure Skill entrypoints.
+let commandsModuleExists = false;
+try { commandsModuleExists = (await stat(path('src/host/commands.mjs'))).isFile(); } catch {}
+assert(!commandsModuleExists, 'src/host/commands.mjs 不得残留（D26：已移除同名斜杠指令，改为纯 Skill 入口）。');
+
 const nativeSkills = await import(new URL('../src/host/native-skills.mjs', import.meta.url).href);
 const skillsModule = await import(new URL('../src/host/skills.mjs', import.meta.url).href);
 for (const name of ['NATIVE_SKILL_SPECS', 'syncNativeSkillsMirror', 'buildHostAdapterPreamble']) {

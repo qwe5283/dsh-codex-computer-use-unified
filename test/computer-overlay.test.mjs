@@ -109,8 +109,8 @@ test('私有 TOML 拦截默认目录、目录链接和配置硬链接', async t 
 test('默认中文与英文配置遵循原生分段文案及强调色契约', () => {
   const defaults = buildOverlayConfig();
   assert.deepEqual(defaults, { accentColor: '#339cff', direction: 'ltr', locale: 'zh-CN',
-    strings: { usingComputer: '正在使用你的电脑', escToCancel: '按 Esc 取消' } });
-  assert.equal(`${defaults.strings.usingComputer}. ${defaults.strings.escToCancel}`, '正在使用你的电脑. 按 Esc 取消');
+    strings: { usingComputer: 'DeepSeek Harness 正在使用你的电脑', escToCancel: '按 Esc 取消' } });
+  assert.equal(`${defaults.strings.usingComputer}. ${defaults.strings.escToCancel}`, 'DeepSeek Harness 正在使用你的电脑. 按 Esc 取消');
   assert.deepEqual(buildOverlayConfig({ locale: 'en-US', accentColor: '#7c3aed', direction: 'rtl' }), {
     accentColor: '#7c3aed', direction: 'rtl', locale: 'en-US',
     strings: { usingComputer: 'Codex is using your computer', escToCancel: 'Esc to cancel' },

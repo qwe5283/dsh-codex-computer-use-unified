@@ -1,6 +1,15 @@
 import { ERROR_CODES, UnifiedError } from '../shared/errors.mjs';
+import { sanitizeDiagnosticText } from '../shared/logging.mjs';
 
 const eventTurn = event => `turn-${event?.data?.turn ?? 0}`;
+
+function briefDiagnostic(value, maxChars = 160) {
+  const raw = typeof value === 'string' ? value : value?.message ?? String(value ?? '未知错误');
+  const firstLine = raw.split(/\r?\n/, 1)[0];
+  const clean = sanitizeDiagnosticText(firstLine).trim();
+  if (!clean) return '未知错误';
+  return clean.length > maxChars ? `${clean.slice(0, maxChars)}…` : clean;
+}
 
 export function describeSessionWorkerError(error, signal, sessionSignal) {
   // IPC reports every abort as CALL_ABORTED, including session teardown.
@@ -91,7 +100,18 @@ export function createLifecycle(ctx, {
     track(Promise.allSettled([
       browserPool.endTurn(sessionId, turnId),
       computerPool.endTurn(sessionId, turnId),
-    ]));
+    ]).then(results => {
+      const surfaces = ['browser', 'computer'];
+      results.forEach((result, index) => {
+        const surface = surfaces[index];
+        if (result.status === 'rejected') {
+          logger?.warn?.(`轮结束清理失败（${surface}，${turnId}）：${briefDiagnostic(result.reason)}`);
+        } else if (Array.isArray(result.value?.errors) && result.value.errors.length > 0) {
+          const count = result.value.errors.length;
+          logger?.warn?.(`轮结束钩子返回 ${count} 条错误（${surface}，${turnId}）：${briefDiagnostic(result.value.errors[0])}`);
+        }
+      });
+    }));
   });
 
   ctx.on('agent/status', ({ agent, status }) => {
@@ -100,7 +120,7 @@ export function createLifecycle(ctx, {
     if (status === 'idle' && sessionId && turnId) track(computerPool.release(sessionId, turnId));
   });
 
-  const disposeSession = sessionId => {
+  const disposeSession = (sessionId, reason = 'session/disposed') => {
     if (!sessionId) return;
     const controller = sessionControllers.get(sessionId);
     sessionControllers.delete(sessionId);
@@ -115,13 +135,25 @@ export function createLifecycle(ctx, {
     track(Promise.allSettled([
       computerPool.stopSession(sessionId, 'DSH 会话已释放，Computer Use 已停止。'),
       browserPool.stopSession(sessionId, 'DSH 会话已释放，Browser Use 已停止。'),
-    ]).then(() => {
+    ]).then(([computerResult, browserResult]) => {
+      const stopped = [];
+      if (computerResult.status === 'fulfilled' && computerResult.value) stopped.push('computer');
+      if (browserResult.status === 'fulfilled' && browserResult.value) stopped.push('browser');
+      if (stopped.length > 0) {
+        logger?.info?.(`会话生命周期释放（${reason}），已停止活跃 worker：${stopped.join(', ')}`);
+      }
+      if (computerResult.status === 'rejected') {
+        logger?.warn?.(`会话生命周期释放停止 worker 失败（${reason}，computer）：${briefDiagnostic(computerResult.reason)}`);
+      }
+      if (browserResult.status === 'rejected') {
+        logger?.warn?.(`会话生命周期释放停止 worker 失败（${reason}，browser）：${briefDiagnostic(browserResult.reason)}`);
+      }
       computerPool.forgetSession?.(sessionId);
       browserPool.forgetSession?.(sessionId);
     }));
   };
-  ctx.on('agent/disposed', ({ agent }) => disposeSession(agent?.session?.id));
-  ctx.on('session/disposed', session => disposeSession(session?.id));
+  ctx.on('agent/disposed', ({ agent }) => disposeSession(agent?.session?.id, 'agent/disposed'));
+  ctx.on('session/disposed', session => disposeSession(session?.id, 'session/disposed'));
 
   ctx.effect(() => async () => {
     if (disposed) return;

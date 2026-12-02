@@ -130,6 +130,26 @@ function browserLabel(info) {
   return name;
 }
 
+const AX_STATE_HEADER_ESCAPED_RE = /^Browser tab:\s*([^,\r\n]+),\s*Title:\s*"((?:\\.|[^"\\])*)",\s*URL:\s*"((?:\\.|[^"\\])*)"\.?\s*$/;
+const AX_STATE_HEADER_LOOSE_RE = /^Browser tab:\s*([^,\r\n]+),\s*Title:\s*"(.*)",\s*URL:\s*"([^"]+)"\.?\s*$/;
+const unescapeHeaderQuoted = value => value.replace(/\\(["\\])/g, '$1');
+
+function parseAxStateHeader(summary) {
+  const text = typeof summary === 'string' ? summary : typeof summary?.state === 'string' ? summary.state : undefined;
+  if (!text) return;
+  const firstLine = text.slice(0, 4096).split(/\r?\n/, 1)[0];
+  const match = AX_STATE_HEADER_ESCAPED_RE.exec(firstLine) ?? AX_STATE_HEADER_LOOSE_RE.exec(firstLine);
+  if (!match) return;
+  const tabId = id(match[1].trim());
+  const rawTitle = unescapeHeaderQuoted(match[2]);
+  const rawUrl = unescapeHeaderQuoted(match[3]);
+  return {
+    ...(tabId ? { tabId } : {}),
+    ...(rawTitle ? { title: rawTitle } : {}),
+    ...(rawUrl ? { url: rawUrl } : {}),
+  };
+}
+
 function screenshotInput(response) {
   const result = response?.result ?? response;
   return result?.screenshot ?? (typeof result === 'string' && !result.startsWith('data:')
@@ -138,12 +158,17 @@ function screenshotInput(response) {
 
 export class LiveCaptureSession {
   constructor({
-    feed, signal, rawBrowserRpc, browserNames = new Map(), now = () => performance.now(), timers = globalThis,
+    feed, signal, rawBrowserRpc, browserNames = new Map(),
+    sessionMemory = { browserName: undefined, tabMeta: new Map() },
+    now = () => performance.now(), timers = globalThis,
     minFrameIntervalMs = 500, maxFrameWidth = 1280, maxLiveFrameBytes = 256 * 1024,
     resizeFrame, captureTimeoutMs = 1500,
   } = {}) {
-    Object.assign(this, { signal, rawBrowserRpc, browserNames, now, timers, minFrameIntervalMs,
-      maxFrameWidth, maxLiveFrameBytes, resizeFrame, captureTimeoutMs });
+    const normalizedMemory = sessionMemory && typeof sessionMemory === 'object'
+      ? (sessionMemory.tabMeta instanceof Map ? sessionMemory : Object.assign(sessionMemory, { tabMeta: new Map() }))
+      : { browserName: undefined, tabMeta: new Map() };
+    Object.assign(this, { signal, rawBrowserRpc, browserNames, sessionMemory: normalizedMemory,
+      now, timers, minFrameIntervalMs, maxFrameWidth, maxLiveFrameBytes, resizeFrame, captureTimeoutMs });
     this.emitter = new FeedEmitter(feed, { timers });
     this.lastCaptureAt = this.lastFrameAt = -Infinity;
     this.droppedOversize = this.actionCount = this.frameCount = 0;
@@ -175,17 +200,37 @@ export class LiveCaptureSession {
     const name = browser ? this.rememberBrowser(browser, browser_id) : this.browserNames.get(browser_id);
     if (tab_id) {
       const key = tabKey(browser_id, tab_id);
+      const tabMeta = this.sessionMemory.tabMeta;
+      const remembered = tabMeta.get(key);
       if (this.target?.key !== key) {
         this.emitter.discardPreview();
         this.latestPreview = this.latestCursor = this.liveFrame = this.pendingPoint = undefined;
-        this.pageTitle = this.pageUrl = undefined;
+        this.pageTitle = remembered?.title;
+        this.pageUrl = remembered?.url;
         this.browserName = name;
         this.target = { key, browser_id, tab_id };
+      } else {
+        if (this.pageTitle === undefined && title === undefined && remembered?.title !== undefined) this.pageTitle = remembered.title;
+        if (this.pageUrl === undefined && url === undefined && remembered?.url !== undefined) this.pageUrl = remembered.url;
       }
       if (typeof title === 'string') this.pageTitle = label(title);
       if (typeof url === 'string') this.pageUrl = cleanUrl(url);
+      if (typeof title === 'string' || typeof url === 'string') {
+        if (this.pageTitle || this.pageUrl) {
+          if (!tabMeta.has(key) && tabMeta.size >= 64) tabMeta.delete(tabMeta.keys().next().value);
+          tabMeta.set(key, {
+            ...(this.pageTitle ? { title: this.pageTitle } : {}),
+            ...(this.pageUrl ? { url: this.pageUrl } : {}),
+          });
+        } else {
+          tabMeta.delete(key);
+        }
+      }
     }
-    if (name) this.browserName = name;
+    if (name) {
+      this.browserName = name;
+      this.sessionMemory.browserName = name;
+    }
   }
 
   emitCursor(point) {
@@ -302,7 +347,8 @@ export class LiveCaptureSession {
     const actionId = boundary ? `action-${++this.actionCount}` : undefined;
     if (actionId) {
       this.lastAction = action;
-      const app = this.browserNames.get(browserId) ?? this.browserName;
+      const app = this.browserNames.get(browserId) ?? this.browserName ?? this.sessionMemory.browserName
+        ?? (this.browserNames.size === 1 ? this.browserNames.values().next().value : undefined);
       this.emitter.emit({ type: 'action-start', actionId, action, ...(app ? { app } : {}) });
     }
     const target = tabId && boundary ? this.target : undefined;
@@ -315,16 +361,29 @@ export class LiveCaptureSession {
           const list = summary?.browsers ?? summary;
           if (Array.isArray(list)) {
             for (const info of list) this.rememberBrowser(info);
-            if (!this.target && list.length === 1) this.browserName = browserLabel(list[0]);
+            if (!this.target && list.length === 1) {
+              const onlyName = browserLabel(list[0]);
+              if (onlyName) {
+                this.browserName = onlyName;
+                this.sessionMemory.browserName = onlyName;
+              }
+            }
           }
         } else if (type === 'browser_get') {
           const name = this.rememberBrowser(summary?.browser ?? summary, browserId ?? id(params.id));
-          if (!this.target && name) this.browserName = name;
+          if (name) {
+            this.sessionMemory.browserName = name;
+            if (!this.target) this.browserName = name;
+          }
         } else if (type.startsWith('tab_') && (!target || target === this.target)) {
           const tab = summary?.tab ?? summary;
-          this.selectTab({ browserId: browserId ?? id(tab?.browser_id ?? tab?.browserId), tabId: tabId ?? id(tab?.id ?? tab?.tab_id),
-            title: tab?.title ?? (NAVIGATION.has(type) ? '' : undefined),
-            url: tab?.url ?? (type === 'tab_goto' ? params.url : NAVIGATION.has(type) ? '' : undefined) });
+          const header = type === 'tab_ax_get_state' ? parseAxStateHeader(summary) : undefined;
+          this.selectTab({
+            browserId: browserId ?? id(tab?.browser_id ?? tab?.browserId),
+            tabId: tabId ?? id(tab?.id ?? tab?.tab_id) ?? header?.tabId,
+            title: tab?.title ?? header?.title ?? (NAVIGATION.has(type) ? '' : undefined),
+            url: tab?.url ?? header?.url ?? (type === 'tab_goto' ? params.url : NAVIGATION.has(type) ? '' : undefined),
+          });
         }
         if (target && target !== this.target) return;
         if (point) {
@@ -341,7 +400,9 @@ export class LiveCaptureSession {
   }
 
   preview() {
-    const { browserName, pageTitle, pageUrl, lastAction, latestCursor: cursor, latestPreview: frame } = this;
+    const browserName = this.browserName ?? this.sessionMemory.browserName
+      ?? (this.browserNames.size === 1 ? this.browserNames.values().next().value : undefined);
+    const { pageTitle, pageUrl, lastAction, latestCursor: cursor, latestPreview: frame } = this;
     if (!browserName && !pageTitle && !pageUrl && !lastAction && !cursor && !frame) return;
     return { ...(browserName ? { browserName } : {}), ...(pageTitle ? { pageTitle } : {}),
       ...(pageUrl ? { pageUrl } : {}), ...(lastAction ? { lastAction } : {}),

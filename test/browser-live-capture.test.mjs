@@ -290,3 +290,86 @@ test('ties a cursor to the original thumbnail coordinate system and to the resiz
   assert.deepEqual(sent.at(-1), { type: 'cursor', frameId: 'frame-1', x: 300, y: 200, width: 800, height: 400 });
   assert.deepEqual(capture.latestCursor, { x: 600, y: 400, width: 1600, height: 800 });
 });
+
+test('P10-08 parses tab_ax_get_state header with Chinese, escaped quotes, and sanitized URLs', async t => {
+  const { capture } = session(t);
+  await rpc(capture, command('tab_ax_get_state'), {
+    state: 'Browser tab: t, Title: "元宝 - \\"腾讯AI助手\\"\u0007", URL: "https://user:pass@yuanbao.tencent.com/chat/1?token=secret#frag".\n[1] button "发送"',
+    ...shot(),
+  });
+  assert.equal(capture.preview().pageTitle, '元宝 - "腾讯AI助手"');
+  assert.equal(capture.preview().pageUrl, 'https://yuanbao.tencent.com/chat/1');
+  assert.equal(capture.preview().lastAction, 'tab_ax_get_state');
+  assert.equal(capture.preview().frame.width, 640);
+
+  // Also supports raw string summary and rejects non-http(s) URLs.
+  await rpc(
+    capture,
+    command('tab_ax_get_state', { tab_id: 't2' }),
+    'Browser tab: t2, Title: "本地页面", URL: "file:///C:/secret.html".\n[1] text',
+  );
+  assert.equal(capture.preview().pageTitle, '本地页面');
+  assert.equal(capture.preview().pageUrl, undefined);
+});
+
+test('P10-08 persists browserName and tab metadata across LiveCaptureSession instances and clears on navigation', async t => {
+  const browserNames = new Map();
+  const sessionMemory = { browserName: undefined, tabMeta: new Map() };
+
+  const call1 = session(t, { browserNames, sessionMemory });
+  await rpc(call1.capture, command('get_browser', { browser_id: '1' }), { id: '1', family: 'edge' });
+  await rpc(
+    call1.capture,
+    command('tab_ax_get_state', { browser_id: '1', tab_id: 'tab-1' }),
+    'Browser tab: tab-1, Title: "元宝对话", URL: "https://yuanbao.tencent.com/chat".\n[1] text',
+  );
+  assert.deepEqual(call1.capture.preview(), {
+    browserName: 'Microsoft Edge',
+    pageTitle: '元宝对话',
+    pageUrl: 'https://yuanbao.tencent.com/chat',
+    lastAction: 'tab_ax_get_state',
+  });
+
+  // Follow-up pure-JS call (no RPCs) keeps browserName so meta.cxu.app stays stable.
+  const call2 = session(t, { browserNames, sessionMemory });
+  assert.deepEqual(call2.capture.preview(), { browserName: 'Microsoft Edge' });
+
+  // Follow-up action on the same tab without title/url in response backfills remembered metadata.
+  const call3 = session(t, { browserNames, sessionMemory });
+  await rpc(call3.capture, command('tab_ax_action', { browser_id: '1', tab_id: 'tab-1', action: { kind: 'click', target: 10 } }), { ok: true });
+  assert.deepEqual(call3.capture.preview(), {
+    browserName: 'Microsoft Edge',
+    pageTitle: '元宝对话',
+    pageUrl: 'https://yuanbao.tencent.com/chat',
+    lastAction: 'click',
+  });
+
+  // Navigation clears stale title and updates URL in sessionMemory.
+  const call4 = session(t, { browserNames, sessionMemory });
+  await rpc(call4.capture, command('tab_goto', { browser_id: '1', tab_id: 'tab-1', url: 'https://example.test/next?q=1' }), { ok: true });
+  assert.deepEqual(call4.capture.preview(), {
+    browserName: 'Microsoft Edge',
+    pageUrl: 'https://example.test/next',
+    lastAction: 'tab_goto',
+  });
+
+  const call5 = session(t, { browserNames, sessionMemory });
+  await rpc(call5.capture, command('tab_ax_action', { browser_id: '1', tab_id: 'tab-1', action: { kind: 'click', target: 2 } }), { ok: true });
+  assert.deepEqual(call5.capture.preview(), {
+    browserName: 'Microsoft Edge',
+    pageUrl: 'https://example.test/next',
+    lastAction: 'click',
+  });
+
+  // Reload without url/title clears tabMeta completely.
+  await rpc(call5.capture, command('tab_reload', { browser_id: '1', tab_id: 'tab-1' }), { ok: true });
+  assert.equal(sessionMemory.tabMeta.size, 0);
+
+  // tabMeta enforces 64-entry FIFO eviction.
+  for (let i = 0; i < 70; i++) {
+    call5.capture.selectTab({ browserId: '1', tabId: `tab-${i}`, title: `Page ${i}`, url: `https://example.test/${i}` });
+  }
+  assert.equal(sessionMemory.tabMeta.size, 64);
+  assert.equal(sessionMemory.tabMeta.has(JSON.stringify(['1', 'tab-0'])), false);
+  assert.equal(sessionMemory.tabMeta.has(JSON.stringify(['1', 'tab-69'])), true);
+});

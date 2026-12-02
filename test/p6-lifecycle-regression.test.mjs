@@ -292,7 +292,7 @@ async function assertOverlay(f, pid, locale, accentColor) {
   assert.equal(isForbiddenCodexHome(codexHome), false);
   assert.deepEqual(overlay, JSON.parse(await readFile(join(codexHome, 'computer-use', 'config.json'), 'utf8')));
   assert.deepEqual({ locale: overlay.locale, accentColor: overlay.accentColor }, { locale, accentColor });
-  assert.equal(overlay.strings.usingComputer, locale === 'zh-CN' ? '正在使用你的电脑' : 'Codex is using your computer');
+  assert.equal(overlay.strings.usingComputer, locale === 'zh-CN' ? 'DeepSeek Harness 正在使用你的电脑' : 'Codex is using your computer');
   return codexHome;
 }
 

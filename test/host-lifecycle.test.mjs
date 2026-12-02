@@ -12,7 +12,7 @@ const makeExec = (id = 'session-a') => ({
 
 function fixture({
   computerCall, userQuestions, approveBrowserAccess = async () => ({ allowed: true }),
-  computerPool: injectedComputerPool, browserPool: injectedBrowserPool,
+  computerPool: injectedComputerPool, browserPool: injectedBrowserPool, logger,
 } = {}) {
   const tools = new Map();
   const events = new Map();
@@ -43,7 +43,7 @@ function fixture({
     sandboxPolicy: { resolve: () => ({ mode: 'danger-full-access' }) },
     attachments: { saveImages: async () => [] },
   };
-  const runtime = apply(ctx, { computer: { legacyTools: true }, __test: { computerPool, browserPool, approveApp, approveBrowserAccess, handleElicitation: async () => ({ action: 'cancel' }) } });
+  const runtime = apply(ctx, { computer: { legacyTools: true }, __test: { computerPool, browserPool, approveApp, approveBrowserAccess, handleElicitation: async () => ({ action: 'cancel' }), ...(logger ? { logger } : {}) } });
   return { runtime, tools, events, effects, computerPool, browserPool };
 }
 
@@ -586,4 +586,81 @@ test('P9-04 turn/start 触发空闲暖电脑 worker 的即时回收', async () =
   await runtime.lifecycle.flush();
   assert.deepEqual(stops.map(([sessionId]) => sessionId), ['session-b']);
   assert.match(stops[0][1], /owner 会话已切换/);
+});
+
+test('P10-08 lifecycle logs endTurn rejections/hook errors and distinguishes agent/session disposal of active workers', async () => {
+  const warnings = [];
+  const infos = [];
+  const logger = {
+    warn: message => warnings.push(message),
+    info: message => infos.push(message),
+  };
+
+  let browserEndTurnMode = 'reject';
+  let stopBrowserReturns = true;
+  let stopComputerReturns = false;
+  const browserPool = {
+    async call() { return { ok: true, screenshots: [] }; },
+    getSessionStatus: id => ({ running: false, sessionId: id }),
+    async stopSession() { return stopBrowserReturns; },
+    async endTurn() {
+      if (browserEndTurnMode === 'reject') {
+        throw new Error('endTurn timed out at https://secret.example.test/cb?token=topsecret\nraw stderr line');
+      }
+      return { ran: 2, errors: ['hook-1 failed token=topsecret', 'hook-2 failed'] };
+    },
+    async dispose() {},
+  };
+  const computerPool = {
+    async call() { return { windows: [] }; },
+    getStatus: () => ({ running: false, owner: null }),
+    async stopSession() { return stopComputerReturns; },
+    async endTurn() { return { ran: 1, errors: ['computer hook error'] }; },
+    async release() { return true; },
+    async dispose() {},
+  };
+
+  const { events, runtime } = fixture({ browserPool, computerPool, logger });
+
+  // Turn 1: browser endTurn rejects, computer endTurn returns hook errors.
+  turn(events, 'sess-log', 'turn/start', 1);
+  turn(events, 'sess-log', 'turn/end', 1);
+  await runtime.lifecycle.flush();
+  assert.equal(warnings.length, 2);
+  assert.match(warnings[0], /browser.*turn-1/);
+  assert.doesNotMatch(warnings[0], /topsecret|raw stderr line/);
+  assert.match(warnings[1], /1.*computer.*turn-1/);
+
+  // Turn 2: browser endTurn fulfills with non-empty errors.
+  warnings.length = 0;
+  browserEndTurnMode = 'errors';
+  turn(events, 'sess-log', 'turn/start', 2);
+  turn(events, 'sess-log', 'turn/end', 2);
+  await runtime.lifecycle.flush();
+  assert.equal(warnings.length, 2);
+  assert.match(warnings[0], /2.*browser.*turn-2/);
+  assert.doesNotMatch(warnings[0], /topsecret/);
+
+  // agent/disposed stops active browser worker -> logs info with trigger reason.
+  events.get('agent/disposed')({ agent: { session: { id: 'sess-log' } } });
+  await runtime.lifecycle.flush();
+  assert.equal(infos.length, 1);
+  assert.match(infos[0], /agent\/disposed/);
+  assert.match(infos[0], /browser/);
+
+  // session/disposed stops active computer worker -> logs info with trigger reason.
+  stopBrowserReturns = false;
+  stopComputerReturns = true;
+  events.get('session/disposed')({ id: 'sess-log-2' });
+  await runtime.lifecycle.flush();
+  assert.equal(infos.length, 2);
+  assert.match(infos[1], /session\/disposed/);
+  assert.match(infos[1], /computer/);
+
+  // Disposal with no active workers logs no spurious info.
+  stopBrowserReturns = false;
+  stopComputerReturns = false;
+  events.get('session/disposed')({ id: 'sess-idle' });
+  await runtime.lifecycle.flush();
+  assert.equal(infos.length, 2);
 });

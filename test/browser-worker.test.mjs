@@ -5,8 +5,10 @@ import { rm, stat } from 'node:fs/promises';
 import { setTimeout as delay } from 'node:timers/promises';
 import { createElicitationHandler } from '../src/browser/elicitation.mjs';
 import { NodeReplAdapter } from '../src/browser/node-repl-adapter.mjs';
-import { startBrowserWorker } from '../src/browser/worker.mjs';
+import { startBrowserWorker, toStrictJson } from '../src/browser/worker.mjs';
+import { formatErrorWithHint, fromWireError } from '../src/shared/errors.mjs';
 import { normalizeRequestMeta } from '../src/shared/ids.mjs';
+import { validateWorkerMessage } from '../src/shared/ipc.mjs';
 
 const sessionId = 'session 日';
 const turnId = 'turn/3';
@@ -19,7 +21,7 @@ const accessEnv = {
 const handoffFeed = { type: 'handoff', stage: 'waiting', reason: 'captcha', detail: 'Complete verification' };
 const shutdown = { v: 1, type: 'shutdown' };
 
-function fixture(t, { onSetup, holdFeed = false, workerOptions, handleRpc, documentation } = {}) {
+function fixture(t, { onSetup, holdFeed = false, workerOptions, handleRpc, documentation, browsersList, openTabs, runtimeInfo } = {}) {
   const transport = new EventEmitter();
   const messages = [];
   const feedCallbacks = [];
@@ -48,12 +50,16 @@ function fixture(t, { onSetup, holdFeed = false, workerOptions, handleRpc, docum
   } };
   const browser = {
     tabs: { list: async () => [tab], get: async () => tab },
+    ...(openTabs ? { user: { openTabs: async () => openTabs } } : {}),
     documentation: documentation ?? (async () => 'Browser docs'),
   };
   const calls = [];
   const agent = {
     tab,
-    browsers: { list: async () => [{ id: 'test-browser', family: 'fixture' }], get: async () => browser },
+    browsers: {
+      list: async () => (browsersList ? browsersList() : [{ id: 'test-browser', family: 'fixture' }]),
+      get: async () => browser,
+    },
     documentation: { get: async name => `Documentation for ${name}` },
     metadata: () => JSON.parse(rawNodeRepl.requestMeta['x-codex-turn-metadata']),
     async elicit(request) {
@@ -69,7 +75,7 @@ function fixture(t, { onSetup, holdFeed = false, workerOptions, handleRpc, docum
   };
   const worker = startBrowserWorker({
     transport, exit: exited.resolve,
-    discover: async () => ({ version: 'test-version', source: 'test-double', codexAppVersion: 'test-app' }),
+    discover: async () => (runtimeInfo ?? { version: 'test-version', source: 'test-double', codexAppVersion: 'test-app' }),
     load: async () => ({
       browserService: { handleRpc: request => handleRpc?.(request, rawNodeRepl) },
       browserClient: {
@@ -207,7 +213,8 @@ test('browser JS emits action boundaries, a viewport frame and click cursor; onl
     frame: { base64: previewResponse.data, mediaType: 'image/png', bytes: previewBytes.length, width: 640, height: 480 },
   });
   assert.equal(f.messages.some(message => message.type === 'elicitation'), false);
-  assert.equal((await f.reply(f.call('js', { code: '1' }))).value._cxu_preview, undefined);
+  // P10-08: follow-up pure-JS calls inherit only browserName across the same worker, not stale tab/frame/action state.
+  assert.deepEqual((await f.reply(f.call('js', { code: '1' }))).value._cxu_preview, { browserName: 'fixture' });
 });
 
 test('explicit handoff can supply its first screenshot without populating model screenshots', { timeout: 5_000 }, async t => {
@@ -445,7 +452,8 @@ test('browser worker handles invalid arguments, runtime errors and protocol mism
   const missingCode = await f.reply(f.call('js', { code: ' ' }));
   assert.deepEqual([missingCode.stage, missingCode.code, missingCode.outcome], ['backend_command', 'INVALID_ARGUMENT', 'not_executed']);
   const failed = await f.reply(f.call('js', { code: 'nodeRepl.write("private output"); throw new Error("fixture JS failed")' }));
-  assert.deepEqual([failed.stage, failed.code, failed.outcome], ['backend_command', 'BACKEND_COMMAND_FAILED', 'unknown']);
+  // P10-08: zero browser RPCs executed before the throw -> outcome is not_executed.
+  assert.deepEqual([failed.stage, failed.code, failed.outcome], ['backend_command', 'BACKEND_COMMAND_FAILED', 'not_executed']);
   assert.match(failed.error, /fixture JS failed/);
   assert.equal(failed.details, undefined);
   assert.equal((await f.reply(f.call('js', { code: '40 + 2' }))).value.result, 42);
@@ -603,4 +611,207 @@ test('codex_browser_setup clips documentation above the 160,000-char budget', { 
   const clipped = await f.reply(f.call('setup', { include_docs: true }));
   assert.equal(clipped.value.documentation.length, 160_000 + '\n... [truncated 10000 chars]'.length);
   assert.match(clipped.value.documentation, /\.\.\. \[truncated 10000 chars\]$/);
+});
+
+// --- P10-08: strict IPC JSON sanitization, zero-RPC outcome precision, session metadata ----------
+
+test('P10-08 afterSubmittedCodeHook undefined response_meta passes strict IPC validation with outputs and preview frame intact', { timeout: 5_000 }, async t => {
+  const f = fixture(t, {
+    onSetup(repl) {
+      repl.addAfterSubmittedCodeHook(() => {
+        repl.setResponseMeta({
+          'codex/browserUse': true,
+          'codex/toolSurface': {
+            kind: 'browserUse',
+            backend: 'chrome',
+            browserFamily: 'edge',
+            browserId: '1',
+            history: { provider: 'chrome', browser_id: '1', screenshot: undefined },
+          },
+        });
+      });
+    },
+    handleRpc({ params }) {
+      if (params.type === 'tab_screenshot') return previewResponse;
+      return { ok: true };
+    },
+  });
+
+  const request = f.call('js', {
+    code: `
+      const tab = await cua.getTab('test-tab', { emit: false });
+      await tab.ax.click([120, 240]);
+      nodeRepl.write('clicked new chat');
+      nodeRepl.emitContentItem({ kind: 'notice', omitted: undefined, values: [undefined, Number.NaN] });
+      'sent'
+    `,
+  });
+  const reply = await f.reply(request);
+  assert.equal(reply.type, 'result', `expected result frame, got error: ${reply.error}`);
+  assert.doesNotThrow(() => validateWorkerMessage(reply, 'browser'));
+  assert.equal(reply.value.result, 'sent');
+  assert.deepEqual(reply.value.outputs, ['clicked new chat']);
+  assert.deepEqual(reply.value.notifications, [{ kind: 'notice', values: [null, null] }]);
+  assert.equal(Object.hasOwn(reply.value.response_meta['codex/toolSurface'].history, 'screenshot'), false);
+  assert.deepEqual(reply.value.response_meta['codex/toolSurface'].history, { provider: 'chrome', browser_id: '1' });
+  assert.equal(reply.value._cxu_preview.frame.base64, previewResponse.data);
+  assert.deepEqual(reply.value._cxu_preview.cursor, { x: 120, y: 240, width: 640, height: 480 });
+});
+
+test('P10-08 reports not_executed for zero-RPC JS errors and keeps unknown after any browser RPC', { timeout: 5_000 }, async t => {
+  const f = fixture(t, {
+    handleRpc({ params }) {
+      if (params.type === 'tab_screenshot') return previewResponse;
+      return { ok: true };
+    },
+  });
+
+  // Zero RPCs: ReferenceError before touching browser -> not_executed, no misleading "操作结果未知" hint.
+  const zeroRpc = await f.reply(f.call('js', { code: 'browser.tabs.list()' }));
+  assert.equal(zeroRpc.type, 'error');
+  assert.deepEqual([zeroRpc.stage, zeroRpc.code, zeroRpc.outcome], ['backend_command', 'BACKEND_COMMAND_FAILED', 'not_executed']);
+  assert.match(zeroRpc.error, /browser is not defined/);
+  const zeroRpcHint = formatErrorWithHint(fromWireError(zeroRpc), 'browser');
+  assert.doesNotMatch(zeroRpcHint, /操作结果未知|禁止自动重试/);
+
+  // After at least one browser RPC: error remains fail-closed outcome: unknown.
+  const afterRpc = await f.reply(f.call('js', {
+    code: `
+      const tab = await cua.getTab('test-tab', { emit: false });
+      await tab.click([10, 20]);
+      throw new Error('post-rpc failure');
+    `,
+  }));
+  assert.equal(afterRpc.type, 'error');
+  assert.deepEqual([afterRpc.stage, afterRpc.code, afterRpc.outcome], ['backend_command', 'BACKEND_COMMAND_FAILED', 'unknown']);
+  const afterRpcHint = formatErrorWithHint(fromWireError(afterRpc), 'browser');
+  assert.match(afterRpcHint, /操作结果未知，禁止自动重试/);
+});
+
+// --- P10-09: lossless strict JSON sanitization for codex_browser_setup & onCall -----------------
+
+test('P10-09 codex_browser_setup sanitizes undefined/NaN/Date fields in browsers and open_tabs without IPC_PROTOCOL_ERROR', { timeout: 5_000 }, async t => {
+  class NativeBrowserInfo {
+    constructor() {
+      this.id = '1';
+      this.name = 'Edge';
+      this.type = 'extension';
+      this.family = 'edge';
+      this.profileName = undefined;
+      this.metadata = {
+        extensionInstanceId: 'inst-1',
+        codexSessionId: undefined,
+        connectedAt: new Date('2026-12-02T08:00:00.000Z'),
+        retries: Number.NaN,
+      };
+    }
+  }
+  const f = fixture(t, {
+    runtimeInfo: { version: undefined, source: undefined, codexAppVersion: undefined },
+    browsersList: () => [new NativeBrowserInfo()],
+    openTabs: [
+      {
+        id: 'tab-42',
+        providerTabId: Number.NaN,
+        title: 'Example Tab',
+        url: 'https://example.test/page',
+        lastOpened: new Date('2026-12-02T09:15:00.000Z'),
+        tabGroup: { id: Number.NaN, title: undefined, color: 'blue', invalidDate: new Date('not-a-date') },
+      },
+    ],
+  });
+
+  const reply = await f.reply(f.call('setup', { browser_id: 'edge' }));
+  assert.equal(reply.type, 'result', `expected result frame, got error: ${reply.error}`);
+  assert.doesNotThrow(() => validateWorkerMessage(reply, 'browser'));
+
+  const { value } = reply;
+  assert.equal(value.initialized, true);
+  assert.equal(value.runtime_version, null);
+  assert.equal(value.runtime_source, null);
+  assert.equal(typeof value.codex_app_version, 'string');
+  assert.equal(typeof value.quick_start, 'string');
+  assert.match(value.quick_start, /cua\.getTab/);
+  assert.equal(value.browsers.length, 1);
+
+  const [edge] = value.browsers;
+  assert.equal(Object.getPrototypeOf(edge), Object.prototype);
+  assert.equal(Object.hasOwn(edge, 'profileName'), false);
+  assert.equal(Object.hasOwn(edge.metadata, 'codexSessionId'), false);
+  assert.deepEqual(edge.metadata, {
+    extensionInstanceId: 'inst-1',
+    connectedAt: '2026-12-02T08:00:00.000Z',
+    retries: null,
+  });
+
+  const openTab = edge.open_tabs.find(item => item.id === 'tab-42');
+  assert.ok(openTab, 'expected user open tab to be preserved');
+  assert.equal(openTab.providerTabId, null);
+  assert.equal(openTab.lastOpened, '2026-12-02T09:15:00.000Z');
+  assert.equal(Object.hasOwn(openTab.tabGroup, 'title'), false);
+  assert.deepEqual(openTab.tabGroup, { id: null, color: 'blue', invalidDate: null });
+});
+
+test('P10-09 toStrictJson preserves >100 KB documentation and base64 verbatim while normalizing non-JSON types', () => {
+  const longDoc = 'D'.repeat(120_000);
+  const longBase64 = `data:image/png;base64,${'A'.repeat(120_000)}`;
+  const rawBase64 = 'B'.repeat(110_000);
+  const shared = { ok: true };
+  const sparse = [];
+  sparse[0] = 1;
+  sparse[2] = undefined;
+  sparse[3] = Number.POSITIVE_INFINITY;
+  sparse[4] = Number.NaN;
+
+  class Custom {
+    constructor() {
+      this.keep = 'yes';
+      this.drop = undefined;
+      this.fn = () => 'ignore';
+    }
+  }
+
+  const input = {
+    documentation: longDoc,
+    dataUrl: longBase64,
+    base64: rawBase64,
+    dropped: undefined,
+    finite: 42,
+    nan: Number.NaN,
+    inf: Number.NEGATIVE_INFINITY,
+    big: 9007199254740993n,
+    date: new Date('2026-12-02T10:00:00.000Z'),
+    badDate: new Date('invalid'),
+    url: new URL('https://example.test/docs?a=1'),
+    bytes: new Uint8Array([1, 2, 3, 4]),
+    sparse,
+    custom: new Custom(),
+    dagA: shared,
+    dagB: shared,
+  };
+  input.self = input;
+
+  const out = toStrictJson(input);
+  assert.equal(out.documentation, longDoc);
+  assert.equal(out.documentation.length, 120_000);
+  assert.equal(out.dataUrl, longBase64);
+  assert.equal(out.base64, rawBase64);
+  assert.equal(Object.hasOwn(out, 'dropped'), false);
+  assert.equal(out.finite, 42);
+  assert.equal(out.nan, null);
+  assert.equal(out.inf, null);
+  assert.equal(out.big, '9007199254740993n');
+  assert.equal(out.date, '2026-12-02T10:00:00.000Z');
+  assert.equal(out.badDate, null);
+  assert.equal(out.url, 'https://example.test/docs?a=1');
+  assert.equal(out.bytes, '[Binary 4 bytes]');
+  assert.deepEqual(out.sparse, [1, null, null, null, null]);
+  assert.equal(Object.getPrototypeOf(out.custom), Object.prototype);
+  assert.deepEqual(out.custom, { keep: 'yes' });
+  assert.deepEqual(out.dagA, { ok: true });
+  assert.deepEqual(out.dagB, { ok: true });
+  assert.equal(out.self, '[Circular]');
+  assert.doesNotThrow(() => validateWorkerMessage({
+    v: 1, type: 'result', id: 'ipc-strict', sessionId, callId: 'call-strict', value: out,
+  }, 'browser'));
 });

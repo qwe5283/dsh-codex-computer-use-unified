@@ -13,6 +13,7 @@ import { buildCardMeta, getBrowserStatus } from './status.mjs';
 
 const presentationExtras = new WeakMap();
 const presentationExtrasByArgs = new WeakMap();
+const INTERNAL_BROWSER_RPC_ACTION_RE = /^(?:tab_|browsers?_|playwright_)/i;
 
 const tabIdSchema = { oneOf: [{ type: 'string' }, { type: 'integer' }] };
 const tabSummarySchema = objectSchema({
@@ -248,9 +249,12 @@ export function registerBrowserTools(ctx, runtime, browserGate = runtime.skillGa
             runtime.logger?.warn?.('浏览器 UI 预览附件保存失败。');
           }
         }
+        const fallbackAction = typeof preview.lastAction === 'string' && !INTERNAL_BROWSER_RPC_ACTION_RE.test(preview.lastAction.trim())
+          ? preview.lastAction
+          : undefined;
         const extras = {
           frameRef, cursor: preview.cursor, app: preview.browserName,
-          detail: preview.pageTitle || preview.pageUrl || preview.lastAction,
+          detail: preview.pageTitle || preview.pageUrl || fallbackAction,
         };
         presentationExtras.set(stored, extras);
         // DSH clones the tool result before projection but passes the same invocation arguments.

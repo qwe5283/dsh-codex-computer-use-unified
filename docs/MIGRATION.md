@@ -5,7 +5,7 @@
 - 旧浏览器插件（A）：`dsh-codex-browser-use`
 - 旧电脑操控插件（B）：`dsh-codex-computer-use`
 
-三者共用同一套工具名（`codex_computer_*` 与 `codex_browser_*`）。如果检测到旧插件仍处于安装/启用状态，本插件会按单侧 **fail-closed** 策略拒绝注册冲突侧工具，并在日志与斜杠命令中给出卸载提示。
+三者共用同一套工具名（`codex_computer_*` 与 `codex_browser_*`）。如果检测到旧插件仍处于安装/启用状态，本插件会按单侧 **fail-closed** 策略拒绝注册冲突侧工具与 Skill，并在插件日志中给出卸载提示。
 
 > 与 `dsh-sidebar-control`（内置浏览器工具 `builtin_browser`）**无冲突，可安全共存**；v1 不占用其工具名与内置浏览器控制链路（内置浏览器作为 IAB backend 计划在 v1.1 引入）。
 
@@ -23,7 +23,7 @@ P9 把插件从 v1.0 的 6 个工具（电脑侧为离散 `codex_computer_read` 
 
 ### 1.2 默认按 Skill 动态解锁工具
 
-- 默认 `toolActivation: 'skill'`：电脑侧与浏览器侧工具分别在加载 `codex-computer-use` / `codex-browser-use` Skill（`skill()` 或对应斜杠命令）后才对模型可见，与 `dsh-tool-office` 的 `when` 模式一致。
+- 默认 `toolActivation: 'skill'`：电脑侧与浏览器侧工具分别在加载 `codex-computer-use` / `codex-browser-use` Skill（模型调用 `skill()` 或用户在输入框输入 `/codex-computer-use` / `/codex-browser-use` 触发原生 Skill 注入）后才对模型可见，与 `dsh-tool-office` 的 `when` 模式一致。
 - 如需工具始终常驻（例如外部编排直接调用工具名），配置 `toolActivation: 'always'`。
 - 宿主缺少 `skills` 服务或 `skill` 工具时自动降级为常驻，无需额外配置。
 
@@ -42,7 +42,7 @@ P10 按 **D23** 把两套 Skill 的来源从「插件自带副本」改为「本
 ### 2.1 Skill 改由本机 Codex 原生插件只读镜像提供
 
 - 仓库与 `.tgz` 不再包含任何 `skills/**` 文档；宿主进程在沙箱外只读镜像本机 Codex Desktop 的原生 `plugins/computer-use` 与 `plugins/chrome`（明确排除 `plugins/browser` IAB）到 `<pluginDataDir>/native-skills/<codexVersion>/`，磁盘镜像保持原生内容不变，仅在返回给模型的正文顶部拼接精简的 DSH 宿主适配头（工具名映射、`title`/`reset_repl`/`confirm` 约定）。
-- 注册名保持不变（`codex-computer-use` / `codex-browser-use`），`/codex-computer-use`、`/codex-browser-use` 命令与 `toolActivation: 'skill'` 的解锁行为不变。
+- 注册名保持不变（`codex-computer-use` / `codex-browser-use`），通过 DSH 原生 Skill 触发（用户输入 `/codex-computer-use` / `/codex-browser-use` 或模型调用 `skill()`）与 `toolActivation: 'skill'` 解锁对应工具集。
 - **无降级回退**：未安装 Codex Desktop、原生插件目录缺失或本机版本不含目标文件时，插件只记录错误日志并跳过对应 Skill 注册，不再回退任何内置文案；此时可临时配置 `toolActivation: 'always'` 直接使用工具。
 - Codex 升级后镜像目录按新版本号重建，并自动清理 `<pluginDataDir>/native-skills/` 下的旧版本目录。
 
@@ -57,6 +57,12 @@ P10 按 **D23** 把两套 Skill 的来源从「插件自带副本」改为「本
 - REPL 提供白名单动态导入：`await import("<plugin root>/scripts/browser-client.mjs")` 返回冻结的 `{ setupBrowserRuntime }`，其中 `setupBrowserRuntime()` 返回当前会话**已初始化**的同一个 `agent`（已挂载 `decorateTab` 与受控 `NodeReplAdapter`），不重复初始化、不替换全局 `nodeRepl`、不绕过 `BrowserAccessBroker` 授权管道与 `LiveCaptureSession` 实时预览。
 - `node:fs`、相对路径、含 `..` 的穿越路径与其他任意 `.mjs` 路径一律抛出 `INVALID_ARGUMENT` 安全拒绝。
 - 单次输出预算由 `120_000` 提升至 `160_000` 字符，首次连接即可完整输出 `nodeRepl.write(await browser.documentation())`（原生 `control-chrome/SKILL.md` 的硬约束）。
+
+### 2.4 移除同名斜杠指令，改为纯 Skill 入口（D26）
+
+- 已彻底移除 `/codex-computer-use` 与 `/codex-browser-use` 两条斜杠指令（不再向 DSH `commands` 服务注册），避免 `/` 菜单重复展示以及行首指令抢占同名 Skill。
+- 在对话框输入 `/codex-computer-use` / `/codex-browser-use` 将直接走 DSH 原生 Skill 触发（同轮注入正文并按 `skill-invocation` 解锁工具集）；也可由模型按需调用 `skill()`。
+- 原 `/codex-*-use status` 与 `/codex-*-use stop` 能力改由 **设置 → 电脑操控 / 浏览器操控** 面板与 `codex_computer_status` / `codex_computer_stop`、`codex_browser_status` / `codex_browser_stop` 工具提供。
 
 ---
 
@@ -91,7 +97,7 @@ dsh plugin --profile desktop add "C:\路径\dsh-codex-computer-use-unified-0.1.0
 dsh plugin --profile desktop add "C:\路径\dsh-codex-computer-use-unified" --ignore-scripts
 ```
 
-安装完成后**重启 DeepSeek Harness**，使 Host 与 Client 卡片、设置页和命令生效。
+安装完成后**重启 DeepSeek Harness**，使 Host 与 Client 卡片、设置页和原生 Skill 生效。
 
 ---
 
@@ -191,11 +197,11 @@ dsh plugin --profile desktop add "C:\路径\dsh-codex-computer-use-unified" --ig
    ```
    确认 `computer.runtimeFound`、`browser.runtimeFound` 与双只读探针 `probes.browser.ok` / `probes.computer.ok` 均为 `true`。
 2. **宿主内检查**：
-   - 在任意会话运行 `/codex-computer-use status` 与 `/codex-browser-use status`，确认无冲突报错。
+   - 在任意会话通过输入框 `/codex-computer-use` / `/codex-browser-use` 或 `skill()` 触发对应 Skill（或临时配置 `toolActivation: 'always'`），调用 `codex_computer_status` 与 `codex_browser_status` 并检查插件日志，确认无冲突报错。
    - 打开 **设置 → 电脑操控 / 浏览器操控**，确认 Windows 权限状态、Edge/Chrome 扩展诊断、已授权列表与外观选项正常显示。
 3. **授权说明**：旧插件基于内存的会话授权不会自动迁移；升级后如开启了「始终允许」，会在当前 DSH profile 作用域内持久保存，并可随时在设置页一键撤销（撤销即刻停止对应工作进程）。
 4. **P9 升级检查**：
-   - 默认 `toolActivation: 'skill'` 下，新会话先调用 `skill({ name: 'codex-computer-use' })`（或执行 `/codex-computer-use`），确认 `codex_computer_js` / `codex_computer_status` / `codex_computer_stop` 出现在工具表；未加载 Skill 时它们不可见属预期行为。
+   - 默认 `toolActivation: 'skill'` 下，新会话先调用 `skill({ name: 'codex-computer-use' })`（或在输入框输入 `/codex-computer-use` 触发原生 Skill 注入），确认 `codex_computer_js` / `codex_computer_status` / `codex_computer_stop` 出现在工具表；未加载 Skill 时它们不可见属预期行为。
    - 若自动化脚本仍按 `codex_computer_read` / `codex_computer_action` 调用，请设置 `computer.legacyTools: true`。
    - 完全权限（`danger-full-access` + `approval=never`）下应用/浏览器/站点授权仍自动放行（D22），无需为升级额外配置；其他权限模式下才需要在授权卡点击「始终允许」或显式配置 `autoApprove.{ apps, browserAccess, sites }`。
 5. **P10 升级检查**：

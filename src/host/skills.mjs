@@ -105,6 +105,7 @@ export function registerUnifiedSkills(ctx, runtime, options = {}) {
   let mirrorPromise = null;
   let registration;
   let fiber;
+  let skillsMounted = false;
   let disposed = false;
 
   const availableSides = () => SIDES.filter(side => runtime?.conflicts?.[side]?.blocked !== true);
@@ -191,6 +192,9 @@ export function registerUnifiedSkills(ctx, runtime, options = {}) {
 
   function register(registryCtx) {
     if (typeof registryCtx?.skills?.registerProvider !== 'function') return;
+    if (disposed) return;
+    skillsMounted = true;
+    registryCtx.effect?.(() => () => { skillsMounted = false; });
     registration = registryCtx.skills.registerProvider(control => ({
       name: 'cxu',
       async list(listOptions = {}) {
@@ -246,7 +250,10 @@ export function registerUnifiedSkills(ctx, runtime, options = {}) {
         };
       },
     }));
-    if (disposed) removeDisposer(registration)?.();
+    if (disposed) {
+      skillsMounted = false;
+      removeDisposer(registration)?.();
+    }
   }
 
   if (typeof ctx?.plugin === 'function') {
@@ -259,9 +266,11 @@ export function registerUnifiedSkills(ctx, runtime, options = {}) {
 
   return {
     skillNames: UNIFIED_SKILL_NAMES,
+    isSkillsMounted: () => skillsMounted && !disposed,
     dispose() {
       if (disposed) return;
       disposed = true;
+      skillsMounted = false;
       removeDisposer(registration)?.();
       removeDisposer(fiber)?.();
     },
@@ -269,7 +278,7 @@ export function registerUnifiedSkills(ctx, runtime, options = {}) {
 }
 
 /** Admit a tool set after its skill loads, with an always-on fallback for minimal hosts. */
-export function createSkillActivationGate(ctx, { skillName, toolNames, mode = 'skill' } = {}) {
+export function createSkillActivationGate(ctx, { skillName, toolNames, mode = 'skill', hasSkillsService } = {}) {
   if (typeof skillName !== 'string' || !skillName) throw new TypeError('dsh-cxu-skills: skillName is required');
   if (!Array.isArray(toolNames) || toolNames.some(name => typeof name !== 'string' || !name)) {
     throw new TypeError('dsh-cxu-skills: toolNames must be an array of names');
@@ -308,17 +317,34 @@ export function createSkillActivationGate(ctx, { skillName, toolNames, mode = 's
     if (validAgent(agent)) marked.delete(agent);
   });
 
-  const skillsAvailable = () => {
-    try { return Boolean(ctx?.get?.('skills')) && Boolean(ctx?.tools?.get?.('skill')); }
-    catch { return false; }
+  const safeGet = (target, key) => {
+    if (typeof target?.get !== 'function') return undefined;
+    try {
+      const value = target.get(key, false);
+      if (value) return value;
+    } catch {}
+    try { return target.get(key); } catch { return undefined; }
+  };
+  const skillsAvailable = agent => {
+    let hasSkills = false;
+    try { hasSkills = Boolean(hasSkillsService?.()); } catch {}
+    if (!hasSkills) hasSkills = Boolean(safeGet(ctx, 'skills') || safeGet(agent?.ctx, 'skills'));
+    if (!hasSkills) return false;
+    let hasSkillTool = false;
+    if (agent !== undefined) {
+      try { hasSkillTool = Boolean(ctx?.tools?.get?.('skill', agent)); } catch {}
+    }
+    if (!hasSkillTool) {
+      try { hasSkillTool = Boolean(ctx?.tools?.get?.('skill')); } catch {}
+    }
+    return hasSkillTool;
   };
   const isActivated = agent => validAgent(agent) && (marked.has(agent) || declared(agent));
   return {
     when({ agent } = {}) {
-      if (mode === 'always' || !skillsAvailable()) return true;
+      if (mode === 'always' || !skillsAvailable(agent)) return true;
       return isActivated(agent);
     },
-    activate,
     isActivated,
     dispose() {
       if (disposed) return;

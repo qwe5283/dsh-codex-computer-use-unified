@@ -1,7 +1,8 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { types } from 'node:util';
 import { discoverBrowserDesktop } from '../shared/discovery.mjs';
-import { BrowserUseError, ERROR_CODES, FAILURE_STAGES, describeBrowserError } from '../shared/errors.mjs';
+import { BrowserUseError, ERROR_CODES, FAILURE_STAGES, OUTCOMES, UnifiedError, describeBrowserError } from '../shared/errors.mjs';
 import { createWorkerProtocol } from '../shared/ipc.mjs';
 import { createBrowserCua, decorateTab, listBrowserOpenTabs } from './browser-cua.mjs';
 import { LiveCaptureSession } from './live-capture.mjs';
@@ -32,6 +33,63 @@ async function loadBrowserModules(runtime) {
 const MAX_DOCUMENTATION_CHARS = 160_000;
 
 const clipDoc = text => (typeof text === 'string' ? truncateText(text, MAX_DOCUMENTATION_CHARS) : null);
+
+/**
+ * Losslessly normalize any runtime value into strict JSON accepted by `src/shared/ipc.mjs`
+ * (`isJson`), without truncating long strings (e.g., 160 KB docs) or redacting base64 payloads.
+ */
+export function toStrictJson(value, ancestors = new Set()) {
+  if (value === null || typeof value === 'boolean' || typeof value === 'string') {
+    return value;
+  }
+  if (value === undefined || typeof value === 'function' || typeof value === 'symbol') {
+    return undefined;
+  }
+  if (typeof value === 'number') {
+    return Number.isFinite(value) ? value : null;
+  }
+  if (typeof value === 'bigint') {
+    return `${value}n`;
+  }
+  if (ArrayBuffer.isView(value) || types.isAnyArrayBuffer(value)) {
+    return `[Binary ${value.byteLength} bytes]`;
+  }
+  if (value instanceof Date || types.isDate(value)) {
+    return Number.isFinite(value.getTime()) ? value.toISOString() : null;
+  }
+  if (value instanceof URL || (Object.prototype.toString.call(value) === '[object URL]' && typeof value.href === 'string')) {
+    return value.href;
+  }
+  if (typeof value !== 'object') {
+    return undefined;
+  }
+  if (ancestors.has(value)) {
+    return '[Circular]';
+  }
+  ancestors.add(value);
+  try {
+    if (Array.isArray(value)) {
+      return Array.from(value, item => {
+        const normalized = toStrictJson(item, ancestors);
+        return normalized === undefined ? null : normalized;
+      });
+    }
+    const out = {};
+    for (const [k, v] of Object.entries(value)) {
+      if (v === undefined) continue;
+      const normalized = toStrictJson(v, ancestors);
+      if (normalized === undefined) continue;
+      if (k === '__proto__') {
+        Object.defineProperty(out, k, { value: normalized, enumerable: true, writable: true, configurable: true });
+      } else {
+        out[k] = normalized;
+      }
+    }
+    return out;
+  } finally {
+    ancestors.delete(value);
+  }
+}
 
 /**
  * The only native module `codex_browser_js` may dynamically import: the Chrome/Edge
@@ -107,6 +165,7 @@ export function startBrowserWorker({
   let codexAppVersion;
   let restoreConsole;
   const browserNames = new Map();
+  const sessionMemory = { browserName: undefined, tabMeta: new Map() };
 
   // Native displayBridge logs in the worker's main realm, not in the REPL context.
   if (captureMainConsole) {
@@ -162,7 +221,11 @@ export function startBrowserWorker({
           return recordMark({ kind: 'user-action-required', reason: 'authentication',
             detail: kind === 'browser_email_otp' ? '在浏览器中手动完成邮箱验证码验证。' : '在浏览器中手动完成登录。' }, true);
         },
-        onRpc: request => liveCapture()?.observeRpc(request),
+        onRpc: request => {
+          const call = callContext.getStore();
+          if (call && !call.capturingPreview) call.rpcCount = (call.rpcCount ?? 0) + 1;
+          return liveCapture()?.observeRpc(request);
+        },
         onImageRecorded: image => liveCapture()?.recordImage(image),
         assertCallActive: () => callContext.getStore()?.signal.throwIfAborted(),
       });
@@ -200,6 +263,9 @@ export function startBrowserWorker({
     return releasing ??= (async () => {
       evaluator?.close();
       await adapter?.dispose();
+      browserNames.clear();
+      sessionMemory.browserName = undefined;
+      sessionMemory.tabMeta.clear();
       evaluator = adapter = agent = undefined;
     })();
   }
@@ -233,9 +299,9 @@ export function startBrowserWorker({
         const handle = await agent.browsers.get(info.id);
         handleCache.set(String(info.id), handle);
         const openTabs = await listBrowserOpenTabs(handle);
-        return { ...info, open_tabs: openTabs };
+        return toStrictJson({ ...info, open_tabs: openTabs });
       } catch {
-        return { ...info, open_tabs: [] };
+        return toStrictJson({ ...info, open_tabs: [] });
       }
     }));
 
@@ -276,12 +342,12 @@ export function startBrowserWorker({
     }
 
     const availableBackends = adapter.env.BROWSER_USE_AVAILABLE_BACKENDS;
-    return {
+    return toStrictJson({
       initialized: true,
-      runtime_version: runtime.version,
-      runtime_source: runtime.source,
-      codex_app_version: codexAppVersion,
-      available_backends: availableBackends,
+      runtime_version: runtime.version ?? null,
+      runtime_source: runtime.source ?? null,
+      codex_app_version: codexAppVersion ?? null,
+      available_backends: availableBackends ?? '',
       ax_enabled: true,
       browsers,
       live_browser_verified: browsers.length > 0,
@@ -314,13 +380,14 @@ export function startBrowserWorker({
         : availableBackends === ''
           ? '已使用空 backend（BROWSER_USE_AVAILABLE_BACKENDS=""）完成直嵌初始化与 Browser Access 校验；当前未连接真实浏览器。'
           : '已初始化 Browser Runtime，但未发现可用外部浏览器 backend。请确认目标浏览器（如 Edge）已打开、ChatGPT 扩展已启用且 com.openai.codexextension 正常工作。',
-    };
+    });
   }
 
   async function handleJs({ args }, call) {
     if (args.reset_repl === true) evaluator.reset();
+    call.rpcCount = 0;
     const capture = call.capture = new LiveCaptureSession({
-      feed: call.feed, signal: call.signal, browserNames, timers,
+      feed: call.feed, signal: call.signal, browserNames, sessionMemory, timers,
       // Preview RPCs suppress approval prompts and bypass the client display hooks.
       rawBrowserRpc: request => callContext.run({ signal: call.signal, capturingPreview: true },
         () => adapter.rawBrowserRpc(request)),
@@ -347,7 +414,15 @@ export function startBrowserWorker({
         capture.close();
       }
     }
-    if (!evaluated) throw describeBrowserError(evalError);
+    if (!evaluated) {
+      const described = describeBrowserError(evalError);
+      if (call.rpcCount === 0 && !(evalError instanceof UnifiedError) && evalError?.outcome === undefined
+        && described.stage === FAILURE_STAGES.BACKEND_COMMAND && described.code !== ERROR_CODES.ACTION_OUTCOME_UNKNOWN
+        && described.outcome === OUTCOMES.UNKNOWN) {
+        described.outcome = OUTCOMES.NOT_EXECUTED;
+      }
+      throw described;
+    }
     const preview = capture.preview();
     const collected = call.collector;
     return {
@@ -371,13 +446,14 @@ export function startBrowserWorker({
   return createWorkerProtocol('browser', {
     transport, exit, timers,
     onCall(request, hooks) {
-      return callContext.run({ ...hooks, deliverables: new Map() }, async () => {
+      return callContext.run({ ...hooks, deliverables: new Map(), rpcCount: 0 }, async () => {
         if (request.action === 'js' && (typeof request.args.code !== 'string' || !request.args.code.trim())) {
           throw new BrowserUseError('codex_browser_js 需要提供非空的 code 参数。', { code: ERROR_CODES.INVALID_ARGUMENT });
         }
         try {
           await ensureInitialized(request, hooks.signal);
-          return await (request.action === 'setup' ? handleSetup(request) : handleJs(request, callContext.getStore()));
+          const result = await (request.action === 'setup' ? handleSetup(request) : handleJs(request, callContext.getStore()));
+          return toStrictJson(result) ?? null;
         } catch (error) {
           throw describeBrowserError(error);
         }

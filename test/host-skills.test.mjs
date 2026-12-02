@@ -8,6 +8,7 @@ import {
   BUNDLED_SKILL_RANK, UNIFIED_SKILL_NAMES, createSkillActivationGate,
   describeSkill, parseSkillMarkdown, registerUnifiedSkills,
 } from '../src/host/skills.mjs';
+import { createUnifiedPlugin } from '../src/index.mjs';
 import {
   NATIVE_SKILL_SPECS, adaptSkillDescription, buildHostAdapterPreamble, syncNativeSkillsMirror,
 } from '../src/host/native-skills.mjs';
@@ -677,7 +678,12 @@ test('skill gate activates only after a successful matching skill result and cle
   fixture.emit('agent/disposed', { agent: fixture.agent });
   assert.equal(fixture.gate.isActivated(fixture.agent), false);
 
-  fixture.gate.activate(fixture.agent);
+  assert.equal(Object.hasOwn(fixture.gate, 'activate'), false);
+  assert.equal(fixture.gate.activate, undefined);
+  fixture.emit('session/event', fixture.session, {
+    type: 'user/message',
+    data: { source: { kind: 'skill-invocation', name: 'codex-computer-use' } },
+  });
   assert.equal(fixture.gate.when({ agent: fixture.agent }), true);
   fixture.gate.dispose();
   assert.equal(fixture.gate.isActivated(fixture.agent), false);
@@ -706,4 +712,171 @@ test('skill gate falls back to always available when skills service or skill too
     assert.equal(fixture.gate.when({ agent: fixture.agent }), true);
     assert.equal(fixture.gate.isActivated(fixture.agent), false);
   }
+});
+
+test('P10-09 skill gate resolves agent-scoped skill tool and non-strict/mounted skills service in DSH Desktop', () => {
+  const events = new Map();
+  const session = { id: 'desktop-session-1', requestHeader: () => ({ tools: [] }) };
+  const agent = { session };
+  const unequippedAgent = { session: { id: 'desktop-session-2', requestHeader: () => ({ tools: [] }) } };
+  const agentsMap = new Map([[session.id, agent]]);
+
+  // Simulate real DSH Desktop Cordis + ToolsService behavior:
+  // - ctx.tools.get('skill') without scope returns undefined; only ctx.tools.get('skill', agent) returns the tool.
+  // - ctx.get('skills', true) (default strict) returns undefined; only ctx.get('skills', false) returns the service.
+  const ctx = {
+    get: (name, strict = true) => {
+      if (strict !== false) return undefined;
+      if (name === 'skills') return { registerProvider() {} };
+      if (name === 'agents') return agentsMap;
+      return undefined;
+    },
+    tools: {
+      get: (name, scope) => (name === 'skill' && scope === agent ? { name: 'skill' } : undefined),
+    },
+    get agents() { return ctx.get('agents', false); },
+    on(name, callback) {
+      const listeners = events.get(name) ?? [];
+      listeners.push(callback);
+      events.set(name, listeners);
+      return () => { events.set(name, events.get(name).filter(item => item !== callback)); };
+    },
+  };
+  const emit = (name, ...args) => { for (const listener of events.get(name) ?? []) listener(...args); };
+
+  const gate = createSkillActivationGate(ctx, {
+    skillName: 'codex-browser-use',
+    toolNames: ['codex_browser_setup', 'codex_browser_js', 'codex_browser_status', 'codex_browser_stop'],
+  });
+  // Before skill is loaded: strictly gated to false for the agent that has the `skill` tool in its scope.
+  assert.equal(gate.when({ agent }), false);
+  // An agent with neither agent-scoped nor global `skill` tool still falls back to allowed.
+  assert.equal(gate.when({ agent: unequippedAgent }), true);
+
+  // Unrelated or failed skill calls do not unlock.
+  emit('tools/result', { agent, name: 'skill', arguments: { name: 'codex-computer-use' } }, { isError: false });
+  emit('tools/result', { agent, name: 'skill', arguments: { name: 'codex-browser-use' } }, { isError: true });
+  assert.equal(gate.when({ agent }), false);
+
+  // Matching tools/result unlocks.
+  emit('tools/result', { agent, name: 'skill', arguments: { name: 'codex-browser-use' } }, { isError: false });
+  assert.equal(gate.when({ agent }), true);
+
+  // Reset and verify slash skill-invocation unlocks via non-strict agents lookup.
+  emit('agent/disposed', { agent });
+  assert.equal(gate.when({ agent }), false);
+  emit('session/event', session, {
+    type: 'user/message',
+    data: { source: { kind: 'skill-invocation', name: 'codex-browser-use' } },
+  });
+  assert.equal(gate.when({ agent }), true);
+  gate.dispose();
+});
+
+test('P10-09 registerUnifiedSkills exposes isSkillsMounted lifecycle and createUnifiedPlugin wires strict Cordis gate', async t => {
+  const native = await nativePackageFixture(t);
+  const effects = [];
+  const events = new Map();
+  const registrationOptions = new Map();
+  const tools = new Map();
+  const session = { id: 'desktop-s1', requestHeader: () => ({ tools: [] }) };
+  const agent = { session };
+  const agentWithoutSkill = { session: { id: 'desktop-s2', requestHeader: () => ({ tools: [] }) } };
+  const agents = new Map([[session.id, agent]]);
+  let skillMountEffectCleanup;
+
+  // Test standalone registerUnifiedSkills.isSkillsMounted() mount / unmount / dispose transitions.
+  const standaloneHandle = registerUnifiedSkills({
+    plugin({ inject, apply }) {
+      assert.deepEqual(inject, ['skills']);
+      apply({
+        skills: { registerProvider: () => () => {} },
+        effect(fn) { skillMountEffectCleanup = fn(); },
+      });
+      return () => {};
+    },
+  }, {}, {
+    pluginDataDir: native.pluginDataDir,
+    discoverPackage: async () => native.codexPackage,
+    syncMirror: syncNativeSkillsMirror,
+  });
+  assert.equal(standaloneHandle.isSkillsMounted(), true);
+  skillMountEffectCleanup();
+  assert.equal(standaloneHandle.isSkillsMounted(), false);
+  standaloneHandle.dispose();
+  assert.equal(standaloneHandle.isSkillsMounted(), false);
+
+  // Test end-to-end createUnifiedPlugin with strict Cordis:
+  // ctx.get('skills', true) AND ctx.get('skills', false) return undefined so ONLY hasSkillsService() detects skills,
+  // while ctx.get('agents', false) resolves agents and ctx.tools.get('skill', scope) only resolves for `agent`.
+  const ctx = {
+    logger: { debug() {}, info() {}, warn() {}, error() {} },
+    tools: {
+      get: (name, scope) => (name === 'skill' && scope === agent ? { name: 'skill' } : tools.get(name)),
+      register: (tool, options) => {
+        tools.set(tool.name, tool);
+        registrationOptions.set(tool.name, options);
+        return () => tools.delete(tool.name);
+      },
+      guard: () => () => {},
+    },
+    sandboxPolicy: { resolve: () => ({ mode: 'danger-full-access' }) },
+    attachments: { saveImages: async () => [] },
+    on(name, callback) {
+      const listeners = events.get(name) ?? [];
+      listeners.push(callback);
+      events.set(name, listeners);
+      return () => { events.set(name, events.get(name).filter(item => item !== callback)); };
+    },
+    effect: callback => effects.push(callback),
+    get: (key, strict = true) => {
+      if (key === 'dataDir') return native.pluginDataDir;
+      if (key === 'agents' && strict === false) return agents;
+      return undefined;
+    },
+    plugin({ inject, apply }) {
+      if (inject?.includes('skills')) {
+        apply({
+          skills: { registerProvider: () => () => {} },
+          effect: callback => effects.push(callback),
+        });
+      }
+      return () => {};
+    },
+  };
+  const noopPool = {
+    call: async () => ({}),
+    getStatus: () => ({ state: 'stopped', running: false }),
+    getSessionStatus: () => ({ state: 'stopped', running: false }),
+    stopSession: async () => true,
+    stopAll: async () => {},
+    release: async () => true,
+    endTurn: async () => ({ ran: 0, errors: [] }),
+    dispose: async () => {},
+  };
+  const runtime = createUnifiedPlugin(ctx, { __dataDir: native.pluginDataDir }, {
+    computerPool: noopPool,
+    browserPool: noopPool,
+  });
+  t.after(async () => { for (const effect of effects) await effect()(); });
+  const emit = (name, ...args) => { for (const listener of events.get(name) ?? []) listener(...args); };
+
+  const browserWhen = registrationOptions.get('codex_browser_js').when;
+  const computerWhen = registrationOptions.get('codex_computer_js').when;
+  assert.equal(browserWhen({ agent }), false);
+  assert.equal(computerWhen({ agent }), false);
+  // Agent without `skill` tool in either agent or global scope falls back to allowed.
+  assert.equal(browserWhen({ agent: agentWithoutSkill }), true);
+
+  // Unlock browser via slash skill-invocation (requires non-strict ctx.get('agents', false)).
+  emit('session/event', session, {
+    type: 'user/message',
+    data: { source: { kind: 'skill-invocation', name: 'codex-browser-use' } },
+  });
+  assert.equal(browserWhen({ agent }), true);
+  assert.equal(computerWhen({ agent }), false);
+
+  // Unlock computer via tools/result.
+  emit('tools/result', { agent, name: 'skill', arguments: { name: 'codex-computer-use' } }, { isError: false });
+  assert.equal(computerWhen({ agent }), true);
 });

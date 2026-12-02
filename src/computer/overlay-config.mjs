@@ -6,7 +6,7 @@ import { isAbsolute, join, parse, resolve, sep } from 'node:path';
 import { ERROR_CODES, UnifiedError } from '../shared/errors.mjs';
 
 const defaultStrings = {
-  zh: { usingComputer: '正在使用你的电脑', escToCancel: '按 Esc 取消' },
+  zh: { usingComputer: 'DeepSeek Harness 正在使用你的电脑', escToCancel: '按 Esc 取消' },
   en: { usingComputer: 'Codex is using your computer', escToCancel: 'Esc to cancel' },
 };
 const invalid = message => new UnifiedError(message, { code: ERROR_CODES.INVALID_ARGUMENT });

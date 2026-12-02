@@ -66,24 +66,28 @@ test('single-side conflict leaves the other toolset and skill available', async 
   };
   apply(ctx);
   assert.deepEqual([...registered.keys()].sort(), ['codex_computer_js', 'codex_computer_status', 'codex_computer_stop']);
-  assert.equal(commands.size, 2);
+  assert.equal(commands.size, 0);
   assert.equal(ctx.tools.get('codex_browser_js'), undefined);
   assert.deepEqual((await provider.list()).candidates.map(candidate => candidate.name), ['codex-computer-use']);
 });
 
-test('both legacy bundles block all seven primary tools and commands return migration help', async () => {
-  const { ctx, registered, commands } = fixture({
+test('both legacy bundles block all seven primary tools, register no commands or skills, and log migration help', async () => {
+  const { ctx, registered, commands, warnings } = fixture({
     plugins: [{ name: LEGACY_CONFLICT_BUNDLES.computer }, { name: LEGACY_CONFLICT_BUNDLES.browser }],
   });
+  let provider;
+  ctx.plugin = ({ inject, apply: register }) => {
+    assert.deepEqual(inject, ['skills']);
+    register({ skills: { registerProvider: factory => { provider = factory({ invalidate() {} }); } } });
+  };
   apply(ctx);
   assert.equal(registered.size, 0);
-  const agent = { session: { id: 's1' } };
-  for (const name of ['codex-computer-use', 'codex-browser-use']) {
-    const result = await commands.get(name).handler({ agent, rawInput: 'status', attachments: [], signal: new AbortController().signal });
-    assert.equal(result.kind, 'error');
-    assert.match(result.text, /fail-closed/);
-    assert.match(result.text, /dsh plugin remove/);
-  }
+  assert.equal(commands.size, 0);
+  assert.equal(warnings.length, 2);
+  assert(warnings.every(text => /fail-closed/.test(text)));
+  assert(warnings.some(text => /dsh plugin remove dsh-codex-computer-use/.test(text)));
+  assert(warnings.some(text => /dsh plugin remove dsh-codex-browser-use/.test(text)));
+  assert.deepEqual((await provider.list()).candidates, []);
 });
 
 test('sidebar-control and builtin_browser coexist without fail-closed', () => {

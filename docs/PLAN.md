@@ -121,7 +121,7 @@ flowchart LR
     SB["sidebar.right 预览面板 / IAB 工具栏"]
   end
   subgraph Host["DSH Host 进程（src/index.mjs）"]
-    TOOLS["工具注册 + 命令 + 生命周期"]
+    TOOLS["工具注册 + Skill 镜像 + 生命周期"]
     FEED["LiveFeed 旁路通道（rpc / long-poll）"]
     APPR["统一审批 + 授权缓存"]
   end
@@ -150,7 +150,7 @@ dsh-codex-computer-use-unified/
 ├── src/                    # Host 半（ESM，无构建）
 │   ├── index.mjs           # apply(ctx, config)：薄入口
 │   ├── config.mjs          # computer.* / browser.* 命名空间 + 旧键别名
-│   ├── host/               # tools.computer / tools.browser / commands / lifecycle / screenshots / status / feed
+│   ├── host/               # tools.computer / tools.browser / skills / native-skills / lifecycle / screenshots / status / livefeed / settings-api / ui-assets / conflicts
 │   ├── shared/             # ipc / pools / approval / discovery / images / errors / frame-codec / logging
 │   ├── computer/           # worker / controller / app-consent / sky-loader / overlay-config
 │   └── browser/            # worker / node-repl-adapter / repl-eval / browser-cua / access-broker / elicitation / frames
@@ -182,7 +182,7 @@ dsh-codex-computer-use-unified/
 
 | 入口 | 来源 | Client 视图 | 备注 |
 |---|---|---|---|
-| 原生 Skill 运行时镜像：`codex-computer-use` / `codex-browser-use`（P9-01 起建，P10-01 按 D23 切换） | 子插件 `ctx.plugin({inject:['skills']})` + `registerProvider`（唯一源自本机 Codex Desktop，无降级回退） | —（进入 `<available_skills>` 与 `skill()` 加载） | 宿主进程在沙箱外只读镜像本机 Codex 的 `plugins/computer-use` 与 `plugins/chrome`（排除 `plugins/browser` IAB）至 `<pluginDataDir>/native-skills/<codexVersion>/`；不修改镜像原文，在 `provider.get()` 正文顶部动态注入精炼 DSH 宿主适配头（映射工具名、`title`、`confirm:true` 与 `status/stop`）。注册名保持 `codex-computer-use` / `codex-browser-use`（兼顾 Slash 命令与防撞名）；`toolActivation: 'skill'`（默认）下按 `when` 解锁对应工具集，缺 `skills`/`skill` 工具时自动降级常驻 |
+| 原生 Skill 运行时镜像：`codex-computer-use` / `codex-browser-use`（P9-01 起建，P10-01 按 D23 切换，D26 改为纯 Skill 入口） | 子插件 `ctx.plugin({inject:['skills']})` + `registerProvider`（唯一源自本机 Codex Desktop，无降级回退） | —（进入 `<available_skills>`、`skill()` 与 `/` 技能触发） | 宿主进程在沙箱外只读镜像本机 Codex 的 `plugins/computer-use` 与 `plugins/chrome`（排除 `plugins/browser` IAB）至 `<pluginDataDir>/native-skills/<codexVersion>/`；不修改镜像原文，在 `provider.get()` 正文顶部动态注入精炼 DSH 宿主适配头（映射工具名、`title`、`confirm:true` 与 `status/stop`）。注册名保持 `codex-computer-use` / `codex-browser-use` 且不注册同名斜杠指令（D26，避免 `/` 菜单重复与行首抢占）；`toolActivation: 'skill'`（默认）下按 `when`（`skill()` 结果或 `skill-invocation`）解锁对应工具集，缺 `skills`/`skill` 工具时自动降级常驻 |
 | `codex_computer_js`（P9-02 起建，P10-03 按 D23 统一至受控 `sky`） | 新增（对称 `codex_browser_js`） | ActivityRow（流式读取 `title` 为主摘要） | 独立 computer worker 内的加固持久 JS REPL（前置必填 `title`；P10 彻底统一为受控 `import("@oai/sky")` → `sky.*`，对齐原生 `computer-use/docs/api.md` Window2/3 契约，不再保留 `globalThis.cua` 双接口；截图自动发射附件、返回轻量化元数据） |
 | `codex_computer_status` / `codex_computer_stop`（P9-02，D19） | 新增（对称 `codex_browser_status`/`_stop`） | 紧凑 ActivityRow | 仅只读环境诊断与显式停止 worker（不诱导常规必走） |
 | `codex_computer_read` / `codex_computer_action`（旧工具，D19） | B（默认隐藏：`computer.legacyTools: false`） | ActivityRow（历史日志永久保留 toolview） | 显式开启 `computer.legacyTools: true` 时注册；并入 P8 修复（`text_mode: 'focus'` 默认、控件树保留、`query`、`set_value` 预检、错误根因、`paste`/`get_window`/`disable_diff`） |
@@ -323,8 +323,9 @@ dsh-codex-computer-use-unified/
 | D23 | 复用本机 Codex 原生 Skill 与双侧兼容层（用户拍板，修订 D19/D21，2026-12-01） | ① 仅复用后两者：本机 Codex Desktop 原生 `plugins/computer-use`（桌面）与 `plugins/chrome`（外部浏览器），继续排除 `plugins/browser`（IAB）；② **无降级回退**：移除仓库内原创 `skills/` 副本与 `package.json` `"skills"` 打包项，由宿主进程在沙箱外只读镜像至 `<pluginDataDir>/native-skills/<codexVersion>/`（不修改原生文件，不入 git/`.tgz`），并在 `provider.get()` 正文顶部动态注入极薄 DSH 宿主适配头；③ **注册名采用方案一**：保持 DSH 注册名为 `codex-computer-use` / `codex-browser-use`（兼顾 Slash 命令与防撞名；电脑侧描述附简明中文触发提示）；④ **电脑侧接口采用方案一**：`codex_computer_js` 彻底统一为受控 `import("@oai/sky")` → `sky.*`（对齐 `computer-use/docs/api.md` Window2/3 契约，不再保留 `globalThis.cua` 双接口）；⑤ 采用词法重写 `import(...)` → 白名单 `__cxuImport(...)`（零 Node 实验 flag + VM 硬拦截纵深防御）同时支持 `@oai/sky` 与 `.../scripts/browser-client.mjs` | §0.5、§4、§5 P10、§7、P10-01..04 |
 | D24 | `codex_computer_js` 工具描述与输出渲染对齐原生 `node_repl`（同配置对照实测后用户拍板，2026-12-02） | ① 移除 `codex_computer_js.description` 中「优先用 AX 控件编号」的策略偏向，改为对齐原生 `mcp__node_repl__js` 的 REPL 契约说明（`nodeRepl.write`、默认截屏、`globalThis`、操作策略交原生 Skill）；② `renderComputerJsResult` 对齐原生 `node_repl` 返回格式，仅向模型输出显式 `outputs` 文本与纯图片块（去除外层 JSON 信封、`coordinate_note`、`screenshot_id=` 行与末尾表达式回显；仅在重置/截断/丢帧/实际缩放时附加极简提示，全空兜底 `(no output)`），同时保留结构化 `value` 供 `output.schema` 与 `presentationMeta` 使用 | §4、P10-05、tools.computer.mjs |
 | D25 | 电脑侧 Skill 目录描述改为定向替换 `from ChatGPT`（用户拍板，修订 D23，2026-12-02） | 移除 `NATIVE_SKILL_SPECS.computer.descriptionSuffix` 中文后缀与提前暴露的工具名，改为仅定向正则替换 `/\bfrom ChatGPT\b/gu` → `from DeepSeek Harness`（未命中时无损透传原生描述），与原版极简目录风格和浏览器侧保持一致，同时消除宿主身份冲突 | §4、native-skills.mjs、skills.mjs |
+| D26 | 彻底移除同名斜杠指令，改为纯 Skill 入口（用户拍板，修订 D19/D23，2026-12-02） | 删除 `src/host/commands.mjs` 与 `registerCommands`，不再注册 `/codex-computer-use` 与 `/codex-browser-use` 指令，同步移除 `createSkillActivationGate` 专供指令的死方法 `activate`；消除 DSH `/` 菜单重复展示与行首指令抢占同名 Skill 的冲突，统一由原生 Skill 触发（用户 `/codex-*-use` 或模型 `skill()`）解锁工具集，状态与停止由设置页及 `*_status`/`*_stop` 工具承担 | §2–§4、index.mjs、skills.mjs、P10-07 |
 
-新决策先追加到 [TRACKER.md](TRACKER.md) 的决策日志（D26 起编号），影响规格时再同步修改本文件对应章节。
+新决策先追加到 [TRACKER.md](TRACKER.md) 的决策日志（D27 起编号），影响规格时再同步修改本文件对应章节。
 
 ---
 

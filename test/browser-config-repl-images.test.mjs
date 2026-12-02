@@ -5,6 +5,7 @@ import { MAX_OUTPUT_CHAR_BUDGET, NodeReplAdapter, sanitizeResponseMeta } from '.
 import { ReplEvaluator, rewriteTopLevelDeclarations, unwrapDisplayBridgeArg } from '../src/browser/repl-eval.mjs';
 import { createNativeBrowserImportResolver, normalizeModuleSpecifier } from '../src/browser/worker.mjs';
 import { detectImageMediaType, normalizeImageInput } from '../src/shared/images.mjs';
+import { validateWorkerMessage } from '../src/shared/ipc.mjs';
 
 const MINIMAL_JPEG = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00, 0xff, 0xd9]);
 const MINIMAL_PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x00]);
@@ -364,4 +365,67 @@ test('ReplEvaluator importResolver runs the native control-chrome bootstrap acro
   assert.deepEqual(blocked.value, ['UnifiedError', 'INVALID_ARGUMENT']);
   const readonly = await evaluator.evaluate(`__cxuImport = 1; Object.getOwnPropertyDescriptor(globalThis, '__cxuImport').writable`);
   assert.equal(readonly.value, false);
+});
+
+// --- P10-08: strict JSON sanitization for response_meta and notifications ------------------------
+
+test('P10-08 sanitizeResponseMeta and recordNotification produce strict IPC-valid JSON', () => {
+  const sparse = [1, undefined, Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY];
+  sparse[6] = 'tail';
+  const raw = {
+    'codex/browserUse': true,
+    dropped: undefined,
+    'codex/toolSurface': {
+      kind: 'browserUse',
+      backend: 'chrome',
+      browserFamily: 'edge',
+      browserId: '1',
+      history: { provider: 'chrome', browser_id: '1', screenshot: undefined },
+    },
+    numbers: sparse,
+    createdAt: new Date('2026-12-02T07:00:00.000Z'),
+    badDate: new Date('not-a-date'),
+    pageUrl: new URL('https://example.test/path'),
+    big: 123n,
+  };
+
+  const sanitized = sanitizeResponseMeta(raw);
+  assert.equal(Object.hasOwn(sanitized, 'dropped'), false);
+  assert.equal(Object.hasOwn(sanitized['codex/toolSurface'].history, 'screenshot'), false);
+  assert.deepEqual(sanitized['codex/toolSurface'].history, { provider: 'chrome', browser_id: '1' });
+  assert.deepEqual(sanitized.numbers, [1, null, null, null, null, null, 'tail']);
+  assert.equal(sanitized.createdAt, '2026-12-02T07:00:00.000Z');
+  assert.equal(sanitized.badDate, null);
+  assert.equal(sanitized.pageUrl, 'https://example.test/path');
+  assert.equal(sanitized.big, '123n');
+
+  const adapter = new NodeReplAdapter({ accessEnv: ACCESS_ENV, browserService: { handleRpc() {} } });
+  const collector = adapter.beginExecution();
+  adapter.recordResponseMeta(raw);
+  adapter.recordResponseMeta(['ignored-array']);
+  adapter.recordResponseMeta(new Date());
+  adapter.recordNotification({ kind: 'event', omitted: undefined, list: [undefined, Number.NaN], when: new Date('2026-12-02T07:00:00.000Z') });
+  adapter.recordNotification(undefined);
+  adapter.recordNotification('{"ok":true,"nested":{"x":1}}');
+  adapter.recordNotification('plain text notice');
+  adapter.endExecution();
+
+  assert.equal(Object.hasOwn(collector.responseMeta, 'dropped'), false);
+  assert.equal(Object.hasOwn(collector.responseMeta['codex/toolSurface'].history, 'screenshot'), false);
+  assert.deepEqual(collector.notifications, [
+    { kind: 'event', list: [null, null], when: '2026-12-02T07:00:00.000Z' },
+    { ok: true, nested: { x: 1 } },
+    'plain text notice',
+  ]);
+  assert.doesNotThrow(() => validateWorkerMessage({
+    v: 1,
+    type: 'result',
+    id: 'ipc-json',
+    sessionId: 'sess-1',
+    callId: 'call-1',
+    value: {
+      response_meta: collector.responseMeta,
+      notifications: collector.notifications,
+    },
+  }, 'browser'));
 });

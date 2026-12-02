@@ -65,12 +65,13 @@ dsh plugin --profile desktop remove dsh-codex-computer-use-unified
 
 ## 使用方式
 
-### 斜杠命令
+### Skill 触发（纯 Skill 入口）
 
-插件在输入框 `/` 与 `+` 菜单中注册两条命令（支持附带图片/文件附件）：
+本插件采用**纯 Skill 入口**，不再注册同名的斜杠指令（避免 DSH `/` 菜单重复展示与行首指令抢占同名 Skill）：
 
-- `/codex-computer-use <任务描述 | status | stop>`：提交桌面任务，或零 token 检查本机 `@oai/sky` 状态 / 立即停止本会话电脑操控并释放原生状态条。
-- `/codex-browser-use <任务描述 | status | stop>`：提交外部浏览器任务，或零 token 检查扩展与运行时状态 / 立即停止本会话浏览器工作进程与授权管道。
+- **用户输入触发**：在对话框输入 `/codex-computer-use` 或 `/codex-browser-use` 触发 DSH 原生 Skill 注入，同轮自动解锁对应工具集。
+- **模型按需触发**：直接描述桌面或浏览器操作任务，由模型按需调用 `skill({ name: 'codex-computer-use' })` 或 `skill({ name: 'codex-browser-use' })`。
+- **查看状态与停止**：打开 **设置 → 电脑操控 / 浏览器操控** 查看诊断信息，或通过 `codex_computer_status` / `codex_computer_stop`、`codex_browser_status` / `codex_browser_stop` 工具查询状态与停止当前会话的 worker。
 
 ### 注册工具（7 个；开启 `computer.legacyTools` 后 9 个）
 
@@ -88,7 +89,7 @@ dsh plugin --profile desktop remove dsh-codex-computer-use-unified
 ### Skill 与工具解锁
 
 - 两套 Skill（`codex-computer-use` / `codex-browser-use`）来自本机 Codex Desktop 原生插件的**运行期只读镜像**（`<pluginDataDir>/native-skills/<codexVersion>/`，排除 IAB `plugins/browser`），不随插件分发、不做任何内置文案降级；Codex 升级后镜像目录按版本自动重建并清理旧版本，镜像中的 `scripts/browser-client.mjs` 仅为 2 行纯注释占位桩（真实入口由 `codex_browser_js` 的白名单加载器接管）。
-- 默认 `toolActivation: 'skill'`：电脑侧与浏览器侧工具分别由 `codex-computer-use`、`codex-browser-use` 两个 Skill 解锁。在本会话调用 `skill({ name: 'codex-computer-use' })` 或执行 `/codex-computer-use` 后，对应工具集即进入模型工具表。
+- 默认 `toolActivation: 'skill'`：电脑侧与浏览器侧工具分别由 `codex-computer-use`、`codex-browser-use` 两个 Skill 解锁。在本会话调用 `skill({ name: 'codex-computer-use' })` 或在输入框输入 `/codex-computer-use` 触发原生 Skill 注入后，对应工具集即进入模型工具表。
 - 需要工具始终常驻（例如自定义提示词或自动化脚本直接调用工具名）时，配置 `toolActivation: 'always'`。
 - 宿主缺少 `skills` 服务或 `skill` 工具时，插件自动降级为常驻，不会因最小 profile 丢工具。
 

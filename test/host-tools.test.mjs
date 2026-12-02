@@ -82,6 +82,7 @@ async function fixture(t, config = {}, overrides = {}, host = {}) {
   const tools = new Map(host.skills ? [['skill', { name: 'skill' }]] : []);
   const registrationOptions = new Map();
   const commands = new Map();
+  const injectedDeps = [];
   const agents = new Map();
   const events = new Map();
   const effects = [];
@@ -131,6 +132,7 @@ async function fixture(t, config = {}, overrides = {}, host = {}) {
       },
     },
     inject: (deps, callback) => {
+      injectedDeps.push([...deps]);
       if (deps.includes('commands')) callback({ commands: { register: command => commands.set(command.name, command) } });
     },
   };
@@ -157,7 +159,7 @@ async function fixture(t, config = {}, overrides = {}, host = {}) {
   t.after(async () => { for (const effect of effects) await effect()(); });
   const emit = (name, ...args) => { for (const listener of [...(events.get(name) ?? [])]) listener(...args); };
   return {
-    ctx, runtime, tools, registrationOptions, commands, agents, events, emit, effects, guards, guardDisposers,
+    ctx, runtime, tools, registrationOptions, commands, injectedDeps, agents, events, emit, effects, guards, guardDisposers,
     skillProviderDisposers, state, ...pools,
   };
 }
@@ -194,13 +196,14 @@ function assertCanonicalOutput(tool, value) {
     `${tool.name} canonical output violates output.schema: ${JSON.stringify(value)}`);
 }
 
-test('plugin registers seven primary tools and two commands with structured output and validation', async t => {
-  const { tools, commands } = await fixture(t);
+test('plugin registers seven primary tools and no commands with structured output and validation', async t => {
+  const { tools, commands, injectedDeps } = await fixture(t);
   assert.deepEqual([...tools.keys()].sort(), [
     'codex_browser_js', 'codex_browser_setup', 'codex_browser_status', 'codex_browser_stop',
     'codex_computer_js', 'codex_computer_status', 'codex_computer_stop',
   ]);
-  assert.deepEqual([...commands.keys()].sort(), ['codex-browser-use', 'codex-computer-use']);
+  assert.equal(commands.size, 0);
+  assert.equal(injectedDeps.some(deps => deps.includes('commands')), false);
   for (const tool of tools.values()) {
     assert.notDeepEqual(tool.output.schema, {});
     assert.equal(typeof tool.output.render, 'function');
@@ -377,6 +380,28 @@ test('preview attachment failure does not alter the model result or leak errors'
   assert(!warnings[0].includes('disk full'));
 });
 
+test('P10-08 filters internal browser RPC names from card detail while keeping readable verbs', async t => {
+  const { tools, browserPool } = await fixture(t);
+  const tool = tools.get('codex_browser_js');
+  for (const internalAction of ['tab_ax_get_state', 'tab_screenshot', 'browser_get', 'browsers_list', 'playwright_click']) {
+    browserPool.call = async () => ({
+      ok: true, has_result: false, outputs: [], notifications: [], screenshots: [],
+      _cxu_preview: { browserName: 'Microsoft Edge', lastAction: internalAction },
+    });
+    const result = await tool.execute({ code: '1' }, makeExec());
+    const meta = tool.output.presentationMeta({}, result).cxu;
+    assert.equal(meta.app, 'Microsoft Edge');
+    assert.equal(meta.detail, undefined, `${internalAction} must not leak into meta.cxu.detail`);
+  }
+
+  browserPool.call = async () => ({
+    ok: true, has_result: false, outputs: [], notifications: [], screenshots: [],
+    _cxu_preview: { browserName: 'Microsoft Edge', lastAction: 'click' },
+  });
+  const clickResult = await tool.execute({ code: '1' }, makeExec());
+  assert.equal(tool.output.presentationMeta({}, clickResult).cxu.detail, 'click');
+});
+
 test('status tools are read-only and worker configuration is namespaced and private', async t => {
   const { tools, computerPool, browserPool } = await fixture(t, { computer: { legacyTools: true } });
   const computer = await tools.get('codex_computer_status').execute({}, makeExec());
@@ -496,8 +521,8 @@ test('confirm=true requires a person in workspace-write and danger-full-access +
   assert.equal(browserPool.calls.length, before);
 });
 
-test('screenshot persistence failures use executed outcome and commands cover status stop steer and attachment rejection', async t => {
-  const { tools, commands, state, computerPool, browserPool } = await fixture(t);
+test('screenshot persistence failures use executed outcome', async t => {
+  const { tools, state } = await fixture(t);
   state.failSave = true;
   await assert.rejects(() => tools.get('codex_browser_js').execute({ code: '1' }, makeExec()), error => {
     assert.equal(error.code, 'ACTION_REFRESH_FAILED');
@@ -505,25 +530,6 @@ test('screenshot persistence failures use executed outcome and commands cover st
     return true;
   });
   state.failSave = false;
-
-  const steered = [];
-  const agent = { session: { id: 'session-1', turn: 1 }, steer: message => steered.push(message) };
-  const signal = new AbortController().signal;
-  for (const name of ['codex-computer-use', 'codex-browser-use']) {
-    const command = commands.get(name);
-    const status = await command.handler({ agent, rawInput: 'status', attachments: [], signal });
-    assert.equal(status.kind, 'success', `${name}: ${status.text}`);
-    assert.equal((await command.handler({ agent, rawInput: 'stop', attachments: [{ type: 'image' }], signal })).kind, 'error');
-    assert.equal((await command.handler({ agent, rawInput: 'stop', attachments: [], signal })).kind, 'success');
-    assert.equal((await command.handler({ agent, rawInput: '', attachments: [], signal })).kind, 'error');
-    const attachment = { type: 'image', attachment: { attachmentId: 'source' } };
-    assert.equal((await command.handler({ agent, rawInput: 'do task', attachments: [attachment], signal })).kind, 'success');
-  }
-  assert(computerPool.stops.includes('session-1'));
-  assert(browserPool.stops.includes('session-1'));
-  assert.equal(steered.length, 2);
-  assert(steered.every(message => message.role === 'user' && message.source.kind === 'user' && Object.isFrozen(message)));
-  assert(steered.every(message => message.content[0].attachment.attachmentId === 'source'));
 });
 
 test('computer and browser REPL tools put title first, preserve metadata and validate canonical output', async t => {
@@ -734,11 +740,14 @@ test('legacyTools false hides discrete tools and true exposes their P8 parameter
   ]) assertCanonicalOutput(tool, await tool.execute(args, makeExec()));
 });
 
-test('skill activation gates unlock independently, commands activate and steer, and minimal hosts fall back', async t => {
+test('skill activation gates unlock independently via skill tool and skill-invocation events, and minimal hosts fall back', async t => {
   const active = await fixture(t, {}, {}, { skills: true });
+  assert.equal(Object.hasOwn(active.runtime.skillGates.computer, 'activate'), false);
+  assert.equal(active.runtime.skillGates.computer.activate, undefined);
+  assert.equal(Object.hasOwn(active.runtime.skillGates.browser, 'activate'), false);
+  assert.equal(active.runtime.skillGates.browser.activate, undefined);
   const agent = {
     session: { id: 'session-1', turn: 1, requestHeader: () => ({ tools: [] }) },
-    steer(message) { this.message = message; },
   };
   const computerWhen = active.registrationOptions.get('codex_computer_js').when;
   const browserWhen = active.registrationOptions.get('codex_browser_js').when;
@@ -755,17 +764,6 @@ test('skill activation gates unlock independently, commands activate and steer, 
   assert.equal(browserWhen({ agent: other }), true);
   assert.equal(computerWhen({ agent: other }), false);
   assert.equal(browserWhen({ agent }), false);
-  const result = await active.commands.get('codex-browser-use').handler({
-    agent, rawInput: 'read the docs', attachments: [], signal: new AbortController().signal,
-  });
-  assert.equal(result.kind, 'success');
-  assert.equal(browserWhen({ agent }), true);
-  assert.match(agent.message.content[0].text, /codex_browser_js/);
-  assert.match(agent.message.content[0].text, /codex-browser-use Skill/);
-  await active.commands.get('codex-computer-use').handler({
-    agent, rawInput: 'edit notes', attachments: [], signal: new AbortController().signal,
-  });
-  assert.match(agent.message.content[0].text, /codex_computer_js/);
 
   const always = await fixture(t, { toolActivation: 'always' }, {}, { skills: true });
   assert.equal(always.registrationOptions.get('codex_computer_js').when({ agent: {} }), true);
@@ -781,7 +779,7 @@ test('tool guard, skill provider and activation gates dispose with the plugin li
     name: 'codex_computer_action', arguments: { action: 'launch_app', app: '1Password.exe' },
   }).reason, /密码管理器/);
   const agent = { session: { id: 's', requestHeader: () => ({ tools: [] }) } };
-  current.runtime.skillGates.computer.activate(agent);
+  current.emit('tools/result', { name: 'skill', arguments: { name: 'codex-computer-use' }, agent }, { isError: false });
   assert.equal(current.runtime.skillGates.computer.when({ agent }), true);
   for (const effect of current.effects) await effect()();
   assert.equal(current.guardDisposers.length, 1);
@@ -823,7 +821,7 @@ test('strict Cordis proxy activates seven tools and executes both read-only stat
     on: () => {}, effect: callback => effects.push(callback),
     get: key => key === 'dataDir' ? dataDir : undefined,
     inject: (deps, callback) => {
-      if (deps.includes('commands')) callback({ commands: { register: command => commands.set(command.name, command) } });
+      if (deps.includes('commands')) throw new Error('plugin must not inject commands');
       else if (deps.includes('skills')) return;
       else {
         assert.deepEqual(deps, ['webServer', 'connection']);
@@ -846,7 +844,7 @@ test('strict Cordis proxy activates seven tools and executes both read-only stat
   t.after(async () => { for (const effect of effects) await effect()(); });
   assert.equal(runtime.pluginDataDir, dataDir);
   assert.equal(tools.size, 7);
-  assert.equal(commands.size, 2);
+  assert.equal(commands.size, 0);
   const computer = await tools.get('codex_computer_status').execute({}, makeExec('strict-session'));
   const browser = await tools.get('codex_browser_status').execute({}, makeExec('strict-session'));
   assert.equal(typeof computer.runtime_found, 'boolean');

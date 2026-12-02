@@ -50,8 +50,14 @@ const MAX_RESPONSE_META_DEPTH = 8;
 const BASE64_DATA_URL_RE = /^data:([^;,]+);base64,([A-Za-z0-9+/=\s]+)$/i;
 
 export function sanitizeResponseMeta(value, depth = 0, ancestors = new Set()) {
-  if (value === null || value === undefined || typeof value === 'boolean' || typeof value === 'number') {
+  if (value === null || typeof value === 'boolean') {
     return value;
+  }
+  if (value === undefined) {
+    return undefined;
+  }
+  if (typeof value === 'number') {
+    return Number.isFinite(value) ? value : null;
   }
   if (typeof value === 'bigint') {
     return `${value}n`;
@@ -74,6 +80,12 @@ export function sanitizeResponseMeta(value, depth = 0, ancestors = new Set()) {
   if (ArrayBuffer.isView(value)) {
     return `[Binary ${value.byteLength} bytes]`;
   }
+  if (value instanceof Date) {
+    return Number.isFinite(value.getTime()) ? value.toISOString() : null;
+  }
+  if (value instanceof URL) {
+    return sanitizeResponseMeta(value.href, depth, ancestors);
+  }
   if (typeof value !== 'object') {
     return String(value);
   }
@@ -86,11 +98,16 @@ export function sanitizeResponseMeta(value, depth = 0, ancestors = new Set()) {
   ancestors.add(value);
   try {
     if (Array.isArray(value)) {
-      return value.map(item => sanitizeResponseMeta(item, depth + 1, ancestors));
+      return Array.from(value, item => {
+        const sanitized = sanitizeResponseMeta(item, depth + 1, ancestors);
+        return sanitized === undefined ? null : sanitized;
+      });
     }
     const out = {};
     for (const [k, v] of Object.entries(value)) {
-      out[k] = sanitizeResponseMeta(v, depth + 1, ancestors);
+      if (v === undefined) continue;
+      const sanitized = sanitizeResponseMeta(v, depth + 1, ancestors);
+      if (sanitized !== undefined) out[k] = sanitized;
     }
     return out;
   } finally {
@@ -321,14 +338,16 @@ export class NodeReplAdapter {
     if (collector.notifications.length >= MAX_NOTIFICATION_ITEMS) return;
     if (typeof item === 'string') {
       try {
-        collector.notifications.push(JSON.parse(item));
+        const sanitized = sanitizeResponseMeta(JSON.parse(item));
+        if (sanitized !== undefined) collector.notifications.push(sanitized);
         return;
       } catch {
         collector.notifications.push(truncateText(item, 16_000));
         return;
       }
     }
-    collector.notifications.push(item);
+    const sanitized = sanitizeResponseMeta(item);
+    if (sanitized !== undefined) collector.notifications.push(sanitized);
   }
 
   recordImage(input) {
@@ -355,8 +374,12 @@ export class NodeReplAdapter {
 
   recordResponseMeta(meta) {
     const collector = this.activeCollector;
-    if (!collector || !meta || typeof meta !== 'object') return;
-    Object.assign(collector.responseMeta, sanitizeResponseMeta(meta));
+    if (!collector || !meta || typeof meta !== 'object' || Array.isArray(meta)) return;
+    const sanitized = sanitizeResponseMeta(meta);
+    if (!sanitized || typeof sanitized !== 'object' || Array.isArray(sanitized)) return;
+    for (const [k, v] of Object.entries(sanitized)) {
+      if (v !== undefined) collector.responseMeta[k] = v;
+    }
   }
 
   rawBrowserRpc(request) {
@@ -525,7 +548,7 @@ export class NodeReplAdapter {
       try {
         await runWithTimeout(() => hook.run(), hook.timeoutMs ?? 5000);
       } catch (error) {
-        errors.push(error.message);
+        errors.push(error?.message ?? String(error));
       }
     }
     return { ran: this.afterSubmittedCodeHooks.size, errors };
