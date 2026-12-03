@@ -253,7 +253,6 @@ function SettingsSwitch({ label, checked, disabled, toggle }: { label: string; c
 function applyComputerConfig(snapshot: ComputerSettingsResponse, config: SavedSettingsConfig): ComputerSettingsResponse {
   const overlay = config.computer.overlay
   return { ...snapshot, config: { ...snapshot.config,
-    appearance: config.appearance, useLocalCodexAssets: config.assets.useLocalCodexAssets,
     overlay: { ...snapshot.config.overlay, ...overlay, effectiveAccentColor: overlay.accentColor ?? snapshot.config.overlay.effectiveAccentColor },
   } }
 }
@@ -315,27 +314,15 @@ export function ComputerSettingsSection({ t: translate, locale, onConfigSaved, a
         {snapshot.config.allowedAppsFilter.length > 0 && <SettingsRow label={t('settings.computer.filter')}
           detail={<bdi>{snapshot.config.allowedAppsFilter.join(', ')}</bdi>} />}
       </SettingsPanel>
-      <SettingsPanel title={t('settings.computer.appearance')}>
+      <SettingsPanel title={t('settings.computer.overlayPanel')}>
         {!snapshot.configWritable && <p className="cxu-settings-note">{t('settings.readOnly')}</p>}
         <SettingsFeedback feedback={feedback} kind="save" t={t} />
-        <SettingsRow label={t('settings.computer.cardAppearance')}>
-          <div className="cxu-settings-segments" role="group" aria-label={t('settings.computer.cardAppearance')}>
-            {(['codex', 'host'] as const).map(value => <button key={value} className="cxu-settings-button" type="button"
-              aria-pressed={snapshot.config.appearance === value} disabled={disabled} onClick={() => {
-                if (snapshot.config.appearance !== value) void save({ appearance: value })
-              }}>{value === 'codex' ? 'Codex' : t('settings.computer.hostAppearance')}</button>)}
-          </div>
-        </SettingsRow>
         <SettingsRow label={t('settings.computer.overlay')}>
           <SettingsSwitch label={t('settings.computer.overlay')} checked={snapshot.config.overlay.enabled} disabled={disabled}
             toggle={() => { void save({ computer: { overlay: { enabled: !snapshot.config.overlay.enabled } } }) }} />
         </SettingsRow>
         <AccentControls key={snapshot.config.overlay.accentColor ?? ''} overlay={snapshot.config.overlay} disabled={disabled} t={t}
           save={accentColor => { void save({ computer: { overlay: { accentColor } } }) }} />
-        <SettingsRow label={t('settings.computer.localAssets')} detail={t('settings.computer.localAssetsHelp')}>
-          <SettingsSwitch label={t('settings.computer.localAssets')} checked={snapshot.config.useLocalCodexAssets} disabled={disabled}
-            toggle={() => { void save({ assets: { useLocalCodexAssets: !snapshot.config.useLocalCodexAssets } }) }} />
-        </SettingsRow>
       </SettingsPanel>
     </>}
   </div>

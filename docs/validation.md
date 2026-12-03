@@ -429,3 +429,12 @@ Windows 安装版 DSH `0.2.2-rc.5` 通过 `dsh --profile web --patch <临时启�
   - `node scripts/visual/run-dpi-matrix.mjs`：exit `0`，3 档 DPI（`1.0` / `1.25` / `1.5`）全绿——Activity **16/16**、Browser **22/22**、§4.4 **7/7**、Handoff **4/4**、`cleanup: { portClosed: true, processTree: [], chromeProfiles: [] }` 零残留。
   - `npm pack --pack-destination .tmp`：产出 `.tmp/dsh-codex-computer-use-unified-0.1.0.tgz`（**59 文件 / 213.5 kB**，unpacked 697.2 kB，SHA-1 `935c3d7e356594361f89f5669d5aced57ec57f05`）；`tar -tzf` 审计确认含 `package/lib/client.js` 与 `package/src/host/native-skills.mjs`，**彻底零 `skills/` 文件、零 `.research/`、`golden/` 或 OpenAI 专有资产**。
   - 剩余人工项：`desktop` profile 实机终验 `U4/U5`（原生 Skill 运行时镜像按需加载、`codex_computer_js` 原生 `sky` 剧本、`codex_browser_js` 原生 `control-chrome` 外部扩展多步任务与人工接管）。
+
+## P11 · DSH 宿主风格与设置精简
+
+- `npm run build:client`、`npm run check` 与 `git diff --check` 通过。最终客户端产物为 120,682 B。图片画廊已核对 DSH `0.2.2-rc.5` 的 Factory 输入和 `fallback` 契约。定向回归覆盖原生画廊委派、宿主未挂载画廊时的缩略图，以及混合来源图片。
+- 全量单测首轮 444/444 通过。加入图片降级后，并行与串行复跑均为 443/444，失败项是 [Windows 强制结束工作进程用例](../test/p6-lifecycle-regression.test.mjs#L401)，浏览器端返回 `IPC_STOP_FAILED`。单独运行及在改造前的 `14ccbc5` 独立工作树中均复现。客户端、浏览器和设置定向测试 41/41 通过。
+- 独立 Chrome 测试中，工具行 16/16、浏览器卡片 22/22、浏览器行为回归 7/7 通过。100%、125%、150% 三档的布局和接管用例均通过。重新生成并复比四张亮暗基线，差异为 0 像素。 [工具行截图](validation-assets/p11-harness-activity.png) · [浏览器卡片截图](validation-assets/p11-harness-browser.png) · [基线清单](../test/visual/baselines/manifest.json)
+- 隔离 DSH Web 宿主以合成模型与浏览器预览帧运行 [DPI 验证](../scripts/visual/run-web-dpi.mjs)。100%、125%、150% 下的中英文和亮暗主题共 12/12 组合通过。会话日志验证调用记录、浏览器预览刷新与回放、侧栏、设置和确认拒绝。检查记录中没有 DOM 溢出、未翻译键或控制台错误。临时 Web 端口 `64085` 和夹具端口 `64674` 均已关闭，工作进程树和临时配置均已清理。 [浅色 Web](validation-assets/p11-web-dpi-100-light-zh.png) · [深色工具行](validation-assets/p11-web-dpi-150-activity-dark-zh.png)
+- 安装包共 56 个文件、194,349 B，SHA-1 为 `f13571b76ac00cd654b5e750e25dc487503baaba`。包内客户端与构建产物逐字节匹配。 [安装包](../.tmp/dsh-codex-computer-use-unified-0.1.0.tgz)
+- 本轮宿主验证范围为隔离 Web profile，Desktop 实际桌面操作及真实外部浏览器接管属于 U4/U5 实机终验。

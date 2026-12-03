@@ -1,8 +1,12 @@
+import { useLayoutEffect, useState } from 'react'
 import { flushSync } from 'react-dom'
 import { createRoot } from 'react-dom/client'
 import { BrowserUseCard } from '../../client/src/browser/BrowserUseCard'
 import type { BrowserUseCardProps } from '../../client/src/browser/BrowserUseCard'
 import { BrowserJsToolView } from '../../client/src/browser/BrowserToolView'
+import { BrowserPreviewPane } from '../../client/src/browser/BrowserPreviewPane'
+import { browserPanelStore } from '../../client/src/browser/panel-store'
+import { browserCallKey } from '../../client/src/feed'
 import { ComputerToolView } from '../../client/src/computer/ComputerToolView'
 import { ActivityRow } from '../../client/src/computer/ActivityRow'
 import type { ToolViewProps } from '../../client/src/types'
@@ -56,14 +60,38 @@ export function BrowserFixtureMatrix() {
     {(['light', 'dark'] as const).map(theme => <section key={theme} className="panel" data-panel={theme}>
       <h2>{theme === 'light' ? 'Light' : 'Dark'}</h2>
       {browserMatrix.filter(cell => cell.theme === theme).map(cell => <BrowserFixture key={cell.id} {...cell} dark={theme === 'dark'} />)}
+      <div className="fixture browser-fixture-group" data-browser-fixture="decoded-preview">
+        <div className="fixture-label">Decoded preview</div>
+        <BrowserUseCard theme={theme} state="active" title="Review release notes" src={firstFrame}
+          cursor={{ x: 166, y: 92, width: 320, height: 180 }} />
+      </div>
+      <div className="fixture browser-fixture-group" data-browser-fixture="handoff-preview">
+        <div className="fixture-label">Handoff</div>
+        <BrowserUseCard theme={theme} state="handoff" title="Review release notes" src={nextFrame}
+          handoff={{ reason: 'authentication' }} openTarget={() => {}} />
+      </div>
     </section>)}
   </div>
+}
+
+function PreviewPaneFixture() {
+  const [visible, setVisible] = useState(true)
+  const sessionId = 'qa-harness', callId = 'preview-pane'
+  useLayoutEffect(() => browserPanelStore.open(browserCallKey(sessionId, callId), {
+    state: 'completed', running: false, pageTitle: 'Review release notes',
+    frame: { frameId: 'qa-artwork', mediaType: 'image/png', width: 320, height: 180, src: firstFrame },
+  }), [])
+  return visible ? <div style={{ height: 320 }}>
+    <BrowserPreviewPane useTabInfo={() => ({ tab: { visible, navigation: { params: { sessionId, callId } },
+      actions: { close: () => setVisible(false) } } })} />
+  </div> : null
 }
 
 export function mountBrowserProbes(container: HTMLElement) {
   const root = createRoot(container)
   let key = 0
-  function show(props: Partial<BrowserUseCardProps> | 'preparing' | 'computer' | 'computer-title' | 'activity' | 'browser-title' | 'browser-title-result' | null, { fresh = true, width = 480 } = {}) {
+  function show(props: Partial<BrowserUseCardProps> | 'preparing' | 'computer' | 'computer-title' | 'activity' | 'browser-title' | 'browser-title-result' | 'preview-pane' | null,
+    { fresh = true, width = 480, hostTheme }: { fresh?: boolean; width?: number; hostTheme?: 'light' | 'dark' } = {}) {
     if (fresh) key++
     const frameRef = { attachmentId: 'qa-artwork', mediaType: 'image/png', bytes: 1000, width: 320, height: 180 }
     const view = props === null ? null : props === 'preparing' ? <BrowserJsToolView {...ordinaryToolProps} />
@@ -77,8 +105,10 @@ export function mountBrowserProbes(container: HTMLElement) {
       : props === 'browser-title-result' ? <BrowserJsToolView {...ordinaryToolProps} phase="result"
         block={{ meta: { cxu: { version: 1, surface: 'browser', action: 'js', status: 'completed', title: 'Review release notes' } } }} />
       : props === 'activity' ? <ActivityRow {...activityProps({ state: 'active' })} />
+      : props === 'preview-pane' ? <PreviewPaneFixture />
       : <BrowserUseCard title="Fixture browser" state="active" {...props} />
-    flushSync(() => root.render(<div className="fixture" key={key} style={{ width }}>{view}</div>))
+    flushSync(() => root.render(<div className={hostTheme ? 'fixture host-theme' : 'fixture'} data-host-theme={hostTheme}
+      key={key} style={{ width }}>{view}</div>))
     return container
   }
   return show

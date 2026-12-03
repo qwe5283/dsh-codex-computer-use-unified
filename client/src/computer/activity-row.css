@@ -1,8 +1,8 @@
 .cxu-root.cxu-activity-offset {
   padding-block: 0;
   color: var(--cxu-text);
-  font-size: var(--cxu-chat-size, var(--cxu-default-chat-size));
-  line-height: 1.5;
+  font-size: var(--cxu-row-font-size);
+  line-height: var(--cxu-row-line-height);
 }
 
 .cxu-root .cxu-activity-column {
@@ -11,61 +11,112 @@
   min-width: 0;
 }
 
+.cxu-root .cxu-activity-title {
+  flex: none;
+  font-weight: 400;
+  font-size: var(--cxu-row-font-size);
+  line-height: var(--cxu-row-line-height);
+}
+
+.cxu-root .cxu-activity-sep {
+  flex: none;
+  width: 2px;
+  height: 2px;
+  border-radius: 1px;
+  margin: 0 8px;
+  background: var(--cxu-text-caption);
+}
+
 .cxu-root .cxu-activity-summary {
-  flex: 1;
+  flex: 1 1 auto;
   min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: var(--cxu-row-font-size);
+  line-height: var(--cxu-row-line-height);
+}
+
+.cxu-root .cxu-activity-summary .cxu-shimmer-continuous {
+  display: block;
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
 }
 
-.cxu-root .cxu-activity-content {
-  color: var(--cxu-activity-summary-color);
+.cxu-root[data-state="failed"] .cxu-activity-summary {
+  color: var(--cxu-error);
 }
 
-.cxu-root .cxu-activity-header:is(:hover, :focus-within) .cxu-activity-content {
-  color: var(--cxu-text);
+.cxu-root[data-state="cancelled"] .cxu-activity-summary {
+  color: var(--cxu-warn);
 }
 
-.cxu-root .cxu-activity-header:is(:hover, :focus-within) .cxu-shimmer-cadenced {
-  color: inherit;
-}
-
-.cxu-root[data-state="failed"] {
-  --cxu-activity-error: var(--dsw-alias-state-error-primary, #b42318);
-  --cxu-activity-summary-color: var(--cxu-activity-error);
-}
-
-:where(body[data-ds-dark-theme]) .cxu-root[data-state="failed"]:not([data-theme="light"]),
-.cxu-root[data-state="failed"][data-theme="dark"] {
-  --cxu-activity-error: var(--dsw-alias-state-error-primary, #f97066);
-}
-
-.cxu-root[data-state="failed"] .cxu-activity-icon,
-.cxu-root[data-state="failed"] .cxu-activity-header:is(:hover, :focus-within) .cxu-activity-content {
-  color: var(--cxu-activity-error);
-}
-
-.cxu-root .cxu-activity-details {
+.cxu-root .cxu-activity-body {
   display: flex;
   flex-direction: column;
   min-width: 0;
-  gap: calc(var(--cxu-space) * 3);
-  padding-top: calc(var(--cxu-space) * 3);
-  padding-inline-start: calc(var(--cxu-space) * 6);
-  font-size: var(--cxu-text-sm);
 }
 
-.cxu-root .cxu-detail-label {
+.cxu-root .cxu-io-card {
+  display: flex;
+  flex-direction: column;
+  margin: 4px 0 4px 4px;
+  border: 0.5px solid var(--cxu-border);
+  border-radius: var(--cxu-radius-lg);
+  background: var(--cxu-code-surface);
+  font: var(--cxu-code-font);
+}
+
+.cxu-root .cxu-io-section {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  column-gap: 14px;
+  align-items: baseline;
+  padding: 12px 16px;
+  max-height: 150px;
+  overflow-y: auto;
+}
+
+.cxu-root .cxu-io-section::-webkit-scrollbar-thumb {
+  border: 2px solid transparent;
+  background-clip: padding-box;
+  border-radius: var(--cxu-radius-sm);
+}
+
+.cxu-root .cxu-io-section::-webkit-scrollbar-track {
+  margin: 6px 0;
+}
+
+.cxu-root .cxu-io-label {
+  position: sticky;
+  top: 0;
+  align-self: start;
+  color: var(--cxu-text-caption);
+}
+
+.cxu-root .cxu-io-divider {
+  flex: none;
+  height: 0.5px;
+  background: var(--cxu-border-subtle);
+}
+
+.cxu-root .cxu-io-text {
+  min-width: 0;
+  white-space: pre-wrap;
+  word-break: break-word;
   color: var(--cxu-text-secondary);
 }
 
-.cxu-root .cxu-detail-text {
-  margin: var(--cxu-space) 0 0;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-  font-family: ui-monospace, Consolas, monospace;
-  font-size: inherit;
+.cxu-root .cxu-io-text[data-error="true"] {
+  color: var(--cxu-error);
+}
+
+.cxu-root .cxu-image-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 4px 0 4px 4px;
 }
 
 .cxu-root .cxu-detail-image-button {
@@ -73,7 +124,7 @@
   max-width: 100%;
   padding: 0;
   background: var(--cxu-surface);
-  border: 1px solid var(--cxu-border);
+  border: 0.5px solid var(--cxu-border);
   border-radius: var(--cxu-radius-md);
   cursor: zoom-in;
 }
@@ -100,4 +151,57 @@
 .cxu-root .cxu-detail-image-button[aria-pressed="true"] .cxu-detail-image {
   max-width: 100%;
   max-height: none;
+}
+
+.cxu-root .cxu-inspect-button {
+  display: inline-flex;
+  align-self: flex-start;
+  align-items: center;
+  gap: 4px;
+  margin: 4px 0 2px 4px;
+  padding: 2px 8px;
+  border: 0.5px solid var(--cxu-border-strong);
+  border-radius: 999px;
+  background: var(--cxu-surface);
+  color: var(--cxu-text-secondary);
+  font: inherit;
+  font-size: 11px;
+  line-height: 16px;
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity 100ms ease;
+}
+
+.cxu-root .cxu-inspect-button:focus-visible {
+  opacity: 1;
+  outline: 2px solid var(--cxu-focus-ring);
+  outline-offset: 1px;
+}
+
+@media (hover: hover) {
+  .cxu-root[data-cxu="activity-row"]:hover .cxu-inspect-button {
+    opacity: 1;
+  }
+
+  .cxu-root .cxu-inspect-button:hover {
+    background: var(--cxu-interactive-hover-solid);
+    color: var(--cxu-text);
+  }
+}
+
+@media (hover: none) {
+  .cxu-root .cxu-inspect-button {
+    opacity: 1;
+  }
+}
+
+[data-motion="reduced"] .cxu-root .cxu-inspect-button,
+.cxu-root[data-motion="reduced"] .cxu-inspect-button {
+  transition-duration: 0s;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cxu-root .cxu-inspect-button {
+    transition-duration: 0s;
+  }
 }

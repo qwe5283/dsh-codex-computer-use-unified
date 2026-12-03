@@ -17,9 +17,7 @@ const repo = resolve(import.meta.dirname, '../..')
 const cli = process.env.CXU_DSH_CLI ?? 'D:\\Program Files\\DeepSeek Harness\\resources\\runtime\\cli\\bin\\dsh.cmd'
 const plugin = 'dsh-codex-computer-use-unified'
 const viewport = { width: 1380, height: 1040 }
-const activity = '[data-cxu="activity-row"]:not(:has(.cxu-browser-activity-icon))'
-const browserActivity = '[data-cxu="activity-row"]:has(.cxu-browser-activity-icon)'
-const hit = `${activity} .cxu-activity-hit`
+const activityRow = '[data-cxu="activity-row"]'
 const card = '[data-cxu="browser-card"]'
 const openPreview = `${card} .cxu-browser-card-open`
 const pane = '[data-cxu="browser-preview-pane"]'
@@ -33,7 +31,8 @@ const report = { cells: [], screenshots: [], fixtureCalls: [], errors: [], fixtu
 const tools = new Map([
   ['P6_QA_COMPUTER', ['codex_computer_read', { action: 'status' }]],
   ['P6_QA_BROWSER_STATUS', ['codex_browser_status', {}]],
-  ['P6_QA_CONFIRM', ['codex_computer_action', { action: 'activate_window', confirm: true, reason: 'P6 DPI QA' }]],
+  ['P6_QA_CONFIRM', ['codex_computer_js', { title: 'Verify confirmation prompt', code: 'nodeRepl.write("DPI fixture")',
+    confirm: true, reason: 'P6 DPI QA' }]],
 ])
 const issued = new Set()
 let imageSize
@@ -159,8 +158,17 @@ async function setTheme(page, theme) {
 
 async function dismissOnboarding(page) {
   for (let step = 0; step < 6; step++) {
-    if (!await controlList(page).then(controls => controls.some(([, text]) => /^(继续|Continue)$/.test(text)))) return
-    await clickLabel(page, /^(继续|Continue)$/, 'button')
+    const clicked = await inspect(page, () => {
+      const button = [...document.querySelectorAll('button')].find(el => {
+        if (el.disabled || el.getAttribute('aria-disabled') === 'true'
+          || !/^(继续|Continue)$/.test(el.textContent.trim())) return false
+        const { x, y, width, height } = el.getBoundingClientRect()
+        return width > 0 && height > 0 && el.contains(document.elementFromPoint(x + width / 2, y + height / 2))
+      })
+      button?.click()
+      return Boolean(button)
+    })
+    if (!clicked) return
     await delay(300)
   }
 }
@@ -242,18 +250,28 @@ async function openGroup(page, selector) {
   await waitFor(hitTest, `visible ${selector}`, 3500)
 }
 
-async function activityState(page, expanded) {
+async function findActivity(page, summaries) {
+  return waitFor(() => inspect(page, (activityRow, summaries) => {
+    const row = [...document.querySelectorAll(activityRow)].find(el =>
+      summaries.includes(el.querySelector('.cxu-activity-summary')?.textContent))
+    const id = row?.closest('[data-chat-call-id]')?.dataset.chatCallId
+    return id ? `[data-chat-call-id="${CSS.escape(id)}"] ${activityRow}` : null
+  }, activityRow, summaries), summaries.join(' / '))
+}
+
+async function activityState(page, activity, expanded) {
+  const hit = `${activity} .cxu-activity-hit`
   await openGroup(page, hit)
   const state = () => inspect(page, activity => {
     const row = document.querySelector(activity)
     const reveal = row?.querySelector('.cxu-activity-reveal')
     if (!reveal) return null
-    const [argsText, statusText] = [...row.querySelectorAll('.cxu-detail-text')].map(el => el.textContent)
+    const [argsText, statusText] = [...row.querySelectorAll('.cxu-io-text')].map(el => el.textContent)
     return { expanded: row.dataset.expanded, ariaExpanded: row.querySelector('.cxu-activity-hit').getAttribute('aria-expanded'),
       state: row.dataset.state, summary: row.querySelector('.cxu-activity-summary').textContent, inert: reveal.inert,
       height: reveal.getBoundingClientRect().height, settled: reveal.dataset.settled === 'true',
       args: JSON.parse(argsText), runtimeFound: JSON.parse(statusText).runtime_found,
-      labels: [...row.querySelectorAll('.cxu-detail-label')].map(el => el.textContent) }
+      labels: [...row.querySelectorAll('.cxu-io-label')].map(el => el.textContent) }
   }, activity)
   const requested = String(expanded)
   if ((await state())?.expanded !== requested) await page.click(hit)
@@ -306,8 +324,8 @@ function checkText(measured, labels, name) {
 
 async function settingsCheck(page, side, zh) {
   await settingsOpen(page, side)
-  const labels = side === 'computer' ? (zh ? ['Windows 权限与运行时状态', '已授权应用', '卡片外观']
-    : ['Windows permissions and runtime', 'Authorized apps', 'Card appearance'])
+  const labels = side === 'computer' ? (zh ? ['Windows 权限与运行时状态', '已授权应用', '桌面状态栏', '状态栏强调色']
+    : ['Windows permissions and runtime', 'Authorized apps', 'Desktop status bar', 'Overlay accent color'])
     : (zh ? ['默认浏览器 backend', '扩展与运行时诊断', '已授权站点与浏览器访问']
       : ['Default browser backend', 'Extension and runtime diagnostics', 'Authorized sites and browser access'])
   await waitFor(() => inspect(page, (settings, label) => document.querySelector(settings)?.innerText.includes(label), settings, labels.at(-1)), `${side} settings loaded`, 12000)
@@ -346,9 +364,12 @@ async function rejectApproval(page) {
 }
 
 async function capture(page, dpr, file) {
-  const result = await captureDpi(page, dpr, file, viewport)
-  if (file) report.screenshots.push(result)
-  return result
+  const result = await captureDpi(page, dpr, undefined, viewport)
+  if (!file) return result
+  await page.screenshot(file)
+  const screenshot = { ...result, file }
+  report.screenshots.push(screenshot)
+  return screenshot
 }
 
 async function exercise(page, url) {
@@ -366,6 +387,11 @@ async function exercise(page, url) {
   await dismissOnboarding(page)
   const browserConfig = await route(page, '/cxu/settings/browser/v1')
   assert.equal(browserConfig.config.availableBackends, '', 'Only the empty backend may run')
+  const uiConfig = await route(page, '/cxu/ui-config/v1')
+  assert.deepEqual(Object.keys(uiConfig).sort(), ['overlay', 'version'])
+  assert.equal(uiConfig.version, 1)
+  assert.equal(uiConfig.overlay.enabled, true)
+  assert.equal(uiConfig.overlay.accentColor, '#339cff')
   const art = await inspect(page, () => {
     const canvas = Object.assign(document.createElement('canvas'), { width: 640, height: 360 })
     const context = canvas.getContext('2d')
@@ -383,13 +409,15 @@ async function exercise(page, url) {
   await clickLabel(page, /^(新建会话|New session|New chat)$/)
   await sendPrompt(page, 'P6_QA_COMPUTER')
   await done(page, 1)
-  const collapsed = await activityState(page, false)
-  const expanded = await activityState(page, true)
+  const activity = await findActivity(page, ['已检查电脑操控状态', 'Checked computer use status'])
+  const collapsed = await activityState(page, activity, false)
+  const expanded = await activityState(page, activity, true)
   assert.deepEqual(expanded.args, { action: 'status' })
   assert.equal(expanded.runtimeFound, true)
-  await activityState(page, false)
+  await activityState(page, activity, false)
   await sendPrompt(page, 'P6_QA_BROWSER_STATUS')
   await done(page, 2)
+  const browserActivity = await findActivity(page, ['已检查浏览器状态', 'Checked browser status'])
   await openGroup(page, `${browserActivity} .cxu-activity-hit`)
   await sendPrompt(page, 'P6_QA_FRAME')
   const live = await image(page, `${card}[data-collapsed="false"][data-state="active"]`, 'data')
@@ -404,10 +432,10 @@ async function exercise(page, url) {
   await waitFor(() => inspect(page, before => performance.timeOrigin !== before && document.readyState === 'complete', timeOrigin).catch(() => false), 'new document after reload', 20000)
   await done(page, 3)
   assert.equal(await page.evaluate('location.pathname'), sessionPath)
-  const replay = await activityState(page, true)
+  const replay = await activityState(page, activity, true)
   assert.deepEqual(replay.args, expanded.args)
   assert.equal(replay.runtimeFound, expanded.runtimeFound)
-  await activityState(page, false)
+  await activityState(page, activity, false)
   await openGroup(page, openPreview)
   assert.deepEqual(await image(page, card), terminal)
   report.replay = { collapsed, expanded, replay, liveImage: live, terminalImage: terminal }
@@ -431,12 +459,12 @@ async function exercise(page, url) {
       assert.equal(cell.environment.dpr, dpr)
       assert.equal(cell.environment.dark, theme === 'dark')
       assert.match(cell.environment.lang, zh ? /^zh\b/i : /^en\b/i)
-      const openRow = await activityState(page, true)
-      assert.deepEqual(openRow.labels, zh ? ['参数', '结果'] : ['Parameters', 'Result'])
-      cell.computer = checkText(await measure(page, activity, '.cxu-activity-header, .cxu-activity-details'),
-        [zh ? '已检查电脑操控状态' : 'Checked computer use status'], 'computer activity')
-      if (slug === '150-dark-zh') await capture(page, dpr, 'p6-dpi-150-activity-dark-zh.png')
-      await activityState(page, false)
+      const openRow = await activityState(page, activity, true)
+      assert.deepEqual(openRow.labels, zh ? ['输入', '输出'] : ['Input', 'Output'])
+      cell.computer = checkText(await measure(page, activity, '.cxu-activity-header, .cxu-io-card'),
+        zh ? ['电脑操控', '已检查电脑操控状态'] : ['Computer use', 'Checked computer use status'], 'computer activity')
+      if (slug === '150-dark-zh') await capture(page, dpr, 'p11-web-dpi-150-activity-dark-zh.png')
+      await activityState(page, activity, false)
       await openGroup(page, `${browserActivity} .cxu-activity-hit`)
       cell.browserStatus = checkText(await measure(page, browserActivity), [zh ? '已检查浏览器状态' : 'Checked browser status'], 'browser activity')
       await openGroup(page, openPreview)
@@ -456,7 +484,7 @@ async function exercise(page, url) {
       assert.deepEqual(await image(page, pane), terminal)
       cell.preview = checkText(await measure(page, pane), zh ? ['浏览器预览', '已完成'] : ['Browser preview', 'Completed'], 'browser preview')
       assert.equal(await inspect(page, card => document.querySelector(card).dataset.panelOpen, card), 'true')
-      cell.screenshot = await capture(page, dpr, new Set(['100-light-zh', '125-dark-en', '150-light-en', '150-dark-zh']).has(slug) ? `p6-dpi-${slug}.png` : undefined)
+      cell.screenshot = await capture(page, dpr, new Set(['100-light-zh', '125-dark-en', '150-light-en', '150-dark-zh']).has(slug) ? `p11-web-dpi-${slug}.png` : undefined)
       await clickStable(page, `${pane} .cxu-browser-panel-close`)
       await waitFor(() => inspect(page, card => document.querySelector(card)?.dataset.panelOpen === 'false', card), 'browser preview closed')
       assert.ok(await scrollToHit(page, `${approval} button`), 'approval visible')
@@ -469,11 +497,11 @@ async function exercise(page, url) {
       }, approval)
       assert.deepEqual(actions, { key: approvalKey, labels: zh ? ['拒绝', '确认执行'] : ['Reject', 'Confirm action'], slot: 'conversation.composer' })
       cell.approval.labels = actions.labels
-      if (slug === '150-dark-en') await capture(page, dpr, 'p6-dpi-150-approval-dark-en.png')
+      if (slug === '150-dark-en') await capture(page, dpr, 'p11-web-dpi-150-approval-dark-en.png')
       cell.computerSettings = await settingsCheck(page, 'computer', zh)
-      if (slug === '125-light-zh') await capture(page, dpr, 'p6-dpi-125-settings-light-zh.png')
+      if (slug === '125-light-zh') await capture(page, dpr, 'p11-web-dpi-125-settings-light-zh.png')
       cell.browserSettings = await settingsCheck(page, 'browser', zh)
-      if (slug === '150-dark-en') await capture(page, dpr, 'p6-dpi-150-settings-browser-dark-en.png')
+      if (slug === '150-dark-en') await capture(page, dpr, 'p11-web-dpi-150-settings-browser-dark-en.png')
       await settingsClose(page)
       cell.errors = report.errors.length - errorStart
       const panels = [cell.computer, cell.browserStatus, cell.browser, cell.preview, cell.approval,
@@ -584,10 +612,12 @@ try {
 - id: ${plugin}
   name: ${plugin}
   config:
+    toolActivation: always
     browser:
       availableBackends: ''
       approvalTimeoutMs: 8000
     computer:
+      legacyTools: true
       approvalTimeoutMs: 600000
 `)
   const patch = join(home, 'launch-marker.yml')

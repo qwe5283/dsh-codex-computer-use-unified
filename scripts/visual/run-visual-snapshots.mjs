@@ -189,7 +189,7 @@ async function verifySensitivity(page, baseline) {
   const surface = compare(baseline, changedSurface, { diffData })
   assert.ok(surface.mismatchPixels > 0, 'Unmasked browser preview color mutation did not trigger a mismatch')
   const { width, height } = baseline
-  await writeFile(new URL('p6-pixelmatch-mutation-diff.png', evidenceDir), encodePng({ width, height, data: diffData }))
+  await writeFile(new URL('p11-pixelmatch-mutation-diff.png', evidenceDir), encodePng({ width, height, data: diffData }))
   return { text: { unmaskedMismatchPixels: unmasked.mismatchPixels, ...text }, surface }
 }
 
@@ -202,7 +202,7 @@ async function writeMaskPreview({ width, height, pixels, maskRects }) {
     data[p * 4 + 1] = Math.round(data[p * 4 + 1] * 0.48 + 210 * 0.52)
     data[p * 4 + 2] = Math.round(data[p * 4 + 2] * 0.48 + 245 * 0.52)
   }
-  await writeFile(new URL('p6-pixelmatch-mask-preview.png', evidenceDir), encodePng({ width, height, data }))
+  await writeFile(new URL('p11-pixelmatch-mask-preview.png', evidenceDir), encodePng({ width, height, data }))
 }
 
 async function readBaselines(directory, external) {
@@ -239,7 +239,7 @@ async function writeBaselines(live) {
     return [name, metadata]
   })))
   await writeFile(join(baselineDir, 'manifest.json'), `${JSON.stringify({
-    source: 'D14 self-regression snapshots generated from the repository visual harness and its original artwork and synthetic fixtures.',
+    source: 'D27 self-regression snapshots from the standalone Chrome harness with synthetic fixtures.',
     maskPaddingCssPixels, panels,
   }, null, 2)}\n`)
 }
@@ -288,6 +288,10 @@ async function main(options) {
         const navigation = await page.send('Page.navigate', { url: url + (mode === 'browser' ? '#browser' : '') })
         assert.ok(!navigation.errorText, navigation.errorText)
         await waitFor(() => page.evaluate(`Boolean(window.__CXU_HARNESS__ && ${mode === 'browser' ? '' : '!'}document.querySelector('.browser-fixtures'))`), `${mode} harness mount`)
+        const imagesReady = mode === 'browser'
+          ? `document.querySelectorAll('#fixtures .cxu-browser-frame').length === 12`
+          : `Boolean(document.querySelector('[data-fixture="factory-unavailable-light"] img')?.naturalWidth)`
+        await waitFor(() => page.evaluate(imagesReady), `${mode} fixture screenshots`)
         await settle(page)
         for (const theme of ['light', 'dark']) live[`${mode}-${theme}`] = await capturePanel(page, theme)
       }

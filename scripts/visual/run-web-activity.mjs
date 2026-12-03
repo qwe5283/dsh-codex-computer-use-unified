@@ -65,10 +65,9 @@ async function observe(page) {
   page.on('Network.loadingFinished', ({ requestId }) => {
     const entry = endpoints.get(requestId)
     if (!entry) return
-    if (entry.method === 'GET') {
+    if (entry.pathname === '/cxu/ui-config/v1' && entry.method === 'GET' && entry.status === 200) {
       void page.send('Network.getResponseBody', { requestId }).then(({ body }) => {
-        const { version, appearance, useLocalCodexAssets } = JSON.parse(body)
-        entry.config = { version, appearance, useLocalCodexAssets }
+        entry.config = JSON.parse(body)
       }).catch(() => {})
     }
   })
@@ -82,14 +81,17 @@ async function readActivity(page) {
     const row = document.querySelector(${JSON.stringify(activity)});
     if (!row) return null;
     const reveal = row.querySelector('.cxu-activity-reveal');
-    const labels = [...row.querySelectorAll('.cxu-detail-label')].map(el => el.textContent);
-    const [argsText, statusText] = [...row.querySelectorAll('.cxu-detail-text')].map(el => el.textContent);
+    const labels = [...row.querySelectorAll('.cxu-io-label')].map(el => el.textContent);
+    const [argsText, statusText] = [...row.querySelectorAll('.cxu-io-text')].map(el => el.textContent);
     const parse = value => { try { return JSON.parse(value); } catch { return null; } };
     const args = parse(argsText);
     const status = parse(statusText);
+    const style = getComputedStyle(row);
+    const token = name => style.getPropertyValue(name).trim();
     return { slot: row.closest('[data-slot="tool.call.toolview"]')?.dataset.slot ?? null,
+      title: row.querySelector('.cxu-activity-title')?.textContent,
       summary: row.querySelector('.cxu-activity-summary')?.textContent,
-      state: row.dataset.state, expanded: row.dataset.expanded, appearance: row.dataset.appearance,
+      state: row.dataset.state, expanded: row.dataset.expanded,
       ariaExpanded: row.querySelector('.cxu-activity-hit')?.getAttribute('aria-expanded'),
       labels, args: args?.action === 'status' ? {action: args.action} : null,
       status: status && {runtime_found: status.runtime_found, runtime_loaded: status.runtime_loaded,
@@ -97,7 +99,8 @@ async function readActivity(page) {
       statusTextSize: statusText?.length, detailsHeight: reveal?.getBoundingClientRect().height, inert: reveal?.inert,
       overflow: reveal && getComputedStyle(reveal).overflow, settled: reveal?.dataset.settled === 'true',
       bodyDark: document.body.hasAttribute('data-ds-dark-theme'),
-      text: getComputedStyle(row).color, surface: getComputedStyle(row).getPropertyValue('--cxu-surface').trim() };
+      text: token('--cxu-text'), hostText: token('--dsw-alias-label-primary'),
+      surface: token('--cxu-surface'), hostSurface: token('--dsw-alias-bg-base') };
   })()`)
 }
 
@@ -242,20 +245,31 @@ try {
     if (process.argv.includes('--group-geometry')) report.toolGroups = { live: groups, replay: replayGroups }
     assert.equal(live.slot, 'tool.call.toolview')
     assert.equal(live.state, 'completed')
+    assert.equal(live.title, '电脑操控')
     assert.equal(live.summary, '已检查电脑操控状态')
-    assert.equal(light.text, 'rgb(40, 40, 40)')
-    assert.equal(light.surface, '#ffffff')
-    assert.equal(dark.text, 'rgb(220, 220, 220)')
-    assert.equal(dark.surface, '#212121')
+    for (const row of [light, dark]) {
+      assert.ok(row.hostText && row.hostSurface, 'DSH theme tokens must be available')
+      assert.equal(row.text, row.hostText)
+      assert.equal(row.surface, row.hostSurface)
+    }
+    assert.notEqual(light.surface, dark.surface)
     assert.equal(replay.slot, 'tool.call.toolview')
+    assert.equal(replay.title, 'Computer use')
     assert.equal(replay.summary, 'Checked computer use status')
-    assert.deepEqual(expanded.labels, ['参数', '结果'])
-    assert.deepEqual(replay.labels, ['Parameters', 'Result'])
+    assert.deepEqual(expanded.labels, ['输入', '输出'])
+    assert.deepEqual(replay.labels, ['Input', 'Output'])
     assert.deepEqual(replay.args, { action: 'status' })
     assert.deepEqual(replay.status, expanded.status)
     assert.equal(replay.statusTextSize, expanded.statusTextSize)
     assert.ok(replay.status?.runtime_found)
-    assert.ok(endpoints.some(v => v.method === 'GET' && v.status === 200 && v.config?.version === 1 && v.config.appearance === 'codex' && v.config.useLocalCodexAssets === false))
+    const config = endpoints.find(v => v.config)?.config
+    assert.ok(config, 'missing authenticated UI config response')
+    assert.deepEqual(Object.keys(config).sort(), ['overlay', 'version'])
+    assert.equal(config.version, 1)
+    assert.equal(typeof config.overlay.enabled, 'boolean')
+    assert.match(config.overlay.accentColor, /^#[0-9a-f]{6}$/i)
+    assert.ok(config.overlay.locale)
+    assert.match(config.overlay.direction, /^(ltr|rtl)$/)
     assert.ok(endpoints.some(v => v.method === 'POST' && v.status === 200 && v.payload?.colorScheme === 'dark'))
     assert.equal(evidence.errors.length, 0)
     return report

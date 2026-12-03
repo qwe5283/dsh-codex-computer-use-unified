@@ -7,7 +7,7 @@ import { activityAppKeys, formatComputerActivity } from './activity-map'
 import type { ActivityState } from './activity-map'
 import { readToolTitle } from './tool-title'
 
-const argumentKeys = ['action', 'title', ...activityAppKeys, 'direction', 'scroll_x', 'scroll_y', 'value', 'targetValue', 'target_value', 'text']
+const argumentKeys = ['action', 'title', 'code', ...activityAppKeys, 'direction', 'scroll_x', 'scroll_y', 'value', 'targetValue', 'target_value', 'text']
 const toolActions: Record<string, string> = { codex_computer_js: 'js', codex_computer_status: 'status', codex_computer_stop: 'stop' }
 const stoppedCodes = new Set(['interrupted', 'call_aborted', 'worker_stopped', 'abort_err', 'codex_computer_use_stopped', 'sandbox_escalation_cancelled'])
 
@@ -17,6 +17,12 @@ function record(value: unknown): Record<string, unknown> | undefined {
 
 function text(value: unknown): string | undefined {
   return typeof value === 'string' && value.trim() ? value : undefined
+}
+
+function firstLine(value: string | undefined): string | undefined {
+  if (!value) return undefined
+  const line = value.split(/\r?\n/).map(part => part.trim()).find(Boolean)
+  return line || undefined
 }
 
 function readArguments(block: ToolViewProps['block']) {
@@ -108,7 +114,9 @@ function resultState(block: ToolViewProps['block'], status: CardMetaV1['status']
   return status === 'failed' || block.isError === true || Boolean(block.error) ? 'failed' : 'completed'
 }
 
-export function ComputerToolView({ phase, block, callId, toolName, useDisclosure, loadImage, t }: ToolViewProps) {
+export function ComputerToolView({
+  phase, block, callId, toolName, useDisclosure, loadImage, inspect, renderFactorySlot, t,
+}: ToolViewProps) {
   const { expanded, toggle } = useDisclosure()
   const ui = useUiConfig()
   const locale = computerLocale(ui.locale)
@@ -117,12 +125,35 @@ export function ComputerToolView({ phase, block, callId, toolName, useDisclosure
   const state = phase === 'result' ? resultState(block, meta?.status) : 'active'
   const action = meta?.action ?? text(args.action) ?? toolActions[toolName] ?? ''
   const title = readToolTitle(block)
-  const summary = title && state !== 'cancelled'
-    ? state === 'failed' ? translateComputer(locale, 'activity.titleFailed', { title }) : title
-    : formatComputerActivity({ toolKey: action, state, args, locale, app: meta?.app, detail: meta?.detail })
-      ?? (state === 'cancelled' ? t?.('activity.stopped') ?? translateComputer(locale, 'activity.stopped') : action || toolName || callId)
-  const details = phase === 'result' ? { args: input, ...resultDetails(block, meta?.frameRef) } : { args: input }
+  const result = phase === 'result' ? resultDetails(block, meta?.frameRef) : undefined
+  const codeInput = toolName === 'codex_computer_js' && typeof args.code === 'string' && args.code.trim() ? args.code : undefined
+  const details: ActivityDetails = result ? { args: codeInput ?? input, ...result } : { args: codeInput ?? input }
 
-  return <ActivityRow state={state} summary={summary} locale={locale} appearance={ui.appearance}
-    expanded={expanded} onToggle={toggle} details={details} loadImage={loadImage} spriteUrl={ui.spriteUrl} fontFamily={ui.fontFamily} />
+  let summary: string
+  if (state === 'cancelled') {
+    summary = t?.('activity.stopped') ?? translateComputer(locale, 'activity.stopped')
+  } else if (state === 'failed') {
+    summary = firstLine(result?.errorText)
+      ?? (title
+        ? translateComputer(locale, 'activity.titleFailed', { title })
+        : formatComputerActivity({ toolKey: action, state, args, locale, app: meta?.app, detail: meta?.detail })
+          ?? translateComputer(locale, 'activity.failed'))
+  } else {
+    summary = title
+      ?? formatComputerActivity({ toolKey: action, state, args, locale, app: meta?.app, detail: meta?.detail })
+      ?? (action || toolName || callId)
+  }
+
+  return <ActivityRow
+    state={state}
+    title={translateComputer(locale, 'activity.title.computer')}
+    summary={summary}
+    locale={locale}
+    expanded={expanded}
+    onToggle={toggle}
+    details={details}
+    loadImage={loadImage}
+    renderFactorySlot={renderFactorySlot}
+    inspect={inspect}
+  />
 }

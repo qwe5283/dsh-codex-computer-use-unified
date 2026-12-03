@@ -1,4 +1,3 @@
-import { setTimeout as delay } from 'node:timers/promises'
 import { withChrome, waitFor } from './chrome.mjs'
 import { serveHarness } from './serve-harness.mjs'
 
@@ -8,6 +7,7 @@ async function dispatch(page, { kind, selector }) {
   if (kind === 'hover') return page.hover(selector)
   if (kind === 'click') return page.click(selector)
   if (kind === 'blur') return page.evaluate('document.activeElement?.blur()')
+  if (kind === 'space') return page.press(' ', 32, 0, 'Space')
   if (kind === 'tab-to') {
     await page.evaluate('document.activeElement?.blur()')
     for (let presses = 0; presses < 64; presses++) {
@@ -52,9 +52,11 @@ try {
       }
       return report
     }, 'A-01 through A-16', 20000)
+    await page.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] })
     await load()
-    await delay(250)
-    await page.screenshot('p2-harness-activity.png', true)
+    await waitFor(() => page.evaluate(`Boolean(document.querySelector('[data-fixture="factory-unavailable-light"] img')?.naturalWidth)`), 'fallback screenshot')
+    await page.evaluate('document.fonts.ready')
+    await page.screenshot('p11-harness-activity.png', true)
     return result
   })
 } finally {

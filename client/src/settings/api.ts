@@ -1,10 +1,6 @@
-import type { Appearance } from '../ui-bridge'
-
 export interface ComputerSettingsResponse {
   version: 1
   config: {
-    appearance: Appearance
-    useLocalCodexAssets: boolean
     overlay: {
       enabled: boolean
       accentColor: string | null
@@ -71,15 +67,11 @@ export interface SettingsGrants {
 }
 
 export interface SavedSettingsConfig {
-  appearance: Appearance
-  assets: { useLocalCodexAssets: boolean }
   computer: { overlay: { enabled: boolean; accentColor: string | null } }
   browser: { availableBackends: string }
 }
 
 export interface SettingsConfigPatch {
-  appearance?: Appearance
-  assets?: Partial<SavedSettingsConfig['assets']>
   computer?: { overlay?: Partial<SavedSettingsConfig['computer']['overlay']> }
   browser?: Partial<SavedSettingsConfig['browser']>
 }

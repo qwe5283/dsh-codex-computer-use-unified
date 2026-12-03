@@ -1,8 +1,6 @@
 import { canonicalOverlayLocale, normalizeOverlayAccent, resolveEffectiveOverlay } from '../computer/overlay-config.mjs';
-import { LOCAL_CODEX_ASSET_KINDS, locateLocalCodexAssets, readAsarFile } from '../shared/asar-reader.mjs';
 
 const MAX_STATE_BYTES = 4 * 1024;
-const SPRITE_KIND = 'computer-sprite';
 
 export function createUiState() {
   let state = Object.freeze({});
@@ -53,10 +51,7 @@ function sendJson(res, data) {
 }
 
 export function registerUiAssetRoutes(ctx, runtime) {
-  const { config, uiState, localAssetOptions } = runtime;
-  const useLocalAssets = () => config.assets.useLocalCodexAssets === true;
-  let pendingAssets;
-  const localAssets = () => (pendingAssets ??= locateLocalCodexAssets(localAssetOptions).finally(() => { pendingAssets = undefined; }));
+  const { config, uiState } = runtime;
   const snapshot = () => overlaySnapshot(config, uiState.get());
 
   function route(path, method, handle) {
@@ -74,16 +69,7 @@ export function registerUiAssetRoutes(ctx, runtime) {
     else register();
   }
 
-  route('/cxu/ui-config/v1', 'GET', async (_req, res) => {
-    const useLocalCodexAssets = useLocalAssets();
-    const members = useLocalCodexAssets ? (await localAssets())?.members : undefined;
-    const sprite = Boolean(members?.[SPRITE_KIND]);
-    const fonts = LOCAL_CODEX_ASSET_KINDS.filter(kind => kind.startsWith('font-') && members?.[kind]).map(kind => kind.slice(5));
-    return sendJson(res, {
-      version: 1, appearance: config.appearance, useLocalCodexAssets, overlay: snapshot(),
-      localAssets: { available: sprite || fonts.length > 0, sprite, fonts },
-    });
-  });
+  route('/cxu/ui-config/v1', 'GET', async (_req, res) => sendJson(res, { version: 1, overlay: snapshot() }));
 
   route('/cxu/ui-state/v1', 'POST', async (req, res) => {
     try {
@@ -93,21 +79,5 @@ export function registerUiAssetRoutes(ctx, runtime) {
       return res.writeHead(400).end();
     }
     return sendJson(res, { overlay: snapshot() });
-  });
-
-  route('/cxu/local-asset/v1', 'GET', async (req, res) => {
-    if (!useLocalAssets()) return res.writeHead(404).end();
-    const kinds = new URL(req.url, 'http://localhost').searchParams.getAll('kind');
-    const [kind] = kinds;
-    if (kinds.length !== 1 || !LOCAL_CODEX_ASSET_KINDS.includes(kind)) return res.writeHead(400).end();
-    const assets = await localAssets();
-    const member = assets?.members[kind];
-    if (!member) return res.writeHead(404).end();
-    const data = await readAsarFile(assets.asarPath, member, localAssetOptions).catch(() => null);
-    if (!data) return res.writeHead(404).end();
-    return res.writeHead(200, {
-      'content-type': kind === SPRITE_KIND ? 'image/webp' : 'font/woff2',
-      'x-content-type-options': 'nosniff',
-    }).end(data);
   });
 }

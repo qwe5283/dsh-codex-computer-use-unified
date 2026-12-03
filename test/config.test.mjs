@@ -9,20 +9,22 @@ const invalid = error => error instanceof UnifiedError && error.code === 'INVALI
 test('default and namespaced config match the two wire projections', () => {
   const { warnings, ...defaults } = resolveConfig();
   assert.deepEqual(defaults, DEFAULT_CONFIG);
+  assert.equal('appearance' in DEFAULT_CONFIG, false);
+  assert.equal('assets' in DEFAULT_CONFIG, false);
   assert.deepEqual(warnings, []);
   const config = resolveConfig({
     computer: { timeoutMs: 1111, approvalTimeoutMs: 8, skyDir: 'C:\\sky', codexPath: 'C:\\codex.exe', allowedApps: ['app'],
       observationTtlMs: 1500, legacyTools: true, warmHelper: true, overlay: { enabled: false, accentColor: '#9fba0e', locale: 'zh-CN' } },
     browser: { timeoutMs: 3333, approvalTimeoutMs: 7, browserDesktopDir: 'C:\\browser', availableBackends: ' , edge, iab, IAB ,chrome' },
-    autoApprove: { browserAccess: true, apps: false, sites: true }, toolActivation: 'always', appearance: 'host', assets: { useLocalCodexAssets: true },
+    autoApprove: { browserAccess: true, apps: false, sites: true }, toolActivation: 'always',
   });
   assert.deepEqual(config.computer.overlay, { enabled: false, accentColor: '#9fba0e', locale: 'zh-CN' });
   assert.deepEqual(config.autoApprove, { browserAccess: true, apps: false, sites: true });
   assert.equal(config.computer.legacyTools, true);
   assert.equal(config.computer.warmHelper, true);
   assert.equal(config.toolActivation, 'always');
-  assert.equal(config.appearance, 'host');
-  assert.equal(config.assets.useLocalCodexAssets, true);
+  assert.equal('appearance' in config, false);
+  assert.equal('assets' in config, false);
   assert.deepEqual(buildBrowserWireConfig(config, { timeoutMsOverride: 4444 }), {
     timeoutMs: 4444, approvalTimeoutMs: 7, browserDesktopDir: 'C:\\browser', availableBackends: 'edge,chrome',
   });
@@ -74,13 +76,41 @@ test('D11 warns independently when a rounded legacy timeout crosses a limit', ()
   assert.deepEqual(resolveConfig({ timeoutMs: 999.5 }).warnings, []);
 });
 
+test('deprecated appearance and assets fields are tolerated with warnings for upgrade compatibility', () => {
+  const emitted = [];
+  const options = { logger: { warn: warning => emitted.push(warning) } };
+  const resolved = resolveConfig({
+    appearance: 'host',
+    assets: { useLocalCodexAssets: true },
+    computer: { overlay: { enabled: false, accentColor: '#10a37f' } },
+    browser: { availableBackends: 'edge' },
+  }, options);
+  assert.equal('appearance' in resolved, false);
+  assert.equal('assets' in resolved, false);
+  assert.deepEqual(resolved.computer.overlay, { enabled: false, accentColor: '#10a37f', locale: null });
+  assert.equal(resolved.browser.availableBackends, 'edge');
+  assert.equal(resolved.warnings.length, 2);
+  assert.match(resolved.warnings[0], /appearance/);
+  assert.match(resolved.warnings[1], /assets/);
+  assert.deepEqual(emitted, resolved.warnings);
+
+  // Even malformed legacy values are ignored without crashing startup.
+  const malformedLegacy = resolveConfig({ appearance: 'other', assets: null });
+  assert.equal(malformedLegacy.warnings.length, 2);
+  assert.equal('appearance' in malformedLegacy, false);
+  assert.equal('assets' in malformedLegacy, false);
+
+  // Invalid active keys alongside deprecated keys still fail validation.
+  assert.throws(() => resolveConfig({ appearance: 'codex', toolActivation: 'sometimes' }), invalid);
+});
+
 test('explicit malformed settings fail with INVALID_ARGUMENT even with valid aliases', () => {
   for (const raw of [null, { computer: null }, { browser: [] }, { timeoutMs: 3000, computer: { timeoutMs: 1000.2 } },
     { timeoutMs: 3000, browser: { timeoutMs: 300001 } }, { approvalTimeoutMs: 10, browser: { approvalTimeoutMs: 0 } },
     { browser: { availableBackends: 3 } }, { computer: { allowedApps: [''] } }, { computer: { skyDir: '' } },
     { computer: { overlay: { accentColor: 'red' } } }, { autoApprove: { apps: 'false' } },
     { autoApprove: { sites: 'false' } }, { computer: { legacyTools: 0 } }, { computer: { warmHelper: 'false' } },
-    { toolActivation: 'sometimes' }, { appearance: 'other' }, { assets: { useLocalCodexAssets: 1 } }]) {
+    { toolActivation: 'sometimes' }]) {
     assert.throws(() => resolveConfig(raw), invalid);
   }
   assert.equal(normalizeAvailableBackends(' ,iab,IAB,, '), '');

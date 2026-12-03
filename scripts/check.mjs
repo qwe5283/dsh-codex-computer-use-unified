@@ -51,6 +51,18 @@ let commandsModuleExists = false;
 try { commandsModuleExists = (await stat(path('src/host/commands.mjs'))).isFile(); } catch {}
 assert(!commandsModuleExists, 'src/host/commands.mjs 不得残留（D26：已移除同名斜杠指令，改为纯 Skill 入口）。');
 
+// D27: removed dual appearance / local Codex asset bridge / sprite generator files.
+for (const retiredFile of [
+  'src/shared/asar-reader.mjs',
+  'assets/computer-sprite.png',
+  'client/src/local-assets.ts',
+  'scripts/generate-computer-sprite.mjs',
+]) {
+  let exists = false;
+  try { await stat(path(retiredFile)); exists = true; } catch {}
+  assert(!exists, `${retiredFile} 不得残留（D27：已统一为 DSH 原生风格并移除双外观与本机资源桥）。`);
+}
+
 const nativeSkills = await import(new URL('../src/host/native-skills.mjs', import.meta.url).href);
 const skillsModule = await import(new URL('../src/host/skills.mjs', import.meta.url).href);
 for (const name of ['NATIVE_SKILL_SPECS', 'syncNativeSkillsMirror', 'buildHostAdapterPreamble']) {
@@ -118,6 +130,8 @@ assert(parsedFixture.name === 'codex-computer-use' && parsedFixture.content === 
 
 const patch = await readFile(path('cordis.patch.yml'), 'utf8');
 assert(patch.includes(manifest.name), 'cordis.patch.yml 必须引用本包名。');
+assert(!/\bappearance\s*:/u.test(patch), 'cordis.patch.yml 不得包含已废弃的 appearance: 配置（D27）。');
+assert(!/\buseLocalCodexAssets\s*:/u.test(patch), 'cordis.patch.yml 不得包含已废弃的 useLocalCodexAssets: 配置（D27）。');
 for (const localeFile of ['locale/en.json', 'locale/zh.json']) {
   const locale = JSON.parse(await readFile(path(localeFile), 'utf8'));
   assert(typeof locale?.meta?.title === 'string' && locale.meta.title.trim(), `${localeFile} 缺少 meta.title。`);
@@ -153,4 +167,6 @@ const clientStats = await stat(path('lib/client.js'));
 assert(clientStats.size > 0, 'lib/client.js 为空。');
 const client = await readFile(path('lib/client.js'), 'utf8');
 assert(client.includes(manifest.name), 'lib/client.js 未包含本插件标识。');
-console.log('JavaScript 语法、插件清单、原生 Skill 镜像契约（D23）、本地化、图标与 Client 构建检查通过。');
+assert(!client.includes('/cxu/local-asset/v1'), 'lib/client.js 不得包含已移除的 /cxu/local-asset/v1 路由（D27）。');
+assert(!client.includes('data-appearance'), 'lib/client.js 不得包含已移除的 data-appearance 属性（D27）。');
+console.log('JavaScript 语法、插件清单、原生 Skill 镜像契约（D23）、D27 防回归、本地化、图标与 Client 构建检查通过。');

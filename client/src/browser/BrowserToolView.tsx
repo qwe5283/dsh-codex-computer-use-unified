@@ -23,6 +23,12 @@ function errorText(block: ToolViewProps['block']) {
   return text(block.error) ?? text(error?.reason) ?? text(error?.message) ?? text(error?.code)
 }
 
+function firstLine(value: string | undefined): string | undefined {
+  if (!value) return undefined
+  const line = value.split(/\r?\n/).map(part => part.trim()).find(Boolean)
+  return line || undefined
+}
+
 function resultState(block: ToolViewProps['block'], status: unknown): ActivityState {
   const error = record(block.error)
   if (status === 'cancelled' || record(block.meta)?.stopped === true || error?.name === 'AbortError'
@@ -109,20 +115,48 @@ export function BrowserJsToolView({ phase, block, sessionId, callId, loadImage, 
   return <BrowserUseCard key={key ?? callId} state={state} title={title} subtitle={settled?.app ?? feed.app}
     turnEnded={!running} frame={snapshot.frame} cursor={snapshot.cursor} handoff={snapshot.handoff}
     attachmentError={snapshot.frameError} action={open ? { onClick: open } : undefined} openTarget={open}
-    panelOpen={panelOpen} appearance={ui.appearance} locale={ui.locale} fontFamily={ui.fontFamily} />
+    panelOpen={panelOpen} locale={ui.locale} />
 }
 
-export function BrowserActivityToolView({ phase, block, callId, toolName, useDisclosure, loadImage }: ToolViewProps) {
+function parseRawArgs(raw: string | undefined): Record<string, unknown> | string | undefined {
+  if (!raw) return undefined
+  try {
+    const parsed = record(JSON.parse(raw))
+    if (parsed) return parsed
+  } catch { /* Keep raw string for display. */ }
+  return raw
+}
+
+export function BrowserActivityToolView({
+  phase, block, callId, toolName, useDisclosure, loadImage, inspect, renderFactorySlot,
+}: ToolViewProps) {
   const { expanded, toggle } = useDisclosure()
   const ui = useUiConfig()
   const locale = computerLocale(ui.locale)
   const settled = phase === 'result'
   const state = settled ? resultState(block, readMeta(block)?.status) : 'active'
   const kind = toolName === 'codex_browser_setup' ? 'setup' : toolName === 'codex_browser_stop' ? 'stop' : 'status'
-  const summaryKey = state === 'failed' ? 'browser.title.failed' : state === 'cancelled' ? 'activity.stopped' : `browser.activity.${kind}.${state}`
-  const args = text(block.argsRaw) ?? text(block.call?.argsRaw)
-  return <ActivityRow state={state} summary={translate(locale, summaryKey)} locale={locale} appearance={ui.appearance}
-    accessory={<span className="cxu-browser-activity-icon"><BrowserIcon /></span>}
-    details={{ args, resultText: settled ? resultText(block) : undefined, errorText: settled ? errorText(block) : undefined }}
-    expanded={expanded} onToggle={toggle} loadImage={loadImage} spriteUrl="" fontFamily={ui.fontFamily} key={callId} />
+  const error = settled ? errorText(block) : undefined
+  const output = settled ? resultText(block) : undefined
+  const effectiveError = state === 'failed' ? (error ?? output) : error
+  const summary = state === 'failed'
+    ? firstLine(effectiveError) ?? translate(locale, 'browser.title.failed')
+    : state === 'cancelled'
+      ? translate(locale, 'activity.stopped')
+      : translate(locale, `browser.activity.${kind}.${state}`)
+  const args = parseRawArgs(text(block.argsRaw) ?? text(block.call?.argsRaw))
+  return <ActivityRow
+    key={callId}
+    state={state}
+    title={translate(locale, 'activity.title.browser')}
+    summary={summary}
+    icon={<BrowserIcon size={14} />}
+    locale={locale}
+    details={{ args, resultText: output === effectiveError ? undefined : output, errorText: effectiveError }}
+    expanded={expanded}
+    onToggle={toggle}
+    loadImage={loadImage}
+    renderFactorySlot={renderFactorySlot}
+    inspect={inspect}
+  />
 }

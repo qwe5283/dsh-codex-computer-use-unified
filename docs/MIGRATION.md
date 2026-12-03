@@ -66,6 +66,14 @@ P10 按 **D23** 把两套 Skill 的来源从「插件自带副本」改为「本
 
 ---
 
+## 升级到 P11（DSH 宿主主题）
+
+电脑操控活动行、浏览器活动行及预览卡片随 DSH 亮暗主题切换。D27 移除了 `appearance` 和 `assets.useLocalCodexAssets`。升级时，插件会自动忽略已有配置中的 `appearance` 和 `assets` 并在日志中提示，可直接删除这两项。
+
+在 **设置 → 电脑操控 → 桌面状态栏** 可开关原生叠加层并设置强调色。`computer.overlay.locale` 默认跟随 DSH 语言，`computer.overlay.accentColor` 默认使用 `#339cff`。
+
+---
+
 ## 3. 迁移步骤
 
 ### 第一步：记录旧配置（如有自定义）
@@ -133,8 +141,6 @@ dsh plugin --profile desktop add "C:\路径\dsh-codex-computer-use-unified" --ig
 | `computer.legacyTools` | `false` | 是否额外注册旧离散工具 `codex_computer_read` / `codex_computer_action`；历史会话 toolview 与冲突检测不受影响 |
 | `computer.warmHelper` | `false` | 预留的 helper 暖连接保活开关（由 `P9-04` 生命周期回归决定启用策略，默认关闭） |
 | `autoApprove.sites` | `false` | `true` 时跳过站点授权询问；OTP/表单输入仍 fail-closed（兼容旧别名 `autoApproveSites`） |
-| `appearance` | `'codex'` | 对话流卡片配色：`codex`（Codex 风格）或 `host`（继承 DSH 主题） |
-| `assets.useLocalCodexAssets` | `false` | 可选只读桥：默认关闭（系统字体 + 自绘资源）；开启后仅从本机 Codex 安装目录只读加载本地界面字体/雪碧图 |
 
 ---
 
@@ -182,9 +188,6 @@ dsh plugin --profile desktop add "C:\路径\dsh-codex-computer-use-unified" --ig
       apps: false
       sites: false
     toolActivation: skill
-    appearance: codex
-    assets:
-      useLocalCodexAssets: false
 ```
 
 ---
@@ -198,7 +201,7 @@ dsh plugin --profile desktop add "C:\路径\dsh-codex-computer-use-unified" --ig
    确认 `computer.runtimeFound`、`browser.runtimeFound` 与双只读探针 `probes.browser.ok` / `probes.computer.ok` 均为 `true`。
 2. **宿主内检查**：
    - 在任意会话通过输入框 `/codex-computer-use` / `/codex-browser-use` 或 `skill()` 触发对应 Skill（或临时配置 `toolActivation: 'always'`），调用 `codex_computer_status` 与 `codex_browser_status` 并检查插件日志，确认无冲突报错。
-   - 打开 **设置 → 电脑操控 / 浏览器操控**，确认 Windows 权限状态、Edge/Chrome 扩展诊断、已授权列表与外观选项正常显示。
+   - 打开 **设置 → 电脑操控 / 浏览器操控**，确认 Windows 权限状态、Edge/Chrome 扩展诊断、已授权列表与「桌面状态栏」设置正常显示。切换 DSH 亮暗主题后确认对话流卡片和浏览器侧栏同步切换。
 3. **授权说明**：旧插件基于内存的会话授权不会自动迁移；升级后如开启了「始终允许」，会在当前 DSH profile 作用域内持久保存，并可随时在设置页一键撤销（撤销即刻停止对应工作进程）。
 4. **P9 升级检查**：
    - 默认 `toolActivation: 'skill'` 下，新会话先调用 `skill({ name: 'codex-computer-use' })`（或在输入框输入 `/codex-computer-use` 触发原生 Skill 注入），确认 `codex_computer_js` / `codex_computer_status` / `codex_computer_stop` 出现在工具表；未加载 Skill 时它们不可见属预期行为。

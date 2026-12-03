@@ -185,21 +185,19 @@ test('overlay 按完整语言推导中英与阿语和希伯来语方向，非法
 });
 
 test('有效 overlay 默认保持 Codex 蓝，仅显式 accentColor 覆盖，保留完整 locale 并按基础语言选择文案', () => {
-  const codex = resolveConfig();
-  const host = resolveConfig({ appearance: 'host' });
+  const config = resolveConfig();
   const uiState = { locale: 'ZH-cn', hostAccentColor: '#A1B2C3' };
-  assert.deepEqual(resolveEffectiveOverlay(codex, uiState), { enabled: true, ...buildOverlayConfig() });
-  assert.deepEqual(resolveEffectiveOverlay(host, uiState), { enabled: true, ...buildOverlayConfig() });
-  assert.deepEqual(resolveEffectiveOverlay(host, { locale: 'ar-sa', hostAccentColor: '#bad\n' }), {
+  assert.deepEqual(resolveEffectiveOverlay(config, uiState), { enabled: true, ...buildOverlayConfig() });
+  assert.deepEqual(resolveEffectiveOverlay(config, { locale: 'ar-sa', hostAccentColor: '#bad\n' }), {
     enabled: true, ...buildOverlayConfig({ locale: 'ar-SA', direction: 'rtl' }),
   });
   for (const hostAccentColor of [null, '#aabbcc', ' #aabbcc', '#aabbcc\n', '#aabbccdd']) {
-    assert.equal(resolveEffectiveOverlay(host, { hostAccentColor }).accentColor, '#339cff');
+    assert.equal(resolveEffectiveOverlay(config, { hostAccentColor }).accentColor, '#339cff');
   }
   const fallback = Intl.DateTimeFormat().resolvedOptions().locale || 'zh-CN';
-  assert.equal(resolveEffectiveOverlay(host, { locale: '@invalid' }).locale, Intl.getCanonicalLocales(fallback)[0]);
-  host.computer.overlay = { enabled: false, accentColor: ' #AB12CD ', locale: 'en-us', direction: 'rtl' };
-  assert.deepEqual(resolveEffectiveOverlay(host, uiState), {
+  assert.equal(resolveEffectiveOverlay(config, { locale: '@invalid' }).locale, Intl.getCanonicalLocales(fallback)[0]);
+  config.computer.overlay = { enabled: false, accentColor: ' #AB12CD ', locale: 'en-us', direction: 'rtl' };
+  assert.deepEqual(resolveEffectiveOverlay(config, uiState), {
     enabled: false, ...buildOverlayConfig({ locale: 'en-US', accentColor: '#ab12cd', direction: 'rtl' }),
   });
 });
@@ -226,7 +224,7 @@ test('同目标写入按调用顺序串行，失败后继续，禁用跳过目�
 });
 
 test('私有 CODEX_HOME 指纹取有效的开关、强调色、完整 locale 和方向', () => {
-  const config = resolveConfig({ appearance: 'host' });
+  const config = resolveConfig();
   const initial = resolveEffectiveOverlay(config, { locale: 'en-US', hostAccentColor: '#a1b2c3' });
   const home = overlay => computerHomeFor('plugin-data', overlay);
   assert.equal(initial.accentColor, '#339cff');

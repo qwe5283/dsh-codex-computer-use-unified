@@ -110,7 +110,7 @@ async function killFixture(pid) {
 async function snapshotWindowsProcesses() {
   const executable = join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
   const { stdout } = await execFileAsync(executable, ['-NoProfile', '-NonInteractive', '-Command',
-    'Get-CimInstance Win32_Process -Property Name,ProcessId,ParentProcessId,CreationDate | Select-Object Name,ProcessId,ParentProcessId,@{n="Started";e={$_.CreationDate.ToUniversalTime().ToString("o")}} | ConvertTo-Json -Compress',
+    'Get-CimInstance Win32_Process -Property Name,ProcessId,ParentProcessId,CreationDate | Select-Object Name,ProcessId,ParentProcessId,@{n="Started";e={if ($_.CreationDate) { $_.CreationDate.ToUniversalTime().ToString("o") } else { "" }}} | ConvertTo-Json -Compress',
   ], { windowsHide: true, timeout: 5000, maxBuffer: 1024 * 1024 });
   return JSON.parse(stdout).map(process => ({
     pid: process.ProcessId, parent: process.ParentProcessId, name: process.Name, started: process.Started,
@@ -209,7 +209,7 @@ async function withPlugin(action, {
       } } : undefined,
     };
     const runtime = apply(ctx, {
-      __dataDir: pluginDataDir, appearance: 'host', autoApprove: { browserAccess: autoApproveBrowser },
+      __dataDir: pluginDataDir, autoApprove: { browserAccess: autoApproveBrowser },
       computer: { timeoutMs: executionMs, approvalTimeoutMs: approvalMs, legacyTools: true, ...config.computer },
       browser: { timeoutMs: executionMs, approvalTimeoutMs: approvalMs, ...config.browser, availableBackends: '' },
       __test: { computerPool, browserPool, liveFeed: createLiveFeedHub({ pollTimeoutMs: 20_000 }), logger: quiet },

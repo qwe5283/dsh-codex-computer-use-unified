@@ -13,9 +13,9 @@
 - **浏览器侧持久 JS REPL**：`codex_browser_js` 在同一会话内保持 REPL 变量与标签页绑定，支持前置 `title`，执行期间通过鉴权 long-poll 实时刷新 `BrowserUseCard` 预览帧、代理光标与人工接管态。REPL 直接复用原生 `control-chrome` 流程：`await import("<plugin root>/scripts/browser-client.mjs")` 由白名单解析器返回受控 `setupBrowserRuntime`（返回当前 worker 已挂载 `decorateTab` 与受控 `NodeReplAdapter` 的同一个 `agent`，不重复初始化、不绕过 `BrowserAccessBroker`/`LiveCaptureSession`），其他模块名一律安全拒绝；单次输出预算提升至 160,000 字符，首次连接即可完整输出 `browser.documentation()`。
 - **结构化工具输出**：全部工具声明对象化的 `output.schema`（结果、输出流、截图、窗口、能力与状态字段），改善 DSH PTC（`run_code`）的 SDK 类型提示；卡片所需的结构化元数据仍经 `output.presentationMeta` → `block.meta.cxu` 传递（模型不可见）。
 - **双运行时隔离**：电脑操控（单主 `SingleOwnerPool`）与外部浏览器操控（每会话独立 `PerSessionPool`，上限 8 会话）运行在独立 Node 子进程中，互不干扰；电脑侧 REPL 与浏览器侧 REPL 分处不同 worker 进程（安全、故障与生命周期隔离）。
-- **对话流原生卡片体验**：
-  - **电脑操控活动行（ActivityRow）**：紧凑单行展示操作摘要、动画图标与可展开参数/结果/截图详情，运行态标题按 `title` 流式更新，失败态单独标注，支持 `codex` / `host` 双外观与亮暗主题。
-  - **浏览器操控卡片（BrowserUseCard）**：执行期间实时推送页面预览帧、代理光标平滑移动、登录/验证码/OTP 人工接管态（`handoff`）、完成后自适应摘要卡（54×36 缩略图）以及右侧栏实时预览面板。
+- **DSH 原生风格的对话流卡片**随宿主亮暗主题切换。
+  - **电脑操控活动行（ActivityRow）**以单行显示工具标题和操作摘要，运行时随 `title` 更新摘要。展开可查看输入、输出、错误和截图。
+  - **浏览器操控卡片（BrowserUseCard）**支持实时预览、代理光标、登录或验证码人工接管（`handoff`）、完成态摘要卡（54×36 缩略图）和右侧预览面板。
   - **统一审批与设置**：全部应用授权、站点授权、外部浏览器访问授权与 `confirm: true` 敏感操作确认统一复用 DSH 原生审批卡片（带风险提示、防合成点击守卫及按 profile 持久化的「始终允许」/即时撤销），并提供 **设置 → 电脑操控 / 浏览器操控** 双面板。
 - **原生桌面状态条中文化**：通过插件数据目录内的私有 `CODEX_HOME` 写入 `computer-use/config.json`，使原生蓝色状态条跟随 DSH 语言（强调色默认保持 Codex 蓝 `#339cff`，仅显式配置时覆盖），**运行时不读写用户的 `~/.codex`**。
 
@@ -97,7 +97,7 @@ dsh plugin --profile desktop remove dsh-codex-computer-use-unified
 
 打开 DSH **设置**：
 
-- **电脑操控**：查看 Windows 交互桌面/画面捕获/权限级别及 `@oai/sky` / `codex.exe` 状态、查看物理 `Esc` 中断说明、管理并一键撤销已授权应用、切换卡片外观（`Codex` / `宿主主题`）、配置原生状态条强调色与语言、以及可选的本机资源只读开关。
+- **电脑操控**可查看 Windows 交互桌面、画面捕获及权限级别，检查 `@oai/sky` 和 `codex.exe` 状态，查看物理 `Esc` 中断说明并撤销应用授权。在「桌面状态栏」可开关原生叠加层并设置强调色，语言默认跟随 DSH。
 - **浏览器操控**：查看并切换默认外部浏览器 backend、检查 Edge/Chrome 扩展与原生消息宿主诊断、管理并撤销外部浏览器访问与已授权站点。
 
 ---
@@ -110,13 +110,13 @@ dsh plugin --profile desktop remove dsh-codex-computer-use-unified
 4. **凭据与验证码 fail-closed**：遇到登录认证、验证码、一次性口令（OTP）或含表单输入字段的原生 elicitation，一律拒绝自动代填并切换为人工接管（`handoff`）。
 5. **默认拒绝的 Browser Access 管道**：每个浏览器会话由 Host 创建独立命名管道与 Ed25519 密钥对，仅在用户授权后按 `(sessionId, turnId)` 签发短期令牌，轮次结束自动撤销。
 6. **物理中断与自动清理**：操控桌面期间随时按物理 `Esc` 键即可立即终止本轮操作并锁定本轮；取消、超时、轮次结束、会话切换/销毁或插件卸载均自动释放工作进程、命名管道与临时目录。
-7. **不触碰 `~/.codex` 与可选本机资源（D2）**：运行期使用插件数据目录内的私有 `CODEX_HOME`；默认只使用系统字体与自绘资源，`assets.useLocalCodexAssets` 默认关闭，开启后仅只读读取用户本机 Codex 安装目录资源供本地界面渲染，风险与版权边界见 [第三方组件说明](docs/third-party-notices.md)。
+7. **本地目录隔离**。运行期使用插件数据目录内的私有 `CODEX_HOME`，界面使用宿主字体和自绘资源。详见 [第三方组件说明](docs/third-party-notices.md)。
 
 ---
 
 ## 配置参考
 
-下表为内置默认值（`src/config.mjs`）；未写进 `cordis.patch.yml` 的新键同样按此默认值生效。旧顶层键仍可自动回填，对照见 [迁移指南](docs/MIGRATION.md)。
+下表列出内置默认值，未在 `cordis.patch.yml` 设置的键采用这些默认值。D27 移除了 `appearance` 和 `assets.useLocalCodexAssets`，已有配置中的旧键会被自动忽略并在插件日志中提示。仍受支持的旧键见 [迁移指南](docs/MIGRATION.md)。
 
 | 配置键 | 默认值 | 说明 |
 |---|---|---|
@@ -139,8 +139,6 @@ dsh plugin --profile desktop remove dsh-codex-computer-use-unified
 | `autoApprove.apps` | `false` | `true` 时跳过应用首次授权；敏感应用拦截与 `confirm: true` 仍然生效 |
 | `autoApprove.browserAccess` | `false` | `true` 时跳过外部浏览器访问授权；`confirm: true` 仍然询问 |
 | `autoApprove.sites` | `false` | `true` 时跳过站点授权询问；OTP/表单仍 fail-closed |
-| `appearance` | `'codex'` | 对话流卡片配色：`'codex'` 或 `'host'` |
-| `assets.useLocalCodexAssets` | `false` | 可选只读桥：从本机 Codex 安装目录读取字体/雪碧图，不随包分发 |
 
 ---
 

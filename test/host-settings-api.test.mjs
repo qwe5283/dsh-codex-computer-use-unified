@@ -13,7 +13,7 @@ const paths = ['computer', 'browser', 'config', 'grants/revoke'];
 const workerPath = resolve('test/fixtures/ipc-worker-fixture.mjs');
 const options = callId => ({ turnId: 'turn-1', callId });
 const rootConfig = {
-  appearance: 'host', computer: { allowedApps: ['Notes.exe'] }, browser: { availableBackends: 'edge', timeoutMs: 2000 },
+  computer: { allowedApps: ['Notes.exe'] }, browser: { availableBackends: 'edge', timeoutMs: 2000 },
 };
 
 async function fixture(t, { editor, entry, pools } = {}) {
@@ -88,8 +88,10 @@ test('settings snapshots project probe, effective overlay, diagnostics and grant
   const computer = await f.send('computer', 'GET');
   const browser = await f.send('browser', 'GET');
   assert.equal(computer.status, 200);
-  assert.deepEqual(computer.body.config, { appearance: 'host', useLocalCodexAssets: false, allowedAppsFilter: ['Notes.exe'],
+  assert.deepEqual(computer.body.config, { allowedAppsFilter: ['Notes.exe'],
     overlay: { enabled: true, accentColor: null, effectiveAccentColor: '#339cff', locale: null, effectiveLocale: 'ar', direction: 'rtl' } });
+  assert.equal('appearance' in computer.body.config, false);
+  assert.equal('useLocalCodexAssets' in computer.body.config, false);
   assert.equal(computer.body.version, 1);
   assert.equal(computer.body.configWritable, false);
   assert.deepEqual(computer.body.permissions, { platform: 'win32', captureAvailable: true, sessionLocked: false, elevated: false, checkedAt: 42, error: null });
@@ -125,24 +127,29 @@ test('both mutation routes reject oversized, malformed and non-JSON-object bodie
       assert.equal(result.body.code, 'INVALID_ARGUMENT');
     }
   }
-  for (const patch of [{ other: true }, { appearance: 'other' }, { assets: { useLocalCodexAssets: 'yes' } },
+  for (const patch of [{ other: true }, { appearance: 'codex' }, { appearance: 'host' },
+    { assets: { useLocalCodexAssets: false } }, { assets: { useLocalCodexAssets: true } },
     { computer: { overlay: { enabled: null } } }, { computer: { overlay: { accentColor: '#abc' } } },
     { computer: { timeoutMs: 5000 } }, { browser: { availableBackends: [] } },
     { browser: JSON.parse('{"__proto__":{"polluted":true}}') },
-  ]) assert.equal((await f.send('config', 'POST', { body: patch })).status, 400);
+  ]) {
+    const res = await f.send('config', 'POST', { body: patch });
+    assert.equal(res.status, 400);
+    assert.equal(res.body.code, 'INVALID_ARGUMENT');
+  }
   for (const body of [{ kind: 'app', id: 'computer-audio' }, { kind: 'site', origin: 'file:///example' },
     { kind: 'browserAccess', id: 'extra' }, { kind: 'site' }, { kind: 'unsupported' },
   ]) assert.equal((await f.send('grants/revoke', 'POST', { body })).status, 400);
 });
 
-test('configuration edits require an addressable row, preserve unrelated values and propagate override rejection', async t => {
+test('configuration edits require an addressable row, preserve unrelated values, clean deprecated keys and propagate override rejection', async t => {
   const absent = await fixture(t, { editor: { entries: () => [], edit: () => assert.fail('unaddressable entry') } });
-  const readonly = await absent.send('config', 'POST', { body: { appearance: 'codex' } });
+  const readonly = await absent.send('config', 'POST', { body: { computer: { overlay: { enabled: false } } } });
   assert.equal(readonly.status, 503);
   assert.equal(readonly.body.code, 'CONFIG_READ_ONLY');
   const entry = { options: { id: name } };
   const denied = await fixture(t, { editor: { entries: () => [entry], edit: async () => { throw new Error('higher layer override'); } } });
-  const rejected = await denied.send('config', 'POST', { body: { appearance: 'codex' } });
+  const rejected = await denied.send('config', 'POST', { body: { computer: { overlay: { enabled: false } } } });
   assert.equal(rejected.status, 409);
   assert.deepEqual(rejected.body, { ok: false, code: 'CONFIG_REJECTED', error: 'higher layer override' });
 
@@ -150,18 +157,24 @@ test('configuration edits require an addressable row, preserve unrelated values 
   let saved;
   const f = await fixture(t, { entry: preferred, editor: { entries: () => [entry, preferred], async edit(chosen, mutate) {
     assert.equal(chosen, preferred);
-    saved = mutate({ ...rootConfig, computer: { ...rootConfig.computer, overlay: { locale: 'fr' } }, autoApproveApps: false });
+    saved = mutate({
+      ...rootConfig,
+      appearance: 'host',
+      assets: { useLocalCodexAssets: true },
+      computer: { ...rootConfig.computer, overlay: { locale: 'fr' } },
+      autoApproveApps: false,
+    });
   } } });
   assert.equal((await f.send('browser', 'GET')).body.configWritable, true);
-  const patch = { appearance: 'codex', assets: { useLocalCodexAssets: true }, computer: { overlay: { accentColor: '#ab12cd', enabled: false } },
+  const patch = { computer: { overlay: { accentColor: '#ab12cd', enabled: false } },
     browser: { availableBackends: ' edge , IAB, chrome, ' } };
   const success = await f.send('config', 'POST', { body: patch });
   assert.equal(success.status, 200);
-  assert.deepEqual(saved, { appearance: 'codex', assets: { useLocalCodexAssets: true }, autoApproveApps: false,
+  assert.deepEqual(saved, { autoApproveApps: false,
     computer: { allowedApps: ['Notes.exe'], overlay: { locale: 'fr', accentColor: '#ab12cd', enabled: false } },
     browser: { availableBackends: 'edge,chrome', timeoutMs: 2000 },
   });
-  assert.deepEqual(success.body, { ok: true, config: { ...patch, browser: { availableBackends: 'edge,chrome' } } });
+  assert.deepEqual(success.body, { ok: true, config: { computer: { overlay: { enabled: false, accentColor: '#ab12cd' } }, browser: { availableBackends: 'edge,chrome' } } });
 });
 
 test('revoking settings grants waits for the correct worker pools and leaves the pools reusable', async t => {

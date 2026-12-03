@@ -11,7 +11,7 @@
 }
 
 .cxu-settings-panel { display: grid; align-content: start; gap: 10px; min-width: 0; }
-.cxu-settings-heading, .cxu-settings-row, .cxu-settings-notice, .cxu-settings-controls, .cxu-settings-segments {
+.cxu-settings-heading, .cxu-settings-row, .cxu-settings-notice, .cxu-settings-controls {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -61,8 +61,6 @@
   border-color: var(--cxu-settings-active);
   background: var(--dsw-alias-state-business-tertiary, color-mix(in srgb, Highlight 13%, Canvas));
 }
-.cxu-settings-segments { gap: 2px; padding: 2px; border-radius: var(--dsw-radius-sm, 8px); background: var(--dsw-alias-bg-layer-1, transparent); }
-.cxu-settings-segments .cxu-settings-button[aria-pressed="false"]:not(:hover) { border-color: transparent; background: transparent; }
 .cxu-settings-options { display: grid; gap: 8px; min-width: 0; padding: 0; margin: 0; border: 0; }
 .cxu-settings-options label { display: flex; align-items: baseline; gap: 8px; }
 .cxu-settings-options input { flex: none; margin: 0; accent-color: var(--cxu-settings-active); }

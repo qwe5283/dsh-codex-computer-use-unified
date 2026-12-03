@@ -176,8 +176,8 @@ async function withNativeDpr(dpr, tag, work) {
     await send('Page.enable')
     await send('Runtime.enable')
     const page = { send, evaluate, hover: selector => pointer(selector, false), click: selector => pointer(selector, true),
-      async press(key, windowsVirtualKeyCode) {
-        for (const type of ['rawKeyDown', 'keyUp']) await send('Input.dispatchKeyEvent', { type, key, code: key, windowsVirtualKeyCode })
+      async press(key, windowsVirtualKeyCode, modifiers = 0, code = key) {
+        for (const type of ['rawKeyDown', 'keyUp']) await send('Input.dispatchKeyEvent', { type, key, code, modifiers, windowsVirtualKeyCode })
       } }
     return await work(page)
   } finally {
@@ -229,6 +229,7 @@ async function dispatch(page, { kind, selector }, section) {
   if (kind === 'hover') return page.hover(selector)
   if (kind === 'click') return page.click(selector)
   if (kind === 'blur') return page.evaluate('document.activeElement?.blur()')
+  if (kind === 'space') return page.press(' ', 32, 0, 'Space')
   if (kind === 'tab-to') {
     await page.evaluate('document.activeElement?.blur()')
     for (let presses = 0; presses < 64; presses++) {
@@ -284,13 +285,15 @@ async function panelGeometry(page, section) {
         const fixture = card.closest('[data-fixture], [data-browser-fixture]')?.dataset
         if (section === 'Activity') {
           const header = card.querySelector('.cxu-activity-header')
-          const icon = card.querySelector('.cxu-activity-icon')
-          const sprite = card.querySelector('.cxu-sprite-viewport')
-          const chevron = card.querySelector('.cxu-activity-chevron')
-          const iconSize = size(icon), spriteSize = sprite && size(sprite), chevronSize = chevron && size(chevron)
-          return { fixture, iconSize, spriteSize, chevronSize, ok: iconSize.every(value => near(value, 16)) && contained(header, icon)
-            && (!spriteSize || spriteSize.every(value => near(value, 16)))
-            && (!chevronSize || chevronSize.every(value => near(value, 14)) && contained(header, chevron)) }
+          const slot = card.querySelector('.cxu-activity-leading')
+          const icon = slot.querySelector('.cxu-activity-icon-idle svg')
+          const chevron = slot.querySelector('.cxu-activity-chevron')
+          const headerHeight = size(header)[1], fontSize = getComputedStyle(header).fontSize
+          const slotSize = size(slot), iconSize = size(icon), chevronSize = chevron && size(chevron)
+          return { fixture, headerHeight, fontSize, slotSize, iconSize, chevronSize,
+            ok: near(headerHeight, 24) && fontSize === '13px' && slotSize.every(value => near(value, 16)) && contained(header, slot)
+              && iconSize.every(value => near(value, 14)) && contained(slot, icon)
+              && (!chevronSize || chevronSize.every(value => near(value, 14)) && contained(slot, chevron)) }
         }
         const width = size(card)[0], active = card.dataset.state === 'active'
         const preview = card.querySelector('.cxu-browser-preview')

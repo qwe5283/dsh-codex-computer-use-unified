@@ -1,3 +1,5 @@
+import type { ReactNode } from 'react'
+
 export type EffectCleanup = () => void
 export type EffectResult = void | EffectCleanup
 
@@ -51,6 +53,8 @@ export interface ToolViewProps {
   toolName: string
   useDisclosure: () => { expanded: boolean; toggle: () => void }
   loadImage: (attachment: unknown) => Promise<string>
+  inspect?: () => void
+  renderFactorySlot?: (name: string, input: Record<string, unknown>, options?: { fallback?: ReactNode }) => ReactNode
   t?: (key: string) => string
 }
 

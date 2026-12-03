@@ -26,8 +26,11 @@ try {
       }
       return report
     }, 'B-01 through B-22 and §4.4', 24000)
+    await motion('reduce')
     await page.evaluate('document.getElementById("browser-probe").remove(); window.scrollTo(0, 0)')
-    await page.screenshot('p3-harness-browser.png', true)
+    await waitFor(() => page.evaluate(`document.querySelectorAll('#fixtures .cxu-browser-frame').length === 12`), 'fixture screenshots')
+    await page.evaluate('Promise.all([document.fonts.ready, ...Array.from(document.images, image => image.decode())])')
+    await page.screenshot('p11-harness-browser.png', true)
     return result
   })
 } finally {

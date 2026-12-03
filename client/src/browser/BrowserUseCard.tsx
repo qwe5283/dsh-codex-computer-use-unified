@@ -1,10 +1,8 @@
 import { useCallback, useId, useRef, useState } from 'react'
-import type { CSSProperties } from 'react'
 import { translateComputer as translate } from '../locale'
 import { useReducedMotion } from '../primitives/motion'
 import { ContinuousShimmer } from '../primitives/Shimmer'
 import type { BrowserCardState, BrowserCursorPosition, BrowserHandoff, LiveFeedFrame } from '../types'
-import type { Appearance } from '../ui-bridge'
 import { BrowserIcon, BrowserUsePreview, PopOutIcon } from './BrowserUsePreview'
 import { HandoffOverlay } from './HandoffOverlay'
 
@@ -45,14 +43,12 @@ export interface BrowserUseCardProps extends BrowserCardBehavior {
   attachmentError?: boolean
   reducedMotion?: boolean
   locale?: string
-  appearance?: Appearance
   theme?: 'light' | 'dark'
-  fontFamily?: string
   onCursorArrived?: () => void
 }
 
 export function BrowserUseCard({ title, subtitle, frame, src, cursor, showPanelPlaceholder, turnEnded = false, attachmentError,
-  reducedMotion, appearance = 'codex', theme = 'system', locale = 'en', fontFamily, onCursorArrived, ...behavior
+  reducedMotion, theme = 'system', locale = 'en', onCursorArrived, ...behavior
 }: BrowserUseCardProps) {
   const root = useRef<HTMLDivElement>(null)
   const id = useId()
@@ -79,8 +75,7 @@ export function BrowserUseCard({ title, subtitle, frame, src, cursor, showPanelP
     </svg>}
     {cardClick && <span className="cxu-browser-open-icon cxu-browser-open-icon-summary"><PopOutIcon size={14} /></span>}
   </span>
-  return <div ref={root} className="cxu-root cxu-browser-root" data-theme={theme} data-appearance={appearance}
-    data-motion={reduced ? 'reduced' : 'full'} style={fontFamily ? { '--cxu-font-family': `${JSON.stringify(fontFamily)}, var(--cxu-system-font-family)` } as CSSProperties : undefined}>
+  return <div ref={root} className="cxu-root cxu-browser-root" data-theme={theme} data-motion={reduced ? 'reduced' : 'full'}>
     <div className="cxu-browser-card" data-cxu="browser-card" data-state={effectiveState} data-collapsed={collapsed}
       data-summary-frame={summaryFrame} data-keep-preview-frame={Boolean(behavior.keepPreviewFrame)} data-turn-ended={turnEnded}
       data-panel-open={panelOpen}>

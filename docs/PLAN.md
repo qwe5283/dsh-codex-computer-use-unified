@@ -1,6 +1,6 @@
 # dsh-codex-computer-use-unified 插件开发计划
 
-> 目标：在 DeepSeek Harness（DSH 0.2.2-rc.5，Windows）里做一个统一插件，复用本机 Codex Desktop 运行时（`@oai/sky`、`@oai/browser-desktop`），把 Codex 的「电脑使用」和「浏览器使用」体验 1:1 嫁接过来，包括交互流程、工具卡片、授权、状态反馈和设置页。
+> 目标：在 Windows 上复用本机 Codex Desktop 运行时（`@oai/sky`、`@oai/browser-desktop`），为 DeepSeek Harness（DSH 0.2.2-rc.5）提供桌面与外部浏览器操控。对话流使用 DSH 宿主风格，桌面状态栏和光标由原生 helper 绘制（D27）。
 >
 > 依据：Agent Team 产出的四份调研报告（全部带源码路径与行号引用）
 > - [01-oai-runtime.md](research/01-oai-runtime.md)：Codex `@oai` 四包的运行时链路、协议和原生 overlay
@@ -105,7 +105,7 @@ i18n 文案（`.research/locales/*.keys.*.json`、`computer-i18n-zh.csv` 等）�
 | F10 | 运行时路径带 Store 版本号，WindowsApps 目录受 ACL 保护，插件文件有签名清单 | 运行时只能动态发现、只读引用；升级时自动重新发现 | 01 §6 |
 
 > [!IMPORTANT]
-> **「像素级 1:1」的边界**：布局、尺寸、圆角、间距、配色、动效节奏、文案结构和交互流程可以做到 1:1；原生 overlay 因为复用同一个 helper，本身就是 1:1。**字形像素和动画美术**受版权限制，默认用系统字体和自绘等价资源，所以文字区域无法逐像素一致；可通过默认关闭的本机资源开关改善（见 §8 D2）。
+> **D27 外观范围**：桌面状态栏、虚拟光标和点击高亮由本机 Codex helper 绘制。DSH 对话中的活动行、浏览器预览卡片与右侧预览栏跟随宿主的主题和字号。截图复用宿主图片画廊，缺少画廊时使用缩略图。
 
 ---
 
@@ -155,15 +155,15 @@ dsh-codex-computer-use-unified/
 │   ├── computer/           # worker / controller / app-consent / sky-loader / overlay-config
 │   └── browser/            # worker / node-repl-adapter / repl-eval / browser-cua / access-broker / elicitation / frames
 ├── client/src/             # Client 半源码（TSX）→ esbuild → lib/client.js（__ModuleLoader__ 格式，React 外部化）
-│   ├── tokens.css          # Codex Token 1:1（--cxu-*，亮/暗两套）
-│   ├── primitives/         # Shimmer、Reveal、Disclosure、SpriteIcon（自绘）、AgentCursor
+│   ├── tokens.css          # --cxu-* 映射到 DSH 宿主主题（D27）
+│   ├── primitives/         # Shimmer、Reveal、Disclosure、AgentCursor
 │   ├── computer/           # ActivityRow、activity-map.ts（action → 文案 key）
 │   ├── browser/            # BrowserUseCard、Preview、HandoffCTA
 │   ├── approval/           # AppApprovalCard、SiteAccessCard
 │   ├── settings/           # ComputerUseSection、BrowserSection
 │   └── feed.ts             # LiveFeed 订阅
 ├── lib/client.js           # 构建产物（gitignore，但必须进 tgz）
-├── assets/                 # 自绘 SVG/WebP（雪碧图、图标、光标）
+├── assets/                 # 自绘浏览器预览光标
 ├── locale/{zh,en}.json     # ~150 键（命名沿用 A/C 已验证的格式）
 ├── scripts/                # check / build-client / doctor / visual/*
 ├── test/                   # 迁移 A/B 测试 + 新增 feed / approval / visual
@@ -236,6 +236,12 @@ dsh-codex-computer-use-unified/
   - **P10-04（WP-3/1/7）**：在 `src/browser/worker.mjs` 挂载白名单 `__cxuImport`（拦截 `.../scripts/browser-client.mjs` 返回 `{ setupBrowserRuntime: async () => agent }`，保持 `BrowserAccessBroker`、授权与实时预览流）；[node-repl-adapter.mjs](../src/browser/node-repl-adapter.mjs) 输出预算升至 `160_000` 保证原生 `browser.documentation()` 完整无截断；同步更新工具描述、用户文档与 locale，完成全量回归与打包交付。
 - **验收（P10-G）**：`build:client` + `build:harness` + `check` + `npm test` + 3 档 DPI 矩阵 + `doctor` + 打包不含任何 `skills/` 校验全绿，交付用户 Desktop 终验（`U4/U5`）。
 
+### P11 · DSH 宿主风格与设置精简（D27）
+
+- 紧凑工具行沿用调用摘要，接入轨迹跳转和宿主图片画廊。浏览器预览卡片及右侧栏随 DSH 主题和字号变化。
+- 移除外观选择、本机 Codex 界面资源开关和资源加载通道。旧值在升级时忽略，桌面状态栏和强调色继续可配置。
+- 实施与验收见 [TRACKER.md](TRACKER.md) 的 P11 节。
+
 ### P8 · 旧离散工具与实机缺陷治理（D18：已拆解并入 P9 Wave 1/2 协同交付）
 
 - `P8-03`（ActivityRow 渲染与 `title` 流式展示）前置至 Wave 1 独立交付。
@@ -298,8 +304,8 @@ dsh-codex-computer-use-unified/
 
 | # | 决策 | 结论 | 影响的阶段 |
 |---|---|---|---|
-| D1 | 卡片配色 | 提供配置项 `appearance: codex \| host`，**默认 `codex`**（Codex Token 1:1）；`host` 模式只保留 Codex 尺寸和动效，颜色继承 `--dsw-alias-*` | P2 tokens.css 需同时产出两套映射；P4 设置页加切换 |
-| D2 | 字体和美术 | **默认只用系统字体和自绘资源**（可分发）；另设默认关闭的开关 `assets.useLocalCodexAssets`，开启后由 Host 从本机 Codex 安装目录读取字体和雪碧图，以 base64/blob 形式提供给页面，不随包分发 | P2 SpriteIcon/字体加载需支持两种来源；P7 文档写明风险 |
+| D1 | 卡片配色（D27 取代） | 原方案提供 `appearance: codex \| host`。D27 统一使用 DSH 宿主主题 | P2、P4、P11 |
+| D2 | 字体和美术（D27 取代） | 原方案提供本机界面资源开关。D27 移除开关与资源加载通道，界面使用宿主字体和自绘资源 | P2、P7、P11 |
 | D3 | 与 A/B 插件的关系 | 统一插件**取代** `dsh-codex-browser-use` 和 `dsh-codex-computer-use`；检测到同时安装时 fail-closed，并提供迁移指南（旧配置键自动别名） | P1 冲突检测；P7 迁移文档 |
 | D4 | IAB（P5） | **延后到 v1.1**，v1 不包含 | v1 工期不计 P5 |
 | D5 | 是否改用官方 `computerUse` provider 模式 | **继续路线 A（自有 `codex_computer_*` 工具），不注册官方单槽**；官方 Windows 支持开发中、槽名硬编码互斥、权限页在 Windows 不可达且 sky→CuaBackend 缺口大。低成本吸收 `intent.kind='approval'`、win32 权限语义与 `storageDomain` consent 存储模式（详见 [S5-provider.md](spikes/S5-provider.md)） | P0、P1、P4 |
@@ -324,8 +330,9 @@ dsh-codex-computer-use-unified/
 | D24 | `codex_computer_js` 工具描述与输出渲染对齐原生 `node_repl`（同配置对照实测后用户拍板，2026-12-02） | ① 移除 `codex_computer_js.description` 中「优先用 AX 控件编号」的策略偏向，改为对齐原生 `mcp__node_repl__js` 的 REPL 契约说明（`nodeRepl.write`、默认截屏、`globalThis`、操作策略交原生 Skill）；② `renderComputerJsResult` 对齐原生 `node_repl` 返回格式，仅向模型输出显式 `outputs` 文本与纯图片块（去除外层 JSON 信封、`coordinate_note`、`screenshot_id=` 行与末尾表达式回显；仅在重置/截断/丢帧/实际缩放时附加极简提示，全空兜底 `(no output)`），同时保留结构化 `value` 供 `output.schema` 与 `presentationMeta` 使用 | §4、P10-05、tools.computer.mjs |
 | D25 | 电脑侧 Skill 目录描述改为定向替换 `from ChatGPT`（用户拍板，修订 D23，2026-12-02） | 移除 `NATIVE_SKILL_SPECS.computer.descriptionSuffix` 中文后缀与提前暴露的工具名，改为仅定向正则替换 `/\bfrom ChatGPT\b/gu` → `from DeepSeek Harness`（未命中时无损透传原生描述），与原版极简目录风格和浏览器侧保持一致，同时消除宿主身份冲突 | §4、native-skills.mjs、skills.mjs |
 | D26 | 彻底移除同名斜杠指令，改为纯 Skill 入口（用户拍板，修订 D19/D23，2026-12-02） | 删除 `src/host/commands.mjs` 与 `registerCommands`，不再注册 `/codex-computer-use` 与 `/codex-browser-use` 指令，同步移除 `createSkillActivationGate` 专供指令的死方法 `activate`；消除 DSH `/` 菜单重复展示与行首指令抢占同名 Skill 的冲突，统一由原生 Skill 触发（用户 `/codex-*-use` 或模型 `skill()`）解锁工具集，状态与停止由设置页及 `*_status`/`*_stop` 工具承担 | §2–§4、index.mjs、skills.mjs、P10-07 |
+| D27 | 前端 UI 全面切到 DSH 原生宿主风格并精简双外观/本机资源开关（用户拍板，修订 D1/D2，保留 D22，2026-12-02） | ① 精简移除 `appearance`（`codex\|host`）与 `assets.useLocalCodexAssets` 开关、设置页控件、`/cxu/local-asset/v1`、ASAR 资产读取器与电脑雪碧图动画（`resolveConfig` 对旧配置中残留的 `appearance`/`assets` 宽容忽略并记录 warning）；② 紧凑活动行对齐 DSH 原生 `ToolRow`（13px/24px、行首图标悬停/展开切 chevron、`标题 · 摘要` 双段、纯 CSS 连续 shimmer、DSH `ioCard` + `code` 直显、复用官方 `conversation.images.content` Factory 图片画廊与灯箱、补齐 `inspect` 轨迹跳转胶囊按钮）；③ `BrowserUseCard` 与 `BrowserPreviewPane` 同步切到 DSH 宿主主题配色/字体/圆角/字号；④ 保留桌面原生 overlay 开关、强调色配置与 D22 默认蓝色 | P11-01..03、client/src/**、src/config.mjs、src/host/{ui-assets,settings-api}.mjs |
 
-新决策先追加到 [TRACKER.md](TRACKER.md) 的决策日志（D27 起编号），影响规格时再同步修改本文件对应章节。
+新决策先追加到 [TRACKER.md](TRACKER.md) 的决策日志（D28 起编号），影响规格时再同步修改本文件对应章节。
 
 ---
 

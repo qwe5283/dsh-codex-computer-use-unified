@@ -1,17 +1,20 @@
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { readFileSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
+import { createRequire } from 'node:module'
 import path from 'node:path'
 import test from 'node:test'
 import { fileURLToPath } from 'node:url'
 import vm from 'node:vm'
-import { crc32, inflateSync } from 'node:zlib'
+import { build } from 'esbuild'
+import React from 'react'
+import { renderToStaticMarkup } from 'react-dom/server'
 
 const root = fileURLToPath(new URL('../', import.meta.url))
 const script = path.join(root, 'scripts/build-client.mjs')
 const outfile = path.join(root, 'lib/client.js')
-const imageFile = path.join(root, 'assets/computer-sprite.png')
 const cursorFile = path.join(root, 'assets/browser-cursor.png')
+const h = React.createElement
 const tick = () => new Promise(resolve => setImmediate(resolve))
 
 function run(args) {
@@ -32,11 +35,14 @@ function loadFactory(globals = {}) {
   const jsx = (type, props) => ({ type, props })
   const client = registration.factory(specifier => {
     requests.push(specifier)
-    if (specifier === 'react') return { useSyncExternalStore: (subscribe, snapshot) => {
-      const unsubscribe = subscribe(() => {})
-      unsubscribe()
-      return snapshot()
-    } }
+    if (specifier === 'react') return {
+      Fragment: Symbol('Fragment'),
+      useSyncExternalStore: (subscribe, snapshot) => {
+        const unsubscribe = subscribe(() => {})
+        unsubscribe()
+        return snapshot()
+      },
+    }
     if (specifier === 'react/jsx-runtime') return { Fragment: Symbol('Fragment'), jsx, jsxs: jsx }
     throw new Error(`Unexpected client runtime dependency: ${specifier}`)
   })
@@ -45,7 +51,7 @@ function loadFactory(globals = {}) {
   return { source, client }
 }
 
-function mountClient({ config = { version: 1, appearance: 'codex', useLocalCodexAssets: false }, dark = false, rejectFonts = [], sidebar = false } = {}) {
+function mountClient({ config = { version: 1 }, dark = false, sidebar = false } = {}) {
   let active = 'zh'
   let accent = '#EC9010'
   const requests = []
@@ -53,25 +59,18 @@ function mountClient({ config = { version: 1, appearance: 'codex', useLocalCodex
   const observers = new Set()
   const stores = new Set()
   const styles = new Set()
-  const fonts = new Set()
-  const urls = new Set()
   const slots = new Map()
   const tabSlots = new Map()
   const definitions = new Map()
   const featureSlots = new Map()
   const localeRegistrations = new Map()
   const cleanup = []
-  class BrowserURL extends URL {
-    static createObjectURL(blob) { urls.add(blob.url); return blob.url }
-    static revokeObjectURL(url) { assert.ok(urls.delete(url), `Unexpected object URL cleanup for ${url}`) }
-  }
   const canvas = { clearRect() {}, fillRect() {}, getImageData: () => ({ data: [15, 110, 32, 255] }) }
   const document = {
     baseURI: 'https://dsh.test/workspace/',
     documentElement: {},
     body: { hasAttribute: name => name === 'data-ds-dark-theme' && dark },
     head: { append: style => styles.add(style) },
-    fonts,
     createElement(tag) {
       if (tag === 'canvas') return { getContext: () => canvas }
       assert.equal(tag, 'style')
@@ -80,7 +79,7 @@ function mountClient({ config = { version: 1, appearance: 'codex', useLocalCodex
     },
   }
   const { client } = loadFactory({
-    AbortController, URL: BrowserURL, document, setTimeout,
+    AbortController, URL, document, setTimeout,
     CSS: { supports: () => true },
     getComputedStyle: () => ({ getPropertyValue: key => key === '--dsw-alias-border-selected' ? accent : '' }),
     MutationObserver: class {
@@ -88,25 +87,15 @@ function mountClient({ config = { version: 1, appearance: 'codex', useLocalCodex
       observe() { observers.add(this.listener) }
       disconnect() { assert.ok(observers.delete(this.listener)) }
     },
-    Image: class { async decode() {} },
-    FontFace: class {
-      constructor(family, _data, descriptors) { this.family = family; this.weight = descriptors.weight }
-      async load() { return this }
-    },
     async fetch(url, options) {
-      const kind = url.searchParams.get('kind')
-      requests.push({ pathname: url.pathname, kind, options })
+      requests.push({ pathname: url.pathname, options })
       if (url.pathname.endsWith('/ui-config/v1')) {
         const failure = configFailures.shift()
         if (failure instanceof Error) throw failure
         if (failure) return { ok: false, status: failure }
         return { ok: true, async json() { return config } }
       }
-      if (url.pathname.endsWith('/local-asset/v1')) {
-        if (rejectFonts.includes(kind)) return { ok: false, status: 404 }
-        return { ok: true, async blob() { return { url: 'blob:https://dsh.test/local-sprite' } }, async arrayBuffer() { return new ArrayBuffer(1) } }
-      }
-      assert.ok(url.pathname.endsWith('/ui-state/v1'))
+      assert.ok(url.pathname.endsWith('/ui-state/v1'), `Unexpected request path: ${url.pathname}`)
       return { ok: true }
     },
   })
@@ -154,7 +143,7 @@ function mountClient({ config = { version: 1, appearance: 'codex', useLocalCodex
   assert.equal(client.apply(ctx), undefined)
 
   return {
-    requests, styles, localeRegistrations, slots, tabSlots, featureSlots, definitions, observers, stores, urls, fonts,
+    requests, styles, localeRegistrations, slots, tabSlots, featureSlots, definitions, observers, stores,
     refreshConfig(next, ...failures) {
       config = next
       configFailures.push(...failures)
@@ -167,86 +156,72 @@ function mountClient({ config = { version: 1, appearance: 'codex', useLocalCodex
 }
 
 function viewProps(client, overrides) {
-  const { view } = client.slots.get('codex_computer_action')
+  const toolName = overrides?.toolName ?? 'codex_computer_action'
+  const { view } = client.slots.get(toolName)
   return view({
-    phase: 'result', block: {}, callId: 'call-1', toolName: 'codex_computer_action',
+    phase: 'result', block: {}, callId: 'call-1', toolName,
     useDisclosure: () => ({ expanded: true, toggle() {} }),
     loadImage: async ref => `blob:${ref.attachmentId}`,
     ...overrides,
   }).props
 }
 
-test('build emits a valid external-React DSH client module with only original sprite and cursor data', () => {
+async function loadActivityBundle() {
+  const { outputFiles: [{ text: source }] } = await build({
+    absWorkingDir: root, bundle: true, write: false, platform: 'node', format: 'cjs', jsx: 'automatic',
+    loader: { '.png': 'dataurl' }, external: ['react', 'react/jsx-runtime'],
+    stdin: { resolveDir: root, contents: `
+      export * from './client/src/computer/ActivityRow';
+      export * from './client/src/computer/ComputerToolView';
+      export * from './client/src/browser/BrowserToolView';
+    ` },
+  })
+  const bundle = { exports: {} }
+  new Function('require', 'module', source)(createRequire(import.meta.url), bundle)
+  return bundle.exports
+}
+
+function renderMarkup(component, props) {
+  const warn = console.error
+  console.error = (message, ...args) => {
+    if (typeof message === 'string' && message.startsWith('Warning: useLayoutEffect does nothing on the server')) return
+    warn(message, ...args)
+  }
+  try {
+    return renderToStaticMarkup(h(component, props))
+  } finally {
+    console.error = warn
+  }
+}
+
+test('build emits a valid external-React DSH-native client module without sprite or local-asset bridge', () => {
   run([script])
   run(['--check', outfile])
   const { source } = loadFactory()
   assert.match(source, /window\.__ModuleLoader__\.load\(/)
-  for (const key of ['conversation.composer', 'conversation.approval.card', 'settings.section', 'settings.section.icon', 'cxu-computer', 'cxu-browser']) {
-    assert.ok(source.includes(`"${key}"`), `Missing Client registration: ${key}`)
+  for (const key of ['conversation.composer', 'conversation.approval.card', 'conversation.images.content', 'settings.section', 'settings.section.icon', 'cxu-computer', 'cxu-browser']) {
+    assert.ok(source.includes(`"${key}"`), `Missing Client registration or factory slot: ${key}`)
   }
   assert.match(source, /\.cxu-root/)
-  const hostBlock = /\.cxu-root\[data-appearance="host"\]\s*\{([^}]*)\}/.exec(source)
-  assert.ok(hostBlock, 'Missing host appearance token block')
-  assert.doesNotMatch(hostBlock[1], /--cxu-accent/, 'D22: host appearance must keep the plugin blue')
   assert.match(source, /--cxu-accent:\s*#0285ff/)
-  assert.match(source, /@keyframes cxu-computer-hold/)
+  assert.match(source, /--dsw-alias-label-primary/)
+  assert.match(source, /--dsh-content-font-size-secondary/)
+  assert.match(source, /font-family:\s*inherit/)
+  assert.match(source, /\.cxu-io-card/)
+  assert.match(source, /\.cxu-inspect-button/)
+  assert.doesNotMatch(source, /data-appearance/)
+  assert.doesNotMatch(source, /local-asset\/v1|computer-sprite|cxu-computer-hold|cxu-shimmer-cadenced/)
   assert.doesNotMatch(source, /react\.production|react\.development|__SECRET_INTERNALS|--dsw-[\w-]+\s*:/)
   assert.doesNotMatch(source, /tool\.call\.images|ComputerUseCard|click-circle|ripple/)
   assert.match(source, /browser-agent-cursor-overlay/)
   assert.match(source, /aspect-ratio:\s*18\s*\/\s*11/)
   assert.doesNotMatch(source, /OpenAISans|WindowsApps|openai\.com|\.research\/|webview\/assets\/|computer\.[\da-f]{8,}\.webp|codex-gzip/i)
+  assert.equal(existsSync(path.join(root, 'assets/computer-sprite.png')), false)
+  assert.equal(existsSync(path.join(root, 'scripts/generate-computer-sprite.mjs')), false)
   const embedded = [...source.matchAll(/data:[\w/+.-]+;base64,([\w+/=]+)/g)]
   const images = embedded.map(match => Buffer.from(match[1], 'base64'))
-  assert.equal(images.length, 2)
-  for (const path of [imageFile, cursorFile]) assert.ok(images.some(buffer => buffer.equals(readFileSync(path))))
-})
-
-test('sprite PNG has valid chunks, 180 populated white-alpha frames, and distinct animation stages', () => {
-  const png = readFileSync(imageFile)
-  assert.equal(png.subarray(0, 8).toString('hex'), '89504e470d0a1a0a')
-  const idat = []
-  let offset = 8
-  let ended = false
-  while (offset < png.length) {
-    const length = png.readUInt32BE(offset)
-    const body = png.subarray(offset + 4, offset + 8 + length)
-    assert.equal(crc32(body), png.readUInt32BE(offset + 8 + length))
-    const type = body.toString('ascii', 0, 4)
-    const data = body.subarray(4)
-    if (type === 'IHDR') {
-      assert.equal(offset, 8)
-      assert.equal(data.readUInt32BE(0), 2880)
-      assert.equal(data.readUInt32BE(4), 64)
-      assert.deepEqual([...data.subarray(8)], [8, 6, 0, 0, 0])
-    }
-    if (type === 'IDAT') idat.push(data)
-    offset += length + 12
-    if (type === 'IEND') { ended = true; break }
-  }
-  assert.ok(ended)
-  assert.equal(offset, png.length)
-  const stride = 2880 * 4 + 1
-  const pixels = inflateSync(Buffer.concat(idat))
-  assert.equal(pixels.length, 64 * stride)
-  for (let y = 0; y < 64; y++) {
-    assert.equal(pixels[y * stride], 0, 'generator uses unfiltered RGBA scanlines')
-    for (let x = 0; x < 2880; x++) {
-      assert.equal(pixels.readUIntBE(y * stride + 1 + x * 4, 3), 0xffffff)
-    }
-  }
-  function frame(row, column) {
-    return Buffer.from(Array.from({ length: 1024 }, (_, i) => pixels[(row * 32 + Math.floor(i / 32)) * stride + (column * 32 + i % 32) * 4 + 4]))
-  }
-  for (let row = 0; row < 2; row++) {
-    for (let index = 0; index < 90; index++) {
-      const alpha = frame(row, index)
-      assert.ok(alpha.includes(0) && alpha.includes(255) && alpha.some(value => value > 0 && value < 255))
-    }
-  }
-  assert.notDeepEqual(frame(0, 0), frame(0, 42))
-  assert.notDeepEqual(frame(0, 42), frame(0, 87))
-  assert.notDeepEqual(frame(1, 5), frame(1, 49))
-  assert.deepEqual(frame(1, 82), frame(0, 0))
+  assert.equal(images.length, 1)
+  assert.ok(images[0].equals(readFileSync(cursorFile)))
 })
 
 test('client registers nine wire keys at priority -1 and disposes styles, subscriptions and slots without a sidebar', async () => {
@@ -269,6 +244,8 @@ test('client registers nine wire keys at priority -1 and disposes styles, subscr
   assert.deepEqual(Object.keys(en), Object.keys(zh))
   assert.equal(en['activity.click.active'], 'Clicking')
   assert.equal(zh['activity.click.active'], '正在点击')
+  assert.equal(en['activity.inspect'], 'Inspect')
+  assert.equal(zh['activity.inspect'], '查看')
   const composer = client.featureSlots.get('conversation.composer')
   assert.equal(composer.options.priority, -1)
   assert.equal(composer.options.select({ pendingInteraction: null }), null)
@@ -285,7 +262,8 @@ test('client registers nine wire keys at priority -1 and disposes styles, subscr
   assert.equal(client.styles.size, 1)
   const [style] = client.styles
   assert.equal(style.dataset.cxuStyles, 'unified')
-  assert.match(style.textContent, /\.cxu-activity-details/)
+  assert.match(style.textContent, /\.cxu-io-card/)
+  assert.match(style.textContent, /\.cxu-inspect-button/)
   assert.match(style.textContent, /\.cxu-settings-panel/)
   await tick()
   const [initial] = client.requests.filter(request => request.options.method === 'POST')
@@ -297,7 +275,7 @@ test('client registers nine wire keys at priority -1 and disposes styles, subscr
   await tick()
   assert.deepEqual(JSON.parse(client.requests.at(-1).options.body), { locale: 'en', colorScheme: 'dark', hostAccentColor: '#0f6e20' })
   assert.ok(client.requests.every(request => request.options.credentials === 'same-origin'))
-  assert.ok(client.requests.every(request => request.kind === null))
+  assert.ok(client.requests.every(request => !request.pathname.includes('local-asset')))
   client.dispose()
   assert.ok(client.requests.every(request => request.options.signal.aborted))
   for (const resource of [client.styles, client.slots, client.featureSlots, client.observers, client.stores, client.localeRegistrations]) assert.equal(resource.size, 0)
@@ -321,46 +299,28 @@ test('optional sidebar registers the preview type and both tab seats without con
   assert.equal(client.definitions.size, 0)
 })
 
-test('local sprite and successful font loads are conditional and released on dispose', async () => {
-  const client = mountClient({
-    config: { version: 1, appearance: 'host', useLocalCodexAssets: true, localAssets: { sprite: true, fonts: ['regular', 'medium', 'semibold', 'other', 'regular'] } },
-    rejectFonts: ['font-medium'],
-  })
+test('ui-bridge refreshes config with retries and never calls /cxu/local-asset/v1', async () => {
+  const client = mountClient({ config: { version: 1 } })
   await tick()
-  assert.deepEqual(client.requests.map(request => request.kind).filter(Boolean), ['computer-sprite', 'font-regular', 'font-medium', 'font-semibold'])
-  assert.deepEqual([...client.fonts].map(face => [face.family, face.weight]), [['CXU Local Sans', '400'], ['CXU Local Sans', '600']])
-  const row = viewProps(client)
-  assert.equal(row.appearance, 'host')
-  assert.equal(row.spriteUrl, 'blob:https://dsh.test/local-sprite')
-  assert.equal(row.fontFamily, 'CXU Local Sans')
-
-  await client.refreshConfig({ version: 1, appearance: 'codex', useLocalCodexAssets: false }, 404, new TypeError('network'), 404)
+  await client.refreshConfig({ version: 1 }, 404, new TypeError('network'), 404)
   assert.equal(client.requests.filter(request => request.pathname.endsWith('/ui-config/v1')).length, 5)
-  const restored = viewProps(client)
-  assert.equal(restored.appearance, 'codex')
-  assert.match(restored.spriteUrl, /^data:image\/png/)
-  assert.equal(restored.fontFamily, undefined)
-  assert.equal(client.urls.size, 0)
-  assert.equal(client.fonts.size, 0)
-  assert.ok(client.requests.filter(request => request.kind).every(request => request.options.signal.aborted))
-
-  await client.refreshConfig({ version: 1, appearance: 'host', useLocalCodexAssets: true, localAssets: { sprite: true, fonts: ['regular'] } })
-  await tick()
-  assert.equal(viewProps(client).spriteUrl, 'blob:https://dsh.test/local-sprite')
-  assert.equal(viewProps(client).fontFamily, 'CXU Local Sans')
+  assert.equal(client.requests.some(request => request.pathname.includes('local-asset')), false)
   client.dispose()
-  assert.equal(client.urls.size, 0)
-  assert.equal(client.fonts.size, 0)
 })
 
-test('toolview maps streamed and replayed calls, preserves errors and deduplicates durable screenshot references', async () => {
+test('toolview maps streamed and replayed calls, preserves errors, deduplicates durable screenshot references, and forwards inspect/renderFactorySlot', async () => {
   const client = mountClient()
+  const inspect = () => {}
+  const renderFactorySlot = () => null
   const read = { text: key => ({ action: 'scroll', app: 'Notepad' })[key], value: key => ({ scroll_y: -4 })[key] }
-  const active = viewProps(client, { phase: 'preparing', block: { args: read } })
+  const active = viewProps(client, { phase: 'preparing', block: { args: read }, inspect, renderFactorySlot })
   assert.equal(active.state, 'active')
+  assert.equal(active.title, '电脑操控')
   assert.equal(active.summary, '正在 Notepad 中向上滚动')
   assert.equal(active.details.args.scroll_y, -4)
   assert.equal(active.expanded, true)
+  assert.equal(active.inspect, inspect)
+  assert.equal(active.renderFactorySlot, renderFactorySlot)
   const start = viewProps(client, { phase: 'start', block: { args: { action: 'launch_app', app: 'notepad.exe' }, argsRaw: '{"reason":"test"}' } })
   assert.equal(start.summary, '正在打开 应用')
   assert.equal(start.details.args.reason, 'test')
@@ -380,38 +340,48 @@ test('toolview maps streamed and replayed calls, preserves errors and deduplicat
   const error = viewProps(client, { block: {
     argsRaw: '{oops', call: { argsRaw: '{"action":"get_state"}' }, isError: true,
     meta: { cxu: { version: 2, surface: 'computer', action: 'click', status: 'completed', frameRef: frame } },
-    error: { code: 'denied', reason: 'Site denied' },
+    error: { code: 'denied', reason: 'Site denied\nsecond line' },
   } })
   assert.equal(error.state, 'failed')
-  assert.equal(error.summary, '查看失败')
-  assert.equal(error.details.errorText, 'Site denied')
+  assert.equal(error.summary, 'Site denied')
+  assert.equal(error.details.errorText, 'Site denied\nsecond line')
   assert.equal(error.details.images.length, 0)
+  const errorFallback = viewProps(client, { block: {
+    call: { argsRaw: '{"action":"get_state"}' }, isError: true,
+  } })
+  assert.equal(errorFallback.state, 'failed')
+  assert.equal(errorFallback.summary, '查看失败')
   const cancelled = viewProps(client, { block: { error: { code: 'interrupted' } }, t: key => key === 'activity.stopped' ? '已停止' : key })
   assert.equal(cancelled.state, 'cancelled')
   assert.equal(cancelled.summary, '已停止')
   client.dispose()
 })
 
-test('computer toolviews read semantic titles in every phase and derive new wire actions', () => {
+test('computer toolviews read semantic titles, display codex_computer_js code directly, and derive wire actions', () => {
   const client = mountClient()
+  const scriptCode = 'const win = await sky.activeWindow();\nnodeRepl.write(win.title);'
   for (const phase of ['preparing', 'start']) {
     const row = viewProps(client, { phase, toolName: 'codex_computer_js', block: { args: {
-      text: key => key === 'title' ? '  整理发布说明  ' : undefined,
+      text: key => key === 'title' ? '  整理发布说明  ' : key === 'code' ? scriptCode : undefined,
     } } })
     assert.equal(row.state, 'active')
     assert.equal(row.summary, '整理发布说明')
-    assert.equal(row.details.args.title, '  整理发布说明  ')
+    assert.equal(row.details.args, scriptCode)
   }
-  const replay = viewProps(client, { toolName: 'codex_computer_js', block: { meta: { cxu: {
-    version: 1, surface: 'computer', action: 'js', status: 'completed', title: '整理发布说明',
-  } } } })
+  const replay = viewProps(client, { toolName: 'codex_computer_js', block: {
+    call: { argsRaw: JSON.stringify({ title: '整理发布说明', code: scriptCode }) },
+    meta: { cxu: { version: 1, surface: 'computer', action: 'js', status: 'completed', title: '整理发布说明' } },
+  } })
   assert.equal(replay.summary, '整理发布说明')
   assert.equal(replay.state, 'completed')
+  assert.equal(replay.details.args, scriptCode)
+  const noCode = viewProps(client, { phase: 'start', toolName: 'codex_computer_js', block: { args: { title: 'Check files' } } })
+  assert.deepEqual({ ...noCode.details.args }, { title: 'Check files' })
   const failed = viewProps(client, { toolName: 'codex_computer_js', block: { args: { title: '整理发布说明' }, isError: true } })
   assert.equal(failed.summary, '整理发布说明（失败）')
   assert.equal(failed.state, 'failed')
-  const objectTitle = viewProps(client, { phase: 'start', toolName: 'codex_computer_js', block: { args: { title: 'Check files' } } })
   client.switchLocale('en')
+  const objectTitle = viewProps(client, { phase: 'start', toolName: 'codex_computer_js', block: { args: { title: 'Check files' } } })
   assert.equal(objectTitle.summary, 'Check files')
   const status = viewProps(client, { phase: 'preparing', toolName: 'codex_computer_status', block: {} })
   assert.equal(status.summary, 'Checking computer use status')
@@ -419,5 +389,95 @@ test('computer toolviews read semantic titles in every phase and derive new wire
   assert.equal(stop.summary, 'Stopping computer use')
   const js = viewProps(client, { phase: 'start', toolName: 'codex_computer_js', block: {} })
   assert.equal(js.summary, 'Using the computer')
+  const browserSetup = viewProps(client, { phase: 'result', toolName: 'codex_browser_setup', block: {
+    call: { argsRaw: '{"browser_id":"edge"}' },
+    content: [{ type: 'text', text: 'Connected' }],
+  } })
+  assert.equal(browserSetup.title, 'Browser use')
+  assert.equal(browserSetup.summary, 'Connected to the browser')
+  assert.deepEqual({ ...browserSetup.details.args }, { browser_id: 'edge' })
   client.dispose()
+})
+
+test('ActivityRow renders DSH native ioCard, raw multiline code, conversation.images.content factory, fallback thumbnails, and hover inspect pill', async () => {
+  const { ActivityRow, ComputerToolView } = await loadActivityBundle()
+  const attachment = { attachmentId: 'shot-1', mediaType: 'image/png', bytes: 1200, width: 800, height: 600 }
+  const loadImage = async ref => `blob:${ref.attachmentId}`
+  const factoryCalls = []
+  const renderFactorySlot = (name, input) => {
+    factoryCalls.push({ name, input })
+    return h('div', { 'data-native-gallery': name, 'data-align': input.align }, `${input.images.length} images`)
+  }
+  const inspect = () => {}
+
+  // Collapsed state must NOT call renderFactorySlot or render inspect button
+  const collapsedHtml = renderMarkup(ActivityRow, {
+    state: 'completed', locale: 'zh', summary: '已查看 Notepad', expanded: false,
+    details: { args: { action: 'get_state' }, images: [{ id: 'shot-1', attachment }] },
+    loadImage, renderFactorySlot, inspect,
+  })
+  assert.equal(factoryCalls.length, 0)
+  assert.match(collapsedHtml, /cxu-activity-leading/)
+  assert.match(collapsedHtml, /cxu-activity-title[^>]*>电脑操控</)
+  assert.match(collapsedHtml, /cxu-activity-sep/)
+  assert.match(collapsedHtml, /cxu-activity-summary[^>]*>已查看 Notepad</)
+  assert.doesNotMatch(collapsedHtml, /cxu-inspect-button/)
+  assert.doesNotMatch(collapsedHtml, /data-appearance/)
+
+  // Expanded state with renderFactorySlot and inspect invokes conversation.images.content & renders inspect pill
+  const expandedHtml = renderMarkup(ComputerToolView, {
+    phase: 'result', toolName: 'codex_computer_js', callId: 'call-js-1',
+    useDisclosure: () => ({ expanded: true, toggle() {} }),
+    loadImage, renderFactorySlot, inspect,
+    block: {
+      call: { argsRaw: JSON.stringify({ title: '检查窗口', code: 'const a = 1;\nreturn a + 1;' }) },
+      content: [{ type: 'text', text: '2' }, { type: 'image', attachment }],
+    },
+  })
+  assert.equal(factoryCalls.length, 1)
+  assert.equal(factoryCalls[0].name, 'conversation.images.content')
+  assert.equal(factoryCalls[0].input.align, 'start')
+  assert.equal(factoryCalls[0].input.loadImage, loadImage)
+  assert.deepEqual(factoryCalls[0].input.images, [{ attachment }])
+  assert.match(expandedHtml, /cxu-io-card/)
+  assert.match(expandedHtml, /cxu-io-label">Input<\/span><span class="cxu-io-text">const a = 1;\nreturn a \+ 1;<\/span>/)
+  assert.match(expandedHtml, /cxu-io-divider/)
+  assert.match(expandedHtml, /cxu-io-label">Output<\/span><span class="cxu-io-text">2<\/span>/)
+  assert.match(expandedHtml, /cxu-image-body[^>]*><div data-native-gallery="conversation\.images\.content" data-align="start">1 images<\/div><\/div>/)
+  assert.match(expandedHtml, /class="cxu-inspect-button"[^>]*>.*Inspect<\/button>/)
+
+  const mixedProps = {
+    state: 'completed', summary: 'Read Notepad', expanded: true, loadImage,
+    details: { images: [
+      { attachment, src: 'blob:valid-attachment' },
+      { src: 'blob:inline' },
+      { attachment: { ...attachment, bytes: 0 }, src: 'blob:invalid-attachment' },
+    ] },
+  }
+  const thumbnailSources = html => [...html.matchAll(/<img class="cxu-detail-image" src="([^"]+)"/g)].map(([, src]) => src)
+  const mixedGallery = renderMarkup(ActivityRow, { ...mixedProps, renderFactorySlot })
+  assert.deepEqual(factoryCalls.at(-1).input.images, [{ attachment }])
+  assert.match(mixedGallery, /data-native-gallery=/)
+  assert.deepEqual(thumbnailSources(mixedGallery), ['blob:inline', 'blob:invalid-attachment'])
+
+  const missingFactory = renderMarkup(ActivityRow, {
+    ...mixedProps,
+    renderFactorySlot: (_name, _input, options) => h(() => options?.fallback ?? null),
+  })
+  const allThumbnails = ['blob:valid-attachment', 'blob:inline', 'blob:invalid-attachment']
+  assert.deepEqual(thumbnailSources(missingFactory), allThumbnails)
+  assert.deepEqual(thumbnailSources(renderMarkup(ActivityRow, mixedProps)), allThumbnails)
+
+  // Fallback without renderFactorySlot renders thumbnail button for src images and omits inspect when absent
+  const fallbackHtml = renderMarkup(ActivityRow, {
+    state: 'failed', locale: 'zh', summary: '超时失败', expanded: true,
+    details: {
+      errorText: '超时失败',
+      images: [{ id: 'src-1', src: 'data:image/png;base64,AA==', width: 100, height: 80 }],
+    },
+  })
+  assert.match(fallbackHtml, /data-state="failed"/)
+  assert.match(fallbackHtml, /cxu-io-label">错误<\/span><span class="cxu-io-text" data-error="true">超时失败<\/span>/)
+  assert.match(fallbackHtml, /cxu-detail-image-button/)
+  assert.doesNotMatch(fallbackHtml, /cxu-inspect-button/)
 })

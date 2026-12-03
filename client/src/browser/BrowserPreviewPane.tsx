@@ -1,5 +1,4 @@
 import { useLayoutEffect, useRef } from 'react'
-import type { CSSProperties } from 'react'
 import { browserCallKey, text, useLiveFeed } from '../feed'
 import { translateComputer as translate } from '../locale'
 import type { BrowserPanelSnapshot, BrowserPreviewTabProps, LiveFeedState } from '../types'
@@ -42,8 +41,7 @@ export function BrowserPreviewPane({ useTabInfo }: BrowserPreviewTabProps) {
   }, [key])
   useLayoutEffect(() => attachment.current?.setVisible(tab.visible), [key, tab.visible])
 
-  return <section className="cxu-root cxu-browser-pane" data-cxu="browser-preview-pane" data-appearance={ui.appearance} data-theme="system"
-    aria-label={title} style={ui.fontFamily ? { '--cxu-font-family': `${JSON.stringify(ui.fontFamily)}, var(--cxu-system-font-family)` } as CSSProperties : undefined}>
+  return <section className="cxu-root cxu-browser-pane" data-cxu="browser-preview-pane" data-theme="system" aria-label={title}>
     <div className="cxu-browser-pane-bar">
       <BrowserIcon />
       <span className="cxu-browser-pane-heading" title={title}>{title}</span>

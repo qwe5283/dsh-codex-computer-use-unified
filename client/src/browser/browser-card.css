@@ -14,9 +14,9 @@
   min-width: 0;
   max-width: 100%;
   overflow: hidden;
-  border: 1px solid var(--cxu-border);
-  border-radius: 16px;
-  --cxu-browser-card-radius: 16px;
+  border: 0.5px solid var(--cxu-border);
+  --cxu-browser-card-radius: var(--dsw-radius-xl, 12px);
+  border-radius: var(--cxu-browser-card-radius);
   background: var(--cxu-surface-elevated);
   transition: width .15s var(--cxu-ease-enter), border-radius .15s ease;
   animation: cxu-browser-reveal .3s var(--cxu-ease-out);
@@ -26,12 +26,12 @@
   content: '';
   pointer-events: none;
   position: absolute;
-  inset: -1px auto auto -1px;
+  inset: -0.5px auto auto -0.5px;
   box-sizing: border-box;
-  width: calc(100% + 2px);
-  height: calc(100% + 2px);
+  width: calc(100% + 1px);
+  height: calc(100% + 1px);
   border-radius: inherit;
-  border: 1px solid var(--cxu-border);
+  border: 0.5px solid var(--cxu-border);
   opacity: 0;
   animation: cxu-browser-reveal-border .3s var(--cxu-ease-out);
 }
@@ -49,9 +49,9 @@
 .cxu-root .cxu-browser-card[data-collapsed="true"] { width: 100%; }
 
 .cxu-root .cxu-browser-card[data-summary-frame="true"] {
-  --cxu-browser-card-radius: 10px;
-  border-radius: 10px;
-  background: color-mix(in srgb, var(--cxu-surface-elevated-secondary) 50%, transparent);
+  --cxu-browser-card-radius: var(--dsw-radius-lg, 10px);
+  border-radius: var(--cxu-browser-card-radius);
+  background: var(--cxu-surface-secondary);
 }
 
 .cxu-root :is(.cxu-browser-header-hit, .cxu-browser-card-open, .cxu-browser-panel-close) {
@@ -99,7 +99,7 @@
 }
 
 .cxu-root .cxu-browser-title {
-  font-size: var(--cxu-chat-size, var(--cxu-default-chat-size, 16px));
+  font-size: var(--cxu-card-title-size);
   line-height: 20px;
   font-weight: 500;
   color: var(--cxu-text);
@@ -107,17 +107,10 @@
 
 .cxu-root .cxu-browser-header .cxu-shimmer-continuous { display: block; }
 .cxu-root .cxu-browser-subtitle {
-  font-size: 13px;
+  font-size: var(--cxu-row-font-size);
   line-height: 18px;
-  font-weight: 510;
-  letter-spacing: -.08px;
+  font-weight: 400;
   color: var(--cxu-text-secondary);
-}
-
-.cxu-root .cxu-browser-card[data-collapsed="true"] .cxu-browser-title { line-height: normal; }
-.cxu-root .cxu-browser-card[data-collapsed="true"] .cxu-browser-subtitle {
-  font-size: calc(var(--cxu-chat-size, var(--cxu-default-chat-size, 16px)) - 1px);
-  line-height: normal;
 }
 
 .cxu-root .cxu-browser-open-icon { flex: none; display: inline-flex; color: var(--cxu-text-tertiary); }
@@ -148,8 +141,8 @@
   inset-block: 0 12px;
   inset-inline-start: 12px;
   width: calc(100% - 24px);
-  border: 1px solid var(--cxu-border);
-  border-radius: 16px;
+  border: 0.5px solid var(--cxu-border);
+  border-radius: var(--dsw-radius-lg, 10px);
   background: var(--cxu-surface);
   overflow: hidden;
   transition: width .15s ease-in, aspect-ratio .15s ease-in, border-radius .15s ease-in;
@@ -172,7 +165,7 @@
   width: 54px;
   height: 36px;
   aspect-ratio: 3 / 2;
-  border-radius: 10px;
+  border-radius: var(--dsw-radius-md, 8px);
   pointer-events: none;
 }
 
@@ -249,7 +242,7 @@
   display: flex;
   align-items: flex-end;
   padding-inline: 12px;
-  background: rgba(0, 0, 0, .2);
+  background: var(--cxu-handoff-mask);
   animation: cxu-browser-fade .3s var(--cxu-ease-out) both;
 }
 
@@ -271,7 +264,7 @@
   border-radius: 9999px;
   background: var(--cxu-surface);
   color: var(--cxu-text);
-  border: .5px solid var(--cxu-border);
+  border: 0.5px solid var(--cxu-border);
   box-shadow: 0 1px 2px -1px #00000014;
 }
 
@@ -340,7 +333,7 @@
   display: flex;
   align-items: center;
   gap: 8px;
-  font-size: 13px;
+  font-size: var(--cxu-row-font-size);
 }
 
 .cxu-root .cxu-browser-pane-heading { flex: 1; min-width: 0; font-weight: 500; }
@@ -350,26 +343,17 @@
   font-size: 12px;
 }
 .cxu-root .cxu-browser-pane-state { padding: 3px 8px; border-radius: 9999px; }
-.cxu-root .cxu-browser-pane-handoff { padding: 10px 12px; border-radius: 10px; overflow-wrap: anywhere; }
-.cxu-root .cxu-browser-panel-close { padding: 3px 6px; border-radius: 6px; color: var(--cxu-text-secondary); }
+.cxu-root .cxu-browser-pane-handoff { padding: 10px 12px; border-radius: var(--dsw-radius-lg, 10px); overflow-wrap: anywhere; }
+.cxu-root .cxu-browser-panel-close { padding: 3px 6px; border-radius: var(--dsw-radius-sm, 6px); color: var(--cxu-text-secondary); }
 .cxu-root .cxu-browser-pane-preview {
   flex: 1;
   min-height: 0;
   position: relative;
   overflow: hidden;
   background: var(--cxu-surface);
-  border: 1px solid var(--cxu-border);
-  border-radius: 16px;
+  border: 0.5px solid var(--cxu-border);
+  border-radius: var(--dsw-radius-lg, 10px);
 }
-
-.cxu-root .cxu-browser-activity-icon { display: flex; color: var(--cxu-activity-summary-color); }
-.cxu-root .cxu-activity-header:has(.cxu-browser-activity-icon) .cxu-activity-icon { visibility: hidden; }
-.cxu-root .cxu-activity-header:has(.cxu-browser-activity-icon) .cxu-activity-accessory {
-  position: absolute;
-  inset-inline-start: 0;
-  pointer-events: none;
-}
-.cxu-root .cxu-activity-header:has(.cxu-browser-activity-icon):is(:hover, :focus-within) .cxu-browser-activity-icon { color: var(--cxu-text); }
 
 .cxu-root[data-motion="reduced"] .cxu-browser-card::after,
 .cxu-root[data-motion="reduced"] :is(.cxu-browser-card, .cxu-browser-icon-slot,

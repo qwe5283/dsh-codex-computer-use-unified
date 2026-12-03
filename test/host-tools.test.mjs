@@ -428,7 +428,7 @@ test('status tools are read-only and worker configuration is namespaced and priv
 });
 
 test('computer calls keep the default Codex blue across host accent changes and rotate the worker fingerprint on locale changes', async t => {
-  const { tools, computerPool, runtime } = await fixture(t, { appearance: 'host', computer: { legacyTools: true } });
+  const { tools, computerPool, runtime } = await fixture(t, { computer: { legacyTools: true } });
   const exec = makeExec();
   const call = async () => {
     await tools.get('codex_computer_read').execute({ action: 'list_windows' }, exec);
@@ -451,7 +451,7 @@ test('computer calls keep the default Codex blue across host accent changes and 
 });
 
 test('Host activation applies explicit overlay settings and skips writing disabled native configs', async t => {
-  const configured = await fixture(t, { appearance: 'host', computer: { legacyTools: true, overlay: {
+  const configured = await fixture(t, { computer: { legacyTools: true, overlay: {
     locale: 'en-US', direction: 'rtl', accentColor: ' #AB12CD ',
   } } });
   const disabled = await fixture(t, { computer: { legacyTools: true, overlay: { enabled: false } } });
@@ -866,7 +866,7 @@ test('strict Cordis proxy activates seven tools and executes both read-only stat
     return object[key];
   } }));
   assert.deepEqual([...routes.keys()], [
-    '/cxu/ui-config/v1', '/cxu/ui-state/v1', '/cxu/local-asset/v1', '/cxu/livefeed/v1',
+    '/cxu/ui-config/v1', '/cxu/ui-state/v1', '/cxu/livefeed/v1',
     '/cxu/settings/computer/v1', '/cxu/settings/browser/v1', '/cxu/settings/config/v1', '/cxu/settings/grants/revoke/v1',
   ]);
   for (const dispose of childEffects) dispose();

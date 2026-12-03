@@ -77,13 +77,15 @@ const zeroInsets = (el: Element) => [css(el).top, css(el).right, css(el).bottom,
 const authored = (el: Element, matches: (style: CSSStyleDeclaration) => boolean) =>
   [...document.styleSheets].flatMap(sheet => [...sheet.cssRules]).some(rule =>
     rule instanceof CSSStyleRule && el.matches(rule.selectorText) && matches(rule.style))
-function onePixelBorder(errors: Record<string, unknown>, name: string, node: Element) {
-  measure(errors, `${name} authored 1px`, authored(node, style => style.borderTopWidth === '1px'
-    || /^1px\s/.test(style.getPropertyValue('border'))), true)
-  const snapped = Math.max(1, Math.floor(devicePixelRatio)) / devicePixelRatio
+function hairline(errors: Record<string, unknown>, name: string, node: Element) {
+  measure(errors, `${name} authored 0.5px`, authored(node, style => /(?:^|;)\s*border:\s*0?\.5px\b/.test(style.cssText)), true)
+  const snapped = Math.max(1, Math.floor(0.5 * devicePixelRatio)) / devicePixelRatio
   pixels(errors, `${name} DPR-adjusted`, css(node).borderTopWidth, snapped, .01)
 }
 const easingOut = (value: string) => ['ease-out', 'cubic-bezier(0, 0, 0.2, 1)'].includes(value)
+const themes = ['light', 'dark'] as const
+const horizontalBorder = (node: Element) => parseFloat(css(node).borderLeftWidth) + parseFloat(css(node).borderRightWidth)
+const previewWidth = (node: Element, outer: number) => outer - horizontalBorder(node) - 24
 
 export async function runBrowserAssertions(show: ReturnType<typeof mountBrowserProbes>, interact: (kind: string, selector?: string) => Promise<void>) {
   const results: { id: string; ok: boolean; detail: unknown }[] = []
@@ -97,14 +99,31 @@ export async function runBrowserAssertions(show: ReturnType<typeof mountBrowserP
   await Promise.all(browserMatrix.map(({ id }) => decoded(fixture(id, 'completed'), firstFrame)))
   await Promise.all(document.getAnimations().filter(a => a.effect?.getTiming().iterations === 1).map(a => a.finished.catch(() => {})))
 
-  await check('B-01', () => matrixCheck('active', (node, dark, _zh, _reduced, errors) => {
-    pixels(errors, 'shell width', rect(node).width, 360)
-    pixels(errors, 'shell radius', css(node).borderRadius, 16)
-    onePixelBorder(errors, 'shell border', node)
-    color(errors, 'surface', css(node).backgroundColor, gray(dark ? 48 : 255))
-    color(errors, 'border color', css(node).borderTopColor, gray(dark ? 255 : 13, (dark ? 31 : 26) / 255))
-    measure(errors, 'box shadow', css(node).boxShadow, 'none')
-  }))
+  await check('B-01', () => {
+    const fallback = matrixCheck('active', (node, dark, _zh, _reduced, errors) => {
+      pixels(errors, 'shell width', rect(node).width, 360)
+      pixels(errors, 'shell radius', css(node).borderRadius, 12, .01)
+      hairline(errors, 'shell border', node)
+      color(errors, 'surface', css(node).backgroundColor, gray(dark ? 42 : 255))
+      color(errors, 'border color', css(node).borderTopColor, gray(dark ? 255 : 13, dark ? .12 : .1))
+      measure(errors, 'box shadow', css(node).boxShadow, 'none')
+      measure(errors, 'single appearance', node.closest('[data-appearance]'), null)
+    })
+    const host: Record<string, unknown> = {}
+    for (const theme of themes) {
+      const errors = {}, dark = theme === 'dark'
+      const node = probe({ theme, reducedMotion: true }, { hostTheme: theme })
+      color(errors, 'host card fill', css(node).backgroundColor, dark ? [38, 55, 67, 1] : [245, 250, 253, 1])
+      color(errors, 'host border', css(node).borderTopColor, dark ? [205, 232, 251, .2] : [23, 56, 80, .2])
+      color(errors, 'host preview surface', css(viewport(node)).backgroundColor, dark ? [24, 38, 48, 1] : [239, 246, 252, 1])
+      color(errors, 'host title', css(within(node, 'title')).color, dark ? [205, 232, 251, 1] : [23, 56, 80, 1])
+      color(errors, 'host subtitle', css(within(node, 'subtitle')).color, dark ? [171, 195, 214, 1] : [74, 100, 116, 1])
+      const summary = probe({ state: 'completed', theme, reducedMotion: true }, { hostTheme: theme })
+      color(errors, 'host summary fill', css(summary).backgroundColor, dark ? [30, 45, 57, 1] : [231, 241, 249, 1])
+      if (Object.keys(errors).length) host[theme] = errors
+    }
+    return { ok: fallback.ok && !Object.keys(host).length, detail: { fallback: fallback.detail, host } }
+  })
   await check('B-02', () => {
     const active = matrixCheck('active', (node, _dark, _zh, _reduced, errors) => {
       pixels(errors, 'header padding', css(within(node, 'header')).padding, 12)
@@ -119,8 +138,8 @@ export async function runBrowserAssertions(show: ReturnType<typeof mountBrowserP
   })
   await check('B-03', () => matrixCheck('active', (node, dark, _zh, _reduced, errors) => {
     const title = css(within(node, 'title')), subtitle = css(within(node, 'subtitle'))
-    measure(errors, 'title type', [title.fontSize, title.lineHeight, title.fontWeight], ['16px', '20px', '500'])
-    measure(errors, 'subtitle type', [subtitle.fontSize, subtitle.lineHeight, subtitle.fontWeight, subtitle.letterSpacing], ['13px', '18px', '510', '-0.08px'])
+    measure(errors, 'title type', [title.fontSize, title.lineHeight, title.fontWeight], ['14px', '20px', '500'])
+    measure(errors, 'subtitle type', [subtitle.fontSize, subtitle.lineHeight, subtitle.fontWeight], ['13px', '18px', '400'])
     color(errors, 'title color', title.color, gray(dark ? 220 : 40))
     color(errors, 'subtitle color', subtitle.color, secondary(dark))
   }))
@@ -130,15 +149,29 @@ export async function runBrowserAssertions(show: ReturnType<typeof mountBrowserP
     geometry(errors, 'preview geometry', view, width, width / (18 / 11))
     measure(errors, 'ratio', r.width / r.height, 18 / 11, near(r.width / r.height, 18 / 11, .01))
     measure(errors, 'margins', [sizer.marginInlineStart, sizer.marginInlineEnd, sizer.marginBottom, css(view).insetBlockEnd], Array(4).fill('12px'))
-    measure(errors, 'preview radius', css(view).borderRadius, '16px')
-    onePixelBorder(errors, 'preview border', view)
+    measure(errors, 'preview radius', css(view).borderRadius, '10px')
+    hairline(errors, 'preview border', view)
   }
-  await check('B-04', () => matrixCheck('active', (node, _dark, _zh, _reduced, errors) => defaultPreview(node, errors, 334)))
+  await check('B-04', () => {
+    const matrix = matrixCheck('active', (node, _dark, _zh, _reduced, errors) => defaultPreview(node, errors, previewWidth(node, 360)))
+    const node = probe({}), errors = {}
+    const animation = node.getAnimations().find(a => a instanceof CSSAnimation && a.animationName === 'cxu-browser-reveal')
+    animation?.pause()
+    if (animation) animation.currentTime = 0
+    const start = css(node).clipPath
+    if (animation) animation.currentTime = 150
+    const middle = css(node).clipPath
+    measure(errors, 'shell clip-path reveal', [animation?.effect?.getTiming().duration, start, middle], '300ms from an 80% inset',
+      animation?.effect?.getTiming().duration === 300 && start.includes('80%') && start.includes('12px') && middle !== start && middle.startsWith('inset('))
+    measure(errors, 'outline reveal', getComputedStyle(node, '::after').animationName, 'cxu-browser-reveal-border')
+    return { ok: matrix.ok && !Object.keys(errors).length, detail: { matrix: matrix.detail, errors } }
+  })
   await check('B-05', async () => {
     const errors = {}, node = probe({ src: firstFrame, reducedMotion: true })
     const img = await decoded(node, firstFrame)
-    geometry(errors, 'decoded preview', viewport(node), 334, 187.875)
-    pixels(errors, 'decoded card height', rect(node).height, 263.875)
+    const width = previewWidth(node, 360), height = width * 180 / 320
+    geometry(errors, 'decoded preview', viewport(node), width, height)
+    pixels(errors, 'decoded card height', rect(node).height, 62 + 12 + height + horizontalBorder(node))
     measure(errors, 'first frame image', [img.naturalWidth, img.naturalHeight, css(img).objectFit, img.draggable], [320, 180, 'contain', false])
     return output(errors, { preview: size(viewport(node)), card: size(node) })
   })
@@ -220,7 +253,6 @@ export async function runBrowserAssertions(show: ReturnType<typeof mountBrowserP
   })
 
   const callbacks = { action: { onClick() {} }, handoff: { reason: 'authentication' as const } }
-  const themes = ['light', 'dark'] as const
   await check('B-08', () => {
     const failures: Record<string, unknown> = {}
     for (const theme of themes) {
@@ -243,14 +275,12 @@ export async function runBrowserAssertions(show: ReturnType<typeof mountBrowserP
       measure(errors, 'padding and type', [style.paddingInlineStart, style.paddingInlineEnd, style.fontSize, style.fontWeight], ['16px', '16px', '14px', '500'])
       measure(errors, 'pill radius', style.borderRadius, '≥ half height', parseFloat(style.borderRadius) >= rect(button).height / 2)
       color(errors, 'button surface', style.backgroundColor, gray(theme === 'dark' ? 33 : 255))
-      const expected = Math.max(1, Math.floor(.5 * devicePixelRatio)) / devicePixelRatio
-      measure(errors, 'authored 0.5px hairline', authored(button, rule => /(?:^|;)\s*border:\s*0?\.5px\b/.test(rule.cssText)), true)
-      pixels(errors, 'DPR-adjusted hairline', style.borderTopWidth, expected, .01)
+      hairline(errors, 'handoff CTA border', button)
       if (Object.keys(errors).length) failures[theme] = errors
     }
     return output(failures, { dpr: devicePixelRatio })
   })
-  await check('B-10', () => {
+  await check('B-10', async () => {
     const errors = {}
     for (const [locale, labels, title] of [
       ['en', ['Complete sign-in', 'Complete verification', 'Take over'], 'Needs your input'],
@@ -261,6 +291,11 @@ export async function runBrowserAssertions(show: ReturnType<typeof mountBrowserP
         measure(errors, `${locale}-${reason}`, [text(within(node, 'handoff-cta')), text(within(node, 'title'))], [labels[i], title])
       }
     }
+    let clicks = 0, trusted = false
+    const waiting = probe({ state: 'handoff', reducedMotion: true, handoff: { reason: 'authentication' }, openTarget: () => { clicks++ } })
+    within(waiting, 'handoff-cta').addEventListener('click', event => { trusted = event.isTrusted }, { once: true })
+    await interact('click', `#browser-probe ${part('handoff-cta')}`)
+    measure(errors, 'handoff CTA opens target once', [clicks, trusted], [1, true])
     const noCdp = probe({ state: 'handoff', handoff: { reason: 'other' } })
     measure(errors, 'non-CDP branch without target', [noCdp.dataset.state, noCdp.dataset.collapsed, Boolean(noCdp.querySelector(part('handoff-cta'))), text(within(noCdp, 'title'))], ['idle', 'true', false, 'Fixture browser'])
     const cdp = probe({ state: 'handoff', isCdp: true, handoff: { reason: 'other' } })
@@ -270,8 +305,8 @@ export async function runBrowserAssertions(show: ReturnType<typeof mountBrowserP
 
   await check('B-11', () => matrixCheck('completed', (node, dark, _zh, _reduced, errors) => {
     pixels(errors, 'summary shell radius', css(node).borderRadius, 10)
-    color(errors, 'summary background', css(node).backgroundColor, gray(dark ? 65 : 249, .5))
-    pixels(errors, 'summary thumbnail radius', css(viewport(node)).borderRadius, 10)
+    color(errors, 'summary background', css(node).backgroundColor, gray(dark ? 24 : 247))
+    pixels(errors, 'summary thumbnail radius', css(viewport(node)).borderRadius, 8, .01)
     thumbnail(errors, node)
   }))
   await check('B-12', () => matrixCheck('completed', (node, _dark, _zh, _reduced, errors) => {
@@ -296,7 +331,7 @@ export async function runBrowserAssertions(show: ReturnType<typeof mountBrowserP
       const errors = {}, node = probe({ state: 'failed', theme, src: firstFrame, turnEnded: true })
       await decoded(node)
       measure(errors, 'failed state and text', [node.dataset.state, text($(within(node, 'subtitle'), '.cxu-sr-only'))], ['failed', 'Failed'])
-      color(errors, 'neutral failed shell', css(node).backgroundColor, gray(theme === 'dark' ? 65 : 249, .5))
+      color(errors, 'neutral failed shell', css(node).backgroundColor, gray(theme === 'dark' ? 24 : 247))
       thumbnail(errors, node)
       const idle = probe({ state: 'cancelled', locale: 'zh-CN', theme, collapsed: true })
       measure(errors, 'cancelled is idle', [idle.dataset.state, text($(within(idle, 'subtitle'), '.cxu-sr-only'))], ['idle', '未运行'])
@@ -306,13 +341,25 @@ export async function runBrowserAssertions(show: ReturnType<typeof mountBrowserP
   })
   await check('B-15', async () => {
     const failures: Record<string, unknown> = {}
+    const paneErrors = {}, container = show('preview-pane', { hostTheme: 'light' })
+    const root = $(container, '[data-cxu="browser-preview-pane"]'), image = await decoded(root, firstFrame)
+    const preview = within(root, 'pane-preview'), close = within(root, 'panel-close')
+    hairline(paneErrors, 'side panel preview border', preview)
+    measure(paneErrors, 'side panel radius', css(preview).borderRadius, '10px')
+    color(paneErrors, 'side panel inherits host surface', css(preview).backgroundColor, [239, 246, 252, 1])
+    geometry(paneErrors, 'side panel frame fills preview interior', image, preview.clientWidth, preview.clientHeight)
+    measure(paneErrors, 'side panel accessibility', [root.getAttribute('aria-label'), text(within(root, 'pane-state')), close.getAttribute('aria-label')],
+      ['Review release notes', 'Completed', 'Close preview and return to chat'])
+    await interact('click', `#browser-probe ${part('panel-close')}`)
+    measure(paneErrors, 'close removes side panel', root.isConnected, false)
+    if (Object.keys(paneErrors).length) failures.pane = paneErrors
     for (const theme of themes) {
       const errors = {}, node = probe({ theme, src: firstFrame, panelOpen: true, reducedMotion: true })
       await decoded(node)
       const placeholder = within(node, 'panel-placeholder'), style = css(placeholder)
       measure(errors, 'panel metrics', [style.padding, style.gap, style.fontSize, style.visibility, style.opacity], ['16px', '8px', '12px', 'visible', '1'])
       color(errors, 'panel color', style.color, secondary(theme === 'dark'))
-      color(errors, 'panel surface', style.backgroundColor, gray(theme === 'dark' ? 24 : 249))
+      color(errors, 'panel surface', style.backgroundColor, gray(theme === 'dark' ? 24 : 247))
       geometry(errors, 'panel icon', $(placeholder, 'svg'), 24, 24)
       measure(errors, 'panel accessible status', [text(placeholder), within(node, 'preview-content').getAttribute('aria-hidden')], ['Browser open in side panel', 'true'])
       if (Object.keys(errors).length) failures[theme] = errors
@@ -395,6 +442,13 @@ export async function runBrowserAssertions(show: ReturnType<typeof mountBrowserP
     measure(errors, 'panel-open is status', [within(node, 'header-hit').tagName, status.dataset.visible, status.getAttribute('aria-hidden'), text(status)], ['DIV', 'true', 'false', 'Browser open in side panel'])
     await interact('click', `#browser-probe ${part('header-hit')}`)
     measure(errors, 'no repeat open or PiP controls', [clicks, node.querySelectorAll('button, [role="menu"], [aria-haspopup]').length], [1, 0])
+    const summary = probe({ state: 'completed', src: firstFrame, openTarget: action.onClick, reducedMotion: true })
+    await decoded(summary)
+    const open = within(summary, 'card-open')
+    const labels = open.getAttribute('aria-labelledby')?.split(' ').map(id => document.getElementById(id))
+    measure(errors, 'summary button labels', labels?.map(el => el?.className), [part('title').slice(1), part('subtitle').slice(1)])
+    await interact('click', `#browser-probe ${part('card-open')}`)
+    measure(errors, 'summary opens preview once', clicks, 2)
     return output(errors)
   })
   await check('B-20', async () => {
@@ -423,7 +477,7 @@ export async function runBrowserAssertions(show: ReturnType<typeof mountBrowserP
     const errors = {}, node = probe({ reducedMotion: true }, { width: 320 })
     const parent = node.parentElement!.parentElement!
     measure(errors, '320px parent does not overflow', [rect(parent).width, parent.scrollWidth, rect(node).width, css(node).maxWidth], [320, 320, 320, '100%'])
-    defaultPreview(node, errors, 294)
+    defaultPreview(node, errors, previewWidth(node, 320))
     return output(errors)
   })
   await check('B-22', async () => {
@@ -433,11 +487,11 @@ export async function runBrowserAssertions(show: ReturnType<typeof mountBrowserP
       await decoded(node)
       const summary = fixture(`${theme}-en-full`, 'completed')
       const keepView = viewport(node), defaultView = viewport(summary)
-      measure(errors, 'shell radii difference', [css(node).borderRadius, css(summary).borderRadius], ['16px', '10px'])
-      color(errors, 'kept elevated shell', css(node).backgroundColor, gray(theme === 'dark' ? 48 : 255))
-      color(errors, 'default translucent shell', css(summary).backgroundColor, gray(theme === 'dark' ? 65 : 249, .5))
+      measure(errors, 'shell radii difference', [css(node).borderRadius, css(summary).borderRadius], ['12px', '10px'])
+      color(errors, 'kept elevated shell', css(node).backgroundColor, gray(theme === 'dark' ? 42 : 255))
+      color(errors, 'default summary shell', css(summary).backgroundColor, gray(theme === 'dark' ? 24 : 247))
       // keepPreviewFrame preserves the outer browser-preview variant, not the collapsed thumbnail geometry.
-      measure(errors, 'both thumbnail radii', [css(keepView).borderRadius, css(defaultView).borderRadius], ['10px', '10px'])
+      measure(errors, 'both thumbnail radii', [css(keepView).borderRadius, css(defaultView).borderRadius], ['8px', '8px'])
       color(errors, 'kept preview surface', css(keepView).backgroundColor, gray(theme === 'dark' ? 33 : 255))
       thumbnail(errors, node)
       samples.push({ theme, shell: css(node).borderRadius, preview: css(keepView).borderRadius, thumbnail: size(keepView) })
@@ -465,22 +519,22 @@ export async function runBrowserAssertions(show: ReturnType<typeof mountBrowserP
       [retained(defaultFade), retained(collapsedDefault), retained(collapsedKeep)], Array(3).fill([true, true, true]))
     return output(errors)
   })
-  await check('4.4-4', async () => {
-    const errors = {}, box = show('activity')
-    box.scrollIntoView({ block: 'center' })
-    const browser = fixture('light-en-full', 'active'), browserTrack = css($(browser, '.cxu-shimmer-continuous'))
-    const cadence = $(box, '.cxu-shimmer-cadenced')
-    const mask = await until(() => cadence.querySelector('.cxu-shimmer-mask'), 'separate activity sweep')
-    const activityTrack = css(mask)
-    measure(errors, 'distinct shimmer tracks', [activityTrack.animationDuration, activityTrack.animationIterationCount, browserTrack.animationDuration, browserTrack.animationIterationCount], ['1s', '1', '2s', 'infinite'])
-    await until(() => !cadence.querySelector('.cxu-shimmer-mask'), 'activity sweep expires')
-    measure(errors, 'browser shimmer persists', css($(browser, '.cxu-shimmer-continuous')).animationIterationCount, 'infinite')
-    return output(errors, { cadenceAlsoVerifiedBy: 'A-11: 600ms initial / 1s on / 4s start-to-start' })
+  await check('4.4-4', () => {
+    const errors = {}, activity = show('activity'), browser = fixture('light-en-full', 'active')
+    const tracks = (node: ParentNode) => [...node.querySelectorAll('.cxu-shimmer-continuous')].map(el => {
+      const style = css(el)
+      return [style.animationName, style.animationDuration, style.animationIterationCount]
+    })
+    const continuous = ['cxu-shimmer-background', '2s', 'infinite']
+    measure(errors, 'activity title and summary shimmer', tracks(activity), [continuous, continuous])
+    measure(errors, 'browser title shimmer', tracks(browser), [continuous])
+    measure(errors, 'full-motion browser with reduced activity parity in matrix', tracks(fixture('light-en-reduced', 'active')), [])
+    return output(errors)
   })
   await check('4.4-5', async () => {
     const errors = {}, box = show('computer')
     const img = await until(() => box.querySelector<HTMLImageElement>('img')?.naturalWidth && box.querySelector('img'), 'ComputerToolView detail image')
-    measure(errors, 'computer screenshot only in ActivityRow details', [Boolean(img.closest('[data-cxu="activity-row"] .cxu-activity-details')), box.querySelectorAll(CARD).length, box.querySelectorAll('img').length], [true, 0, 1])
+    measure(errors, 'computer screenshot only in ActivityRow details', [Boolean(img.closest('[data-cxu="activity-row"] .cxu-activity-body .cxu-image-body')), box.querySelectorAll(CARD).length, box.querySelectorAll('img').length], [true, 0, 1])
     return output(errors)
   })
   await check('4.4-6', async () => {
@@ -490,11 +544,12 @@ export async function runBrowserAssertions(show: ReturnType<typeof mountBrowserP
       await decoded(node)
       const root = node.parentElement!, parent = root.parentElement!
       const header = within(node, 'header'), heading = within(node, 'heading')
-      const expected = 2 + 24 + 54 + 10 + Math.max(rect(within(heading, 'title')).width, rect(within(heading, 'subtitle')).width)
+      const border = 2 * parseFloat(css(node).borderTopWidth)
+      const expected = border + 24 + 54 + 10 + Math.max(rect(within(heading, 'title')).width, rect(within(heading, 'subtitle')).width)
       const computedRoot = css(root)
       measure(errors, `parent ${width}`, [rect(parent).width, computedRoot.display, computedRoot.maxWidth], [width, 'inline-flex', '100%'])
       measure(errors, `shrink-to-content at ${width}`, [rect(node).width, rect(root).width, rect(header).width], `≈${expected}px`,
-        rect(node).width < width && near(rect(node).width, expected) && near(rect(root).width, rect(node).width) && near(rect(header).width, rect(node).width - 2))
+        rect(node).width < width && near(rect(node).width, expected) && near(rect(root).width, rect(node).width) && near(rect(header).width, rect(node).width - border))
       widths.push({ parent: width, root: rect(root).width, active: 360 })
     }
     return output(errors, widths)

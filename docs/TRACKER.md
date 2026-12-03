@@ -6,10 +6,10 @@
 
 | 项 | 值 |
 |---|---|
-| 当前阶段 | **P10（含 `P10-05`/D24、`P10-06`/D25、`P10-07`/D26、`P10-08`、`P10-09` Skill 门控作用域与 `codex_browser_setup` IPC JSON 清洗）全部开发与全量验收收官（449/449 单测、`check` 与 58 文件 `.tgz` 全绿）→ 待用户 Desktop 实机复测与 `U4/U5` 终验** |
-| 下一步 | 用户在 `desktop` profile 安装新版 `.tmp/dsh-codex-computer-use-unified-0.1.0.tgz`（SHA-1 `3206938d95c362148abc08ee62cbd5e46067d0c1`）复测 `toolActivation: 'skill'` 门控生效（Turn 1 仅通过 Skill 按需解锁）与 `codex_browser_setup` / `codex_browser_js` 全程零 IPC 报错，并完成 `U4/U5` 终验；其后按优先级推进 P5（IAB backend） |
-| 阻塞 | 无 |
-| 最后更新 | 2026-12-02 · lead |
+| 当前阶段 | **P11 · DSH 宿主风格与设置精简（D27）开发与 Web 验证已收官；待 Desktop U4/U5 终验** |
+| 下一步 | 使用 [P11 安装包](../.tmp/dsh-codex-computer-use-unified-0.1.0.tgz) 进行 Desktop U4/U5 终验 |
+| 验证备注 | 隔离 Web DPI 12/12、快照 4/4。最终全量 443/444，Windows 强制收尾失败在改造前提交 `14ccbc5` 同样复现 |
+| 最后更新 | 2026-12-03 · lead |
 
 ## 更新规则
 
@@ -37,7 +37,22 @@
 
 ---
 
-## P10 · 原生 Codex Skill 运行时复用与双侧兼容层（已收官待 Desktop 终验，D23）
+## P11 · DSH 原生风格 UI 统一与开关精简（已收官，D27）
+
+> 用户拍板（2026-12-02，D27）：将 CUA 紧凑活动行与浏览器大卡片统一改造成 DSH 原生宿主风格，精简移除 `appearance`（Codex/跟随宿主）与 `assets.useLocalCodexAssets` 两个开关及本机 ASAR 资产加载链路；保留桌面原生 overlay 设置与 D22 强调色约定。
+
+### Wave 1（2 路不相交写域并行）
+
+- [x] **P11-01** Host 配置、设置 API 与 UI 资产路由精简（移除 `appearance`/`assets.useLocalCodexAssets` 默认项与 `/cxu/local-asset/v1`、删除 `src/shared/asar-reader.mjs`、对旧 `cordis.patch.yml` 残留键宽容忽略并记录 warning，WP-1/2）· 证据：[config.mjs](../src/config.mjs)、[ui-assets.mjs](../src/host/ui-assets.mjs)、[settings-api.mjs](../src/host/settings-api.mjs)、[cordis.patch.yml](../cordis.patch.yml)、[ticket](tickets/P11-01-host-config-trim.md)；`node --check` exit 0，定向 5 组单测 **51/51** 全绿
+- [x] **P11-02** Client DSH 原生风格工具行、宿主风浏览器卡片与精简设置页（`tokens.css` 统一走 `--dsw-alias-*`、`ActivityRow` 对齐 DSH `ToolRow` 行头/ioCard/code 直显/复用 `conversation.images.content` 画廊+灯箱/悬停 `Inspect` 按钮、`BrowserUseCard`/`BrowserPreviewPane` 切宿主风格、删雪碧图/本地资产与双开关控件，WP-4/5）· 证据：[tokens.css](../client/src/tokens.css)、[ActivityRow.tsx](../client/src/computer/ActivityRow.tsx)、[ComputerToolView.tsx](../client/src/computer/ComputerToolView.tsx)、[Disclosure.tsx](../client/src/primitives/Disclosure.tsx)、[BrowserUseCard.tsx](../client/src/browser/BrowserUseCard.tsx)、[ComputerSettingsSection.tsx](../client/src/settings/ComputerSettingsSection.tsx)、[ticket](tickets/P11-02-client-dsh-native-ui.md)；`build:client` + `check` exit 0、`lib/client.js` 瘦身 `-10.92%`（`121,220 B`），Client 5 组单测 **82/82** 全绿
+
+### Wave 2（依赖 Wave 1 审阅通过）
+
+- [x] **P11-03** 视觉回归脚本与基线更新、DSH `web` profile 渲染自检、文档同步与 `.tgz` 发版验收（WP-6/7）· 证据：[ticket](tickets/P11-03-visual-docs-release.md)、[validation.md](validation.md#p11--dsh-宿主风格与设置精简)、[DPI 脚本](../scripts/visual/run-web-dpi.mjs)、[基线](../test/visual/baselines/manifest.json)、[Web 截图](validation-assets/p11-web-dpi-100-light-zh.png)；活动行 16/16、浏览器 22/22 + 7/7、快照 4/4、隔离 Web 12/12 与零残留全绿；56 文件 / 194,349 B `.tgz`（SHA-1 `f13571b76ac00cd654b5e750e25dc487503baaba`）；全量并行与串行均 **443/444**，唯一 `IPC_STOP_FAILED` 在基线提交 `14ccbc5` 同样复现
+
+---
+
+## P10 · 原生 Codex Skill 运行时复用与双侧兼容层（已收官基线，D23）
 
 > 前置实测证据（2026-12-01，本机 `DSH 0.2.2-rc.5` + `OpenAI.Codex 26.1120.6357.1` + `Node v24.14.0`）：
 > 1. `dsh-fs-sandbox/src/index.ts:7-8` 三档权限均不拦截 `read`；`dsh-tool-fs/src/read-render.ts:14` 单次读取上限 `50 KB / 2000 行`（原生 `computer-use` 单份 docs 最大 `13.9 KB / 260 行`）。
@@ -125,6 +140,7 @@
 | D24 | 2026-12-02 | `codex_computer_js` 工具描述与输出渲染对齐原生 `node_repl`（同配置对照实测后用户拍板）：① 移除 `codex_computer_js.description` 中「优先用 AX 控件编号」的策略偏向，改为对齐原生 `mcp__node_repl__js` 的 REPL 契约说明（`nodeRepl.write`、默认截屏、`globalThis`、规程交原生 Skill）；② `renderComputerJsResult` 对齐原生 `node_repl` 返回格式，仅向模型输出显式 `outputs` 文本与纯图片块（无外层 JSON 信封、`coordinate_note`、`screenshot_id=` 行与末尾赋值回显；仅在 `reset_performed`/`outputs_truncated`/`screenshots_dropped`/实际缩放时附加极简提示，全空时兜底 `(no output)`），同时完整保留结构化 `value` 供 `output.schema` 与 `presentationMeta` 使用 | PLAN §8；tools.computer.mjs；tickets/P10-05-computer-js-native-parity.md |
 | D25 | 2026-12-02 | 电脑侧 Skill 目录描述改为定向替换 `from ChatGPT`（用户拍板，修订 D23）：移除 `NATIVE_SKILL_SPECS.computer.descriptionSuffix` 中文后缀与未解锁工具名，改为经 `adaptSkillDescription` 定向替换 `/\bfrom ChatGPT\b/gu` → `from DeepSeek Harness`（未命中时原样透传原生描述），对齐原版极简目录风格并消除宿主身份冲突 | PLAN §8；native-skills.mjs；skills.mjs |
 | D26 | 2026-12-02 | 彻底移除同名斜杠指令，改为纯 Skill 入口（用户拍板，修订 D19/D23）：DSH 中同名 `ctx.commands` 会在 `/` 菜单重复展示并在行首抢占同名 `ctx.skills`；删除 `src/host/commands.mjs` 与 `registerCommands`，移除 `createSkillActivationGate` 专供指令的死方法 `activate`；用户通过原生 `/codex-computer-use` / `/codex-browser-use` Skill 触发（同轮确定性注入正文 + `skill-invocation` 自动解锁工具），模型通过 `skill()` 自动触发，状态诊断与停止走设置页或对应 `*_status`/`*_stop` 工具 | PLAN §2–§4、§8；index.mjs；skills.mjs；README.md；MIGRATION.md |
+| D27 | 2026-12-02 | 前端 UI 全面切到 DSH 原生宿主风格并精简双外观/本机资源开关（用户拍板，修订 D1、D2；保留 D22）：① 移除 `appearance`（`codex\|host`）与 `assets.useLocalCodexAssets` 配置项、设置页控件、`/cxu/local-asset/v1` 路由、`src/shared/asar-reader.mjs`、`client/src/local-assets.ts` 与电脑雪碧图动画资产（`resolveConfig` 对旧 `cordis.patch.yml` 残留的 `appearance`/`assets` 宽容忽略并记录 warning，升级无痛）；② 紧凑活动行（`codex_computer_*` 与 `codex_browser_setup`/`_status`/`_stop`）对齐 DSH 原生 `ToolRow`（`--dsh-content-font-size-secondary` 13px/24px、行首 14px 静态图标悬停/展开切 chevron、`标题 · 摘要` 双段、纯 CSS 连续 shimmer、DSH `ioCard` 独立滚动与 `codex_computer_js` `code` 直显、截图直接复用官方 `conversation.images.content` Factory 画廊/灯箱并保留降级、接入原生 `inspect` 胶囊按钮、错误红与中断黄）；③ 浏览器大卡片 `BrowserUseCard` 与右侧 `BrowserPreviewPane` 同步切到 DSH 宿主主题变量与字体/圆角/字号体系；④ 完整保留桌面原生 overlay 及其设置开关（默认蓝色 `#339cff` 与 DOM `--cxu-accent` `#0285ff` 延续 D22） | PLAN §8；tickets/P11-*.md |
 
 ## 用户 E2E 待验清单（D8：由用户执行）
 
@@ -133,7 +149,7 @@
 | U1 | Web 探针点击授权卡「允许一次」与确认卡「确认执行」 | 已完成 | ✅ 已通过（2026-11-28） |
 | U2 | P0-S4b 原生顶栏中文与改配核实 | 已完成 | ✅ 已通过（2026-11-28） |
 | ~~U3~~ | ~~P0-S7 手工采集 golden 截图~~ | — | 已替代（D14） |
-| U4/U5 | Desktop 合并终验：原生 Codex Skill 运行时镜像加载与 `when` 解锁、`codex_computer_js` 原生 `sky` REPL 与 ActivityRow 流式 `title`/可读应用名/`failed`/主帧、`BrowserUseCard` 原生 `control-chrome` 真实扩展多步/接管、三档权限（含 D22 完全权限免审）与设置页、3 档 DPI 与默认蓝原生顶栏/暖连接（D8/D14/D18/D22/D23） | P10 与 `P10-G` 完成 | ⏳ 待 P10 完成 |
+| U4/U5 | Desktop 合并终验：Skill 镜像与按需解锁、桌面 REPL 和工具行、宿主图片灯箱与轨迹、真实浏览器扩展多步操作与接管、权限与设置、原生桌面状态栏和暖连接 | P11 安装包 | ⏳ 待 Desktop 实机复测 |
 
 ## 待定问题
 
@@ -161,3 +177,4 @@
 | 2026-12-02 | lead + wp1-p10-07-remove-commands | **P10-07 移除同名斜杠指令与死代码清理（D26）**：核实 DSH `0.2.2-rc.5` 同名 Command 会在 `/` 菜单重复展示并在行首抢占同名 Skill 后，按用户拍板彻底删除 `src/host/commands.mjs`、移除 `src/index.mjs` 的 `registerCommands` 与 `createSkillActivationGate` 死方法 `activate`，新增 `scripts/check.mjs` 防回归校验并同步 `test/host-{tools,conflicts,skills}.test.mjs`、`README.md`、`docs/MIGRATION.md`、`docs/PLAN.md`、`docs/TRACKER.md`；`npm run check` exit 0、`npm test` **438/438** 全绿，重打 `.tmp/dsh-codex-computer-use-unified-0.1.0.tgz`（58 文件 / 212.6 kB，SHA-1 `9d10a59c4dc292c3fb1338f02302c8eb8ec15a7a`） | 待用户安装新版 `.tgz` 复测并确认是否 `git commit` |
 | 2026-12-02 | lead + wp3-p10-08-browser-ipc-meta / wp2-overlay-banner-text | **P10-08 浏览器实机 P0/P1 修复 + 桌面顶栏中文文案更新**：基于 2026-12-02 原生 Codex vs `session.v4.jsonl` 浏览器实机对照，定位并修复 3 项核心问题：① `sanitizeResponseMeta`/`recordNotification` 严格剥离 `undefined` 键与非有限数，根治原生 `n7e()` `history.screenshot: undefined` 引发的写操作 `IPC 成功结果不是合法 JSON` 及预览帧全灭；② `lifecycle.mjs` 补齐 `endTurn` 拒绝/钩子错误 `warn` 日志与 `agent/disposed`/`session/disposed` 活跃停机 `info` 日志，`worker.mjs` 在零 RPC 纯 JS 报错时精确标 `not_executed`；③ `live-capture.mjs` 解析 `tab_ax_get_state` 头部标题/URL 并通过同 worker `sessionMemory` 跨调用保留 `browserName`/`tabMeta`，`tools.browser.mjs` 过滤内部 RPC 动词防泄露到 `meta.cxu.detail`；随后按用户要求将 `overlay-config.mjs` 默认中文顶栏文案由 `正在使用你的电脑` 改为 `DeepSeek Harness 正在使用你的电脑` 并同步 `computer-overlay`/`p6-lifecycle-regression` 断言。`npm run check` exit 0、`computer-overlay`+`p6-lifecycle-regression` **30/30**、重打 `.tmp/dsh-codex-computer-use-unified-0.1.0.tgz`（58 文件 / 214.5 kB，SHA-1 `545136ba566391fbdc37fcc1ff584afa51588d1e`） | 新 `.tgz` 已就绪，待用户 Desktop 复测并确认是否 `git commit` |
 | 2026-12-02 | lead + wp1-p10-09-skill-gate-setup-json | **P10-09 修复 Skill 门控作用域失效与 `codex_browser_setup` IPC JSON 清洗**：分析 P10-08 复测会话（23 步 / 91.8s）并核实本机 `@deepseek-ai/dsh-web-app/cordis.patch.yml:547-554`（Desktop 禁用全局 `tool-skill` 行、改由各 Agent Preset 作用域挂载），修复两项 P0 根因：① `skills.mjs`/`index.mjs` 在 `skillsAvailable(agent)` 中按 `ctx.tools.get('skill', agent)` 作用域查找，并配合 `registerUnifiedSkills().isSkillsMounted()` 与非严格 Cordis `ctx.get('skills'|'agents', false)`，恢复 `toolActivation: 'skill'` 门控；② `worker.mjs` 导出非截断的 `toStrictJson()` 统一清洗 `handleSetup()` 与 `onCall` 返回体（零截断保留 >100 KB 文档与 base64），根治 `codex_browser_setup` 报 `IPC 成功结果不是合法 JSON`。Lead 复审通过，`npm run check` exit 0、`npm test` **449/449** 全绿，重打 `.tmp/dsh-codex-computer-use-unified-0.1.0.tgz`（58 文件 / 215.5 kB，SHA-1 `3206938d95c362148abc08ee62cbd5e46067d0c1`） | 新 `.tgz` 已就绪，待用户 Desktop 复测并确认是否 `git commit` |
+| 2026-12-03 | lead + wp1-p11-01-host-trim / wp4-p11-02-client-native-ui / p11-harness / p11-web-docs / p11-gallery | **P11 原生风格 UI 统一收官（D27）**：电脑/浏览器活动行与预览卡切至 DSH 宿主主题；移除 `appearance`、本机界面资源桥与 ASAR 读取器，旧配置宽容忽略；接入宿主图片 Factory、截图 fallback 与 Inspect；更新文档、视觉脚本和四张基线。`check` exit 0；活动行 16/16、浏览器 22/22 + 7/7、快照 4/4、隔离 Web 12/12；重打 `.tgz`（56 文件 / 194,349 B，SHA-1 `f13571b76ac00cd654b5e750e25dc487503baaba`）。最终全量 **443/444**；`IPC_STOP_FAILED` 在基线 `14ccbc5` 同样复现，证据见 [validation.md](validation.md#p11--dsh-宿主风格与设置精简) | 待用户 Desktop U4/U5 终验；未提交 git |

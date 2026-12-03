@@ -84,6 +84,9 @@ const failedActions = {
 const copy = {
   'shell.title': ['Codex Computer Use', 'Codex 电脑使用'],
   'shell.description': ['Unified computer and browser use for DeepSeek Harness.', '为 DeepSeek Harness 提供统一的电脑与浏览器使用体验。'],
+  'activity.title.computer': ['Computer use', '电脑操控'],
+  'activity.title.browser': ['Browser use', '浏览器操控'],
+  'activity.inspect': ['Inspect', '查看'],
   'activity.stopped': ['Stopped', '已停止'],
   'activity.failed': ['Computer operation failed', '电脑操作失败'],
   'activity.titleFailed': ['{title} (failed)', '{title}（失败）'],
@@ -92,6 +95,8 @@ const copy = {
   'activity.down': ['down', '下'],
   'activity.left': ['left', '左'],
   'activity.right': ['right', '右'],
+  'details.input': ['Input', '输入'],
+  'details.output': ['Output', '输出'],
   'details.args': ['Parameters', '参数'],
   'details.result': ['Result', '结果'],
   'details.error': ['Error', '错误'],

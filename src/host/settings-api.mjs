@@ -6,8 +6,6 @@ import { getBrowserStatus, getComputerStatus } from './status.mjs';
 const MAX_BODY_BYTES = 4 * 1024;
 const pluginName = 'dsh-codex-computer-use-unified';
 const allowedConfig = {
-  appearance: null,
-  assets: { useLocalCodexAssets: null },
   computer: { overlay: { enabled: null, accentColor: null } },
   browser: { availableBackends: null },
 };
@@ -31,9 +29,9 @@ function mergeConfigPatch(current, patch) {
 }
 
 function savedConfig(config) {
-  const { appearance, assets, computer, browser } = config;
+  const { computer, browser } = config;
   const { enabled, accentColor } = computer.overlay;
-  return { appearance, assets, computer: { overlay: { enabled, accentColor } }, browser: { availableBackends: browser.availableBackends } };
+  return { computer: { overlay: { enabled, accentColor } }, browser: { availableBackends: browser.availableBackends } };
 }
 
 function findEditableEntry(ctx, editor) {
@@ -121,7 +119,6 @@ export function registerSettingsRoutes(ctx, runtime) {
     return json(res, 200, {
       version: 1,
       config: {
-        appearance: config.appearance, useLocalCodexAssets: config.assets.useLocalCodexAssets,
         overlay: { enabled, accentColor, locale, effectiveAccentColor: overlay.accentColor, effectiveLocale: overlay.locale, direction: overlay.direction },
         allowedAppsFilter: config.computer.allowedApps,
       },
@@ -171,6 +168,8 @@ export function registerSettingsRoutes(ctx, runtime) {
     try {
       await editor.edit(entry, current => {
         const next = mergeConfigPatch(current, patch);
+        delete next.appearance;
+        delete next.assets;
         updated = savedConfig(resolveConfig(next));
         return next;
       });

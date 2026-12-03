@@ -6,38 +6,56 @@
   <title>ActivityRow visual fixtures</title>
   <link rel="stylesheet" href="/harness.bundle.css">
   <style>
-    body { margin: 0; background: #eee; color: #282828; font: 16px/1.5 system-ui; }
+    body { margin: 0; background: #eee; color: #282828; font: 14px/1.5 system-ui; }
     main { width: max-content; margin: 24px auto; }
-    h1 { margin: 0 0 16px; font-size: 23px; }
+    h1 { margin: 0 0 16px; font-size: 22px; }
     .matrix { display: flex; gap: 16px; }
     .panel {
       width: 480px;
       padding: 16px;
-      background: white;
-      --dsw-alias-label-primary: #173850;
-      --dsw-alias-label-secondary: #4a6474;
-      --dsw-alias-label-tertiary: #617d90;
-      --dsw-alias-bg-base: #eff6fc;
-      --dsw-alias-bg-layer-1: #e7f1f9;
-      --dsw-alias-bg-layer-2: #ddeaf5;
-      --dsw-alias-card-fill: #f5fafd;
-      --dsw-alias-border-l1: #17385033;
-      --dsw-alias-bg-mask-1: #00000033;
-      --dsw-alias-border-selected: #2078a8;
-      --dsw-focus-ring-color: #2078a8;
+      background: #ffffff;
+      color: #282828;
     }
     .panel[data-panel="dark"] {
       color-scheme: dark;
       color: #dcdcdc;
       background: #212121;
+    }
+    .host-theme[data-host-theme="light"] {
+      --dsw-alias-label-primary: #173850;
+      --dsw-alias-label-secondary: #4a6474;
+      --dsw-alias-label-tertiary: #617d90;
+      --dsw-alias-label-caption: #7c95a6;
+      --dsw-alias-bg-base: #eff6fc;
+      --dsw-alias-bg-layer-1: #e7f1f9;
+      --dsw-alias-bg-layer-2: #ddeaf5;
+      --dsw-alias-card-fill: #f5fafd;
+      --dsw-alias-markdown-code-block: #e7f1f9;
+      --dsw-alias-border-l1: #17385033;
+      --dsw-alias-border-l2: #17385026;
+      --dsw-alias-border-l3: #17385040;
+      --dsw-alias-bg-mask-1: #00000033;
+      --dsw-alias-state-error-primary: #c23028;
+      --dsw-alias-state-warn-label: #b8560a;
+      --dsw-alias-border-selected: #2078a8;
+      --dsw-focus-ring-color: #2078a8;
+    }
+    .host-theme[data-host-theme="dark"] {
       --dsw-alias-label-primary: #cde8fb;
       --dsw-alias-label-secondary: #abc3d6;
       --dsw-alias-label-tertiary: #88a5bd;
+      --dsw-alias-label-caption: #6f8ca4;
       --dsw-alias-bg-base: #182630;
       --dsw-alias-bg-layer-1: #1e2d39;
       --dsw-alias-bg-layer-2: #2b3c49;
       --dsw-alias-card-fill: #263743;
+      --dsw-alias-markdown-code-block: #1e2d39;
       --dsw-alias-border-l1: #cde8fb33;
+      --dsw-alias-border-l2: #cde8fb26;
+      --dsw-alias-border-l3: #cde8fb40;
+      --dsw-alias-bg-mask-1: #00000033;
+      --dsw-alias-state-error-primary: #ff8078;
+      --dsw-alias-state-warn-label: #ffc247;
       --dsw-alias-border-selected: #60bbeb;
       --dsw-focus-ring-color: #60bbeb;
     }
@@ -45,17 +63,16 @@
     .fixture { margin: 0 0 10px; }
     .fixture-label { color: #5d5d5d; font: 11px/1.5 ui-monospace, monospace; }
     .panel[data-panel="dark"] .fixture-label { color: #afafaf; }
-    .fixture .cxu-root, #motion-probe .cxu-root {
-      font-family: system-ui;
-      line-height: 1.5;
-      --cxu-chat-size: 16px;
-      --cxu-space: 4px;
-      --cxu-activity-shimmer-base: color-mix(in srgb, var(--cxu-text) 55%, transparent);
-      --cxu-activity-shimmer-highlight: #ffffffbf;
+    .cxu-qa-factory-gallery {
+      display: inline-flex;
+      gap: 6px;
+      padding: 6px 8px;
+      border-radius: 8px;
+      border: 0.5px solid var(--cxu-border);
+      background: var(--cxu-surface-secondary);
+      font-size: 11px;
+      color: var(--cxu-text-secondary);
     }
-    .fixture .cxu-root[data-theme="dark"] { --cxu-activity-shimmer-highlight: var(--cxu-text); }
-    .fixture-accessory { font: 12px/1.25 system-ui; padding: 1px 6px; }
-    #motion-probe { position: fixed; top: 8px; left: 8px; width: 480px; }
     .browser-fixtures { display: grid; grid-template-columns: repeat(2, auto); gap: 16px; }
     .browser-fixtures .panel { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); width: auto; gap: 16px; }
     .browser-fixtures h2 { grid-column: span 2; margin: 0; }
@@ -69,7 +86,6 @@
     <h1 data-park>ActivityRow visual fixtures</h1>
     <div id="fixtures"></div>
   </main>
-  <div id="motion-probe"></div>
   <div id="browser-probe"></div>
   <script src="/harness.bundle.js" defer></script>
 </body>

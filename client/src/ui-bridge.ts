@@ -1,18 +1,11 @@
 import { useSyncExternalStore } from 'react'
-import { defaultSpriteUrl, loadLocalAssets } from './local-assets'
 import type { ClientContext } from './types'
 
-export type Appearance = 'codex' | 'host'
-
-interface UiConfig {
-  appearance: Appearance
-  useLocalCodexAssets: boolean
-  spriteUrl: string
-  fontFamily?: string
+export interface UiConfig {
   locale: string
 }
 
-const defaults: UiConfig = { appearance: 'codex', useLocalCodexAssets: false, spriteUrl: defaultSpriteUrl, locale: 'en' }
+const defaults: UiConfig = { locale: 'en' }
 let snapshot = defaults
 const listeners = new Set<() => void>()
 let reloadConfig: (() => Promise<void>) | undefined
@@ -58,7 +51,6 @@ export function startUiBridge(localeService: ClientContext['locale']): () => voi
   const accentProbe = document.createElement('canvas')
   accentProbe.width = accentProbe.height = 1
   const accentCanvas = accentProbe.getContext('2d', { willReadFrequently: true })
-  let releaseAssets: (() => void) | undefined
   let configRequest: AbortController | undefined
   let pending: string | undefined
   let previous: string | undefined
@@ -106,35 +98,21 @@ export function startUiBridge(localeService: ClientContext['locale']): () => voi
   async function loadConfig() {
     configRequest?.abort()
     configRequest = new AbortController()
-    const { signal } = configRequest
+    const { signal: requestSignal } = configRequest
     const url = new URL('cxu/ui-config/v1', document.baseURI)
-    for (let attempt = 0; attempt <= 3 && !signal.aborted; attempt++) {
+    for (let attempt = 0; attempt <= 3 && !requestSignal.aborted; attempt++) {
       let response: Response | undefined
       try {
-        response = await fetch(url, { credentials: 'same-origin', signal })
+        response = await fetch(url, { credentials: 'same-origin', signal: requestSignal })
       } catch (error) {
-        if (signal.aborted) return
+        if (requestSignal.aborted) return
         if (attempt === 3) throw error
       }
-      if (signal.aborted) return
+      if (requestSignal.aborted) return
       if (response?.ok) {
         const config = await response.json()
-        if (signal.aborted) return
+        if (requestSignal.aborted) return
         if (config?.version !== 1) throw new Error('Unsupported UI config version')
-        const appearance = config.appearance === 'host' ? 'host' : 'codex'
-        const useLocalCodexAssets = config.useLocalCodexAssets === true
-        if (!useLocalCodexAssets) {
-          releaseAssets?.()
-          releaseAssets = undefined
-          publish({ appearance, useLocalCodexAssets, spriteUrl: defaultSpriteUrl, fontFamily: undefined })
-        } else {
-          publish({ appearance, useLocalCodexAssets })
-          if (!releaseAssets && config.localAssets && typeof config.localAssets === 'object') {
-            const assets = new AbortController()
-            const release = loadLocalAssets(config.localAssets, assets.signal, publish)
-            releaseAssets = () => { assets.abort(); release() }
-          }
-        }
         return
       }
       if (response && (response.status !== 404 || attempt === 3)) {
@@ -152,7 +130,6 @@ export function startUiBridge(localeService: ClientContext['locale']): () => voi
     controller.abort()
     theme.disconnect()
     stopLocale()
-    releaseAssets?.()
-    publish({ ...defaults, fontFamily: undefined })
+    publish(defaults)
   }
 }

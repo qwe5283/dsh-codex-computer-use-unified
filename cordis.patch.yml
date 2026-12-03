@@ -25,6 +25,3 @@
           apps: false
           sites: false
         toolActivation: skill
-        appearance: codex
-        assets:
-          useLocalCodexAssets: false

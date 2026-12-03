@@ -16,7 +16,7 @@ const home = process.env.DSH_HOME ?? join(homedir(), '.dsh')
 const cli = process.env.CXU_DSH_CLI ?? 'D:\\Program Files\\DeepSeek Harness\\resources\\runtime\\cli\\bin\\dsh.cmd'
 const plugin = 'dsh-codex-computer-use-unified'
 const css = {
-  activity: '[data-cxu="activity-row"]:has(.cxu-browser-activity-icon)', card: '[data-cxu="browser-card"]',
+  activity: '[data-cxu="activity-row"]', card: '[data-cxu="browser-card"]',
   header: 'button.cxu-browser-header-hit', summaryOpen: '.cxu-browser-card-open', pane: '[data-cxu="browser-preview-pane"]',
   composer: '[role="textbox"][contenteditable="true"]', group: 'button, [role="button"], summary',
 }
@@ -147,6 +147,8 @@ async function inspectCard(page, selector = css.card) {
     const heading = el.querySelector('.cxu-browser-title, .cxu-browser-pane-heading');
     const placeholder = el.querySelector('.cxu-browser-panel-placeholder');
     const bounds = view?.getBoundingClientRect();
+    const styles = getComputedStyle(el);
+    const hostRadius = el.dataset.summaryFrame === 'true' ? '--dsw-radius-lg' : '--dsw-radius-xl';
     const pixel = img && img.complete && img.naturalWidth ? (() => {
       const c = document.createElement('canvas'); c.width = c.height = 1;
       const g = c.getContext('2d'); g.drawImage(img, 0, 0, 1, 1);
@@ -158,6 +160,7 @@ async function inspectCard(page, selector = css.card) {
       placeholder: placeholder && { visible: placeholder.dataset.visible === 'true', text: placeholder.textContent,
         hidden: placeholder.getAttribute('aria-hidden'), bottomHidden: el.querySelector('.cxu-browser-preview-content')?.getAttribute('aria-hidden') },
       header: el.querySelector('.cxu-browser-header-hit')?.tagName, openTarget: Boolean(el.querySelector('.cxu-browser-card-open')),
+      radius: styles.getPropertyValue('--cxu-browser-card-radius').trim(), hostRadius: styles.getPropertyValue(hostRadius).trim(),
       paneState: el.querySelector('.cxu-browser-pane-state')?.textContent };
   })()`)
 }
@@ -321,18 +324,23 @@ async function exercise(page, url) {
   await openGroup(page, `${css.activity} .cxu-activity-hit`)
   const status = await page.evaluate(`(() => {
     const el = document.querySelector(${JSON.stringify(css.activity)}); const header = el.querySelector('.cxu-activity-header');
-    const icon = el.querySelector('.cxu-browser-activity-icon svg'); const bounds = icon.getBoundingClientRect();
+    const title = el.querySelector('.cxu-activity-title');
+    const { width, height } = el.querySelector('.cxu-activity-leading').getBoundingClientRect();
+    const icon = el.querySelector('.cxu-activity-icon-idle svg').getBoundingClientRect();
     return { state: el.dataset.state, expanded: el.dataset.expanded, slot: el.closest('[data-slot]')?.dataset.slot,
-      text: el.querySelector('.cxu-activity-summary').textContent, icon: [bounds.width,bounds.height],
-      iconVisible: getComputedStyle(icon).visibility, row: [header.getBoundingClientRect().width, header.getBoundingClientRect().height] };
+      title: title.textContent, summary: el.querySelector('.cxu-activity-summary').textContent,
+      leading: [width, height], icon: [icon.width, icon.height],
+      rowHeight: header.getBoundingClientRect().height, fontSize: getComputedStyle(title).fontSize };
   })()`)
   assert.equal(status.state, 'completed')
   assert.equal(status.expanded, 'false')
   assert.equal(status.slot, 'tool.call.toolview')
-  assert.match(status.text, /^(已检查浏览器状态|Checked browser status)$/)
-  assert.deepEqual(status.icon, [16, 16])
-  assert.equal(status.iconVisible, 'visible')
-  assert.ok(status.row[0] < 360 && near(status.row[1], 24), 'status must be compact')
+  assert.match(status.title, /^(浏览器操控|Browser use)$/)
+  assert.match(status.summary, /^(已检查浏览器状态|Checked browser status)$/)
+  assert.deepEqual(status.leading, [16, 16])
+  assert.deepEqual(status.icon, [14, 14])
+  assert.equal(status.fontSize, '13px')
+  assert.ok(near(status.rowHeight, 24), 'status must be compact')
   mark('status', status)
   await screenshot(page, 'p3-web-browser-status.png', css.activity + ' .cxu-activity-header')
 
@@ -353,6 +361,7 @@ async function exercise(page, url) {
   const isBlue = pixel => pixel && pixel[2] > pixel[1] + 35
   const isGreen = pixel => pixel && pixel[1] > pixel[2] + 25
   const a = await live(isBlue, 'first active blue frame')
+  assert.equal(a.radius, a.hostRadius || '12px')
   mark('firstLive', a)
   await screenshot(page, 'p3-web-browser-live.png', css.card)
   const b = await live(isGreen, 'second active green frame')
@@ -395,6 +404,7 @@ async function exercise(page, url) {
     assert.equal(c.slot, 'tool.call.toolview')
     assert.equal(c.state, 'completed')
     assert.equal(c.collapsed, 'true')
+    assert.equal(c.radius, c.hostRadius || '10px')
     assert.equal(c.turnEnded, 'true')
     assert.deepEqual(c.image.dimensions, [64, 36])
     assert.deepEqual(c.image.pixel, b.image.pixel, 'summary must use the latest successfully captured live frame')

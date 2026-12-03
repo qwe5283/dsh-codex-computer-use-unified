@@ -17,8 +17,6 @@ export const DEFAULT_CONFIG = Object.freeze({
   }),
   autoApprove: Object.freeze({ browserAccess: false, apps: false, sites: false }),
   toolActivation: 'skill',
-  appearance: 'codex',
-  assets: Object.freeze({ useLocalCodexAssets: false }),
 });
 
 const own = (obj, key) => Object.hasOwn(obj, key);
@@ -46,6 +44,10 @@ export function normalizeAvailableBackends(value) {
 export function resolveConfig(rawConfig = {}, { logger } = {}) {
   if (!isObject(rawConfig)) throw invalid('config');
   const warnings = [];
+  const warn = message => {
+    warnings.push(message);
+    logger?.warn?.(message);
+  };
   const object = (source, key, label = key) => {
     if (!own(source, key)) return {};
     if (!isObject(source[key])) throw invalid(label);
@@ -64,18 +66,20 @@ export function resolveConfig(rawConfig = {}, { logger } = {}) {
       const original = Math.round(rawConfig.timeoutMs);
       const bounded = Math.max(min, Math.min(max, original));
       if (bounded !== original) {
-        const warning = `旧配置 timeoutMs=${rawConfig.timeoutMs} 已将 ${surface}.timeoutMs 调整为 ${bounded} ms。`;
-        warnings.push(warning);
-        logger?.warn?.(warning);
+        warn(`旧配置 timeoutMs=${rawConfig.timeoutMs} 已将 ${surface}.timeoutMs 调整为 ${bounded} ms。`);
       }
       return bounded;
     }
     return read(source, 'timeoutMs', DEFAULT_CONFIG[surface], integerIn([min, max]), `${surface}.timeoutMs`);
   };
+  for (const legacyKey of ['appearance', 'assets']) {
+    if (own(rawConfig, legacyKey) && rawConfig[legacyKey] !== undefined) {
+      warn(`旧配置项 ${legacyKey} 已废弃并被忽略，可安全从配置中移除。`);
+    }
+  }
   const computer = object(rawConfig, 'computer');
   const browser = object(rawConfig, 'browser');
   const autoApprove = object(rawConfig, 'autoApprove');
-  const assets = object(rawConfig, 'assets');
   const overlay = object(computer, 'overlay', 'computer.overlay');
   return {
     computer: {
@@ -105,8 +109,6 @@ export function resolveConfig(rawConfig = {}, { logger } = {}) {
       sites: read(autoApprove, 'sites', DEFAULT_CONFIG.autoApprove, isBoolean, 'autoApprove.sites', 'autoApproveSites'),
     },
     toolActivation: read(rawConfig, 'toolActivation', DEFAULT_CONFIG, value => value === 'skill' || value === 'always', 'toolActivation'),
-    appearance: read(rawConfig, 'appearance', DEFAULT_CONFIG, value => value === 'codex' || value === 'host', 'appearance'),
-    assets: { useLocalCodexAssets: read(assets, 'useLocalCodexAssets', DEFAULT_CONFIG.assets, isBoolean, 'assets.useLocalCodexAssets') },
     warnings,
   };
 }

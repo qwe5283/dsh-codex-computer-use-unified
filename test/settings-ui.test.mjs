@@ -31,7 +31,6 @@ const json = (data, status = 200) => new Response(JSON.stringify(data), { status
 const baseUri = 'https://dsh.test/profile/ui/'
 
 const savedConfig = {
-  appearance: 'codex', assets: { useLocalCodexAssets: false },
   computer: { overlay: { enabled: true, accentColor: '#7c3aed' } }, browser: { availableBackends: 'chrome' },
 }
 const grants = {
@@ -44,7 +43,7 @@ const grants = {
 }
 const computer = {
   version: 1, configWritable: true, grants,
-  config: { appearance: 'codex', useLocalCodexAssets: false, allowedAppsFilter: ['notepad.exe', 'paint.exe'],
+  config: { allowedAppsFilter: ['notepad.exe', 'paint.exe'],
     overlay: { enabled: true, accentColor: '#7c3aed', effectiveAccentColor: '#7c3aed', locale: null, effectiveLocale: 'en', direction: 'ltr' } },
   permissions: { platform: 'win32', sessionLocked: false, captureAvailable: true, elevated: false, checkedAt: 100, error: null },
   runtime: { runtimeFound: true, runtimeVersion: '0.7.26', codexCliReady: true, workerRunning: false, error: null },
@@ -99,13 +98,13 @@ test('settings API reports write errors with status, code and detail without rep
     return json({ ok: false, code, error: 'Host detail.' }, status)
   } })
   for (const [status, code, message] of errors.slice(0, -1)) {
-    await assert.rejects(api.saveConfig({ appearance: 'host' }), error => error instanceof SettingsApiError
+    await assert.rejects(api.saveConfig({ computer: { overlay: { enabled: false } } }), error => error instanceof SettingsApiError
       && error.status === status && error.code === code && error.detail === 'Host detail.' && message.test(error.message))
   }
   await assert.rejects(api.revokeGrant({ kind: 'browserAccess' }), { status: 500, code: 'HTTP_500' })
   assert.equal(requests, 4)
   const network = createSettingsApi({ baseUri, fetchImpl: async () => { throw new TypeError('offline') } })
-  await assert.rejects(network.saveConfig({ appearance: 'host' }), { status: 0, code: 'NETWORK_ERROR' })
+  await assert.rejects(network.saveConfig({ computer: { overlay: { enabled: false } } }), { status: 0, code: 'NETWORK_ERROR' })
 })
 
 test('snapshot retry handles a temporary missing route and transport failure, with a three-retry cap', async () => {
@@ -147,7 +146,7 @@ test('snapshot abort cancels retry and terminal responses are not retried', asyn
   assert.equal(requests, 2)
   const incompatible = createSettingsApi({ baseUri, fetchImpl: async () => json({ version: 2 }) })
   await assert.rejects(incompatible.getComputerSettings(), { code: 'INVALID_RESPONSE' })
-  await assert.rejects(incompatible.saveConfig({ appearance: 'host' }), { code: 'INVALID_RESPONSE' })
+  await assert.rejects(incompatible.saveConfig({ computer: { overlay: { enabled: false } } }), { code: 'INVALID_RESPONSE' })
 })
 
 test('Win32 status maps desktop, capture and process privileges independently', () => {
@@ -302,9 +301,10 @@ for (const locale of ['en', 'zh-CN']) {
     for (const value of ['Esc', '@oai/sky', '0.7.26', 'codex.exe', 'paint.exe', '#7c3aed', 'Session probe detail', 'CLI probe detail']) {
       assert.ok(markup.includes(value), value)
     }
-    for (const key of ['permissions', 'desktop', 'capture', 'privileges', 'stop', 'grants', 'always', 'session', 'emptyApps', 'filter', 'appearance', 'accentEffective', 'localAssetsHelp']) {
+    for (const key of ['permissions', 'desktop', 'capture', 'privileges', 'stop', 'grants', 'always', 'session', 'emptyApps', 'filter', 'overlayPanel', 'accentEffective']) {
       assert.ok(markup.includes(t(`settings.computer.${key}`)), key)
     }
+    assert.doesNotMatch(markup, /Card appearance|卡片外观|Use local Codex assets|使用本机 Codex 资源/)
     assert.ok(markup.includes(t('settings.persistentUnavailable')))
     assert.equal(findAll(page.render(), node => node.props.role === 'alert').length, 2)
     assert.equal(button(page, t('settings.computer.overlay')).disabled, false)
@@ -317,7 +317,7 @@ for (const locale of ['en', 'zh-CN']) {
     await tick()
     assert.equal(reads, 2)
     assert.ok(page.markup().includes(t('settings.readOnly')))
-    for (const key of ['overlay', 'localAssets', 'hostAppearance', 'accent.blue', 'accentDefault']) {
+    for (const key of ['overlay', 'accent.blue', 'accentDefault']) {
       assert.equal(button(page, t(`settings.computer.${key}`)).disabled, true, key)
     }
     assert.equal(find(page.render(), node => node.type === 'input').disabled, true)
@@ -412,7 +412,7 @@ test('browser revokes by origin and enables browser-access revocation for a sess
   assert.deepEqual(revocations, [{ kind: 'browserAccess' }, { kind: 'site', origin: 'https://example.test' }, { kind: 'site', origin: 'https://session.test' }])
 })
 
-test('computer writes the appearance, switches, and validated custom and default accent patches', async context => {
+test('computer writes the overlay switch and validated custom and default accent patches', async context => {
   let snapshot = computer
   let config = savedConfig
   const patches = []
@@ -421,24 +421,17 @@ test('computer writes the appearance, switches, and validated custom and default
     getComputerSettings: async () => snapshot,
     saveConfig: async patch => {
       patches.push(patch)
-      config = { ...config, appearance: patch.appearance ?? config.appearance,
-        assets: { ...config.assets, ...patch.assets }, computer: { overlay: { ...config.computer.overlay, ...patch.computer?.overlay } } }
-      snapshot = { ...snapshot, config: { ...snapshot.config, appearance: config.appearance, useLocalCodexAssets: config.assets.useLocalCodexAssets,
+      config = { ...config, computer: { overlay: { ...config.computer.overlay, ...patch.computer?.overlay } } }
+      snapshot = { ...snapshot, config: { ...snapshot.config,
         overlay: { ...snapshot.config.overlay, ...config.computer.overlay, effectiveAccentColor: config.computer.overlay.accentColor ?? '#0285ff' } } }
       return { ok: true, config }
     },
   } })
   page.render()
   await tick()
-  button(page, 'Follow host').onClick()
-  await tick()
-  assert.equal(button(page, 'Follow host')['aria-pressed'], true)
   button(page, 'Desktop status bar overlay').onClick()
   await tick()
   assert.equal(button(page, 'Desktop status bar overlay')['aria-checked'], false)
-  button(page, 'Use local Codex assets').onClick()
-  await tick()
-  assert.equal(button(page, 'Use local Codex assets')['aria-checked'], true)
   change(page, '#12')
   assert.match(page.markup(), /aria-invalid="true".*Enter a six-digit hex color/)
   assert.equal(button(page, 'Save').disabled, true)
@@ -455,8 +448,8 @@ test('computer writes the appearance, switches, and validated custom and default
   await tick()
   assert.equal(button(page, 'Follow default')['aria-pressed'], true)
   assert.match(page.markup(), /Effective color.*#0285ff/)
-  assert.deepEqual(patches, [{ appearance: 'host' }, { computer: { overlay: { enabled: false } } },
-    { assets: { useLocalCodexAssets: true } }, { computer: { overlay: { accentColor: '#10a37f' } } },
+  assert.deepEqual(patches, [{ computer: { overlay: { enabled: false } } },
+    { computer: { overlay: { accentColor: '#10a37f' } } },
     { computer: { overlay: { accentColor: '#e25507' } } }, { computer: { overlay: { accentColor: null } } }])
   assert.equal(callbacks, patches.length)
 })
