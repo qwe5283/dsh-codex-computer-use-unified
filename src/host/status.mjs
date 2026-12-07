@@ -1,4 +1,4 @@
-import { discoverCodexCli, discoverSky, inspectBrowserEnvironment } from '../shared/discovery.mjs';
+import { discoverCodexCli, discoverOaiPackages, inspectBrowserEnvironment } from '../shared/discovery.mjs';
 import { sanitizeDiagnosticText } from '../shared/logging.mjs';
 import { buildFrameRef } from './screenshots.mjs';
 
@@ -122,36 +122,53 @@ export function buildCardMeta({ surface, action, args = {}, value = {}, extras =
   };
 }
 
-export async function getComputerStatus({ config, computerPool, sessionId = null, lifecycle }) {
+export async function getComputerStatus({
+  config, computerPool, sessionId = null, lifecycle,
+  discoverOaiPackages: discoverPackages = discoverOaiPackages,
+  discoverCodexCli: discoverCli = discoverCodexCli,
+}) {
   let runtime = null;
+  let cua = null;
   let cliPath = null;
   let runtimeError = null;
   let cliError = null;
   try {
-    runtime = await discoverSky({ skyDir: config.computer.skyDir });
-    cliPath = await discoverCodexCli({
-      codexPath: config.computer.codexPath,
-      packageCodexPath: runtime.packageCodexPath,
-      codexCliPathHint: process.env.CODEX_CLI_PATH,
-    });
+    const discovered = await discoverPackages({ skyDir: config.computer.skyDir });
+    const sky = discovered.packages?.sky ?? null;
+    cua = discovered.packages?.cua ?? null;
+    if (!sky?.entry || !sky?.serviceEntry) {
+      runtimeError = discovered.errors?.sky ?? '未找到完整的 @oai/sky 运行时入口。';
+    } else {
+      runtime = sky;
+      if (!cua?.tinySkyEntry) {
+        runtimeError = discovered.errors?.cua ?? '未找到完整的 @oai/cua 与 @oai/sky computer-only 入口。';
+      }
+      cliPath = await discoverCli({
+        codexPath: config.computer.codexPath,
+        packageCodexPath: discovered.codexPackage?.packageCodexPath ?? runtime.packageCodexPath,
+        codexCliPathHint: process.env.CODEX_CLI_PATH,
+      });
+    }
   } catch (error) {
     if (runtime) cliError = error.message;
     else runtimeError = error.message;
   }
+  const ready = Boolean(runtime && cua?.tinySkyEntry);
   return {
-    runtime_found: Boolean(runtime),
+    runtime_found: ready,
     runtime_loaded: false,
     native_call_verified: false,
     platform: process.platform,
     ...(runtime ? { runtime_version: runtime.version, runtime_path: runtime.root, runtime_source: runtime.source } : {}),
+    ...(cua ? { cua_version: cua.version, cua_path: cua.root } : {}),
     ...(cliPath ? { codex_cli_path: cliPath } : {}),
     ...(runtimeError ? { runtime_error: runtimeError } : {}),
     ...(cliError ? { codex_cli_error: cliError } : {}),
     worker: computerPool.getStatus(),
     ...(sessionId && lifecycle?.isComputerStopped(sessionId, lifecycle.activeTurns.get(sessionId))
       ? { turn_stopped: true } : {}),
-    note: runtime && cliPath
-      ? '已定位本机 Computer Use 运行时；当前查询未启动 worker 或访问桌面。请用 list_windows 验证原生连接。'
+    note: ready && cliPath
+      ? '已定位本机 Computer Use 运行时；当前查询未启动 worker 或访问桌面。请用 codex_computer_js 验证原生连接。'
       : '本机 Computer Use 运行时或 codex.exe 尚未就绪。',
   };
 }

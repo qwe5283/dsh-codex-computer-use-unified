@@ -113,6 +113,7 @@ export function createUnifiedPlugin(ctx, rawConfig = {}, injected = {}) {
     ctx, config, logger, pluginDataDir, computerPool, browserPool, liveFeed, permissionStore,
     approveApp, approveBrowserAccess, handleElicitation, lifecycle, conflicts, skillGates,
     uiState: createUiState(), inspectBrowserEnvironment: overrides.inspectBrowserEnvironment,
+    discoverOaiPackages: overrides.discoverOaiPackages,
     probeWin32Permissions: overrides.probeWin32Permissions ?? probeWin32Permissions,
   };
 

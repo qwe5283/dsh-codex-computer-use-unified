@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { apply, inject, storeScreenshots } from '../src/index.mjs';
 import { getFixedConfigFingerprint } from '../src/config.mjs';
+import { discoverOaiPackages } from '../src/shared/discovery.mjs';
 
 const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 const JPEG = Buffer.from([0xff, 0xd8, 0xff, 0xd9]);
@@ -68,15 +69,22 @@ async function fixture(t, config = {}, overrides = {}, host = {}) {
   const dataDir = await mkdtemp(join(tmpdir(), 'cxu-host-tools-'));
   t.after(() => rm(dataDir, { recursive: true, force: true }));
   const skyDir = join(dataDir, 'sky');
+  const cuaDir = join(dataDir, 'cua');
   const codexPath = join(dataDir, 'codex.exe');
   await mkdir(skyDir);
   await writeFile(join(skyDir, 'package.json'), JSON.stringify({
     name: '@oai/sky', version: '0.7.26',
-    exports: { '.': './index.js', './service': './service.js', './repl': './repl.js' },
+    exports: { '.': './index.js', './service': './service.js' },
   }));
   await writeFile(join(skyDir, 'index.js'), 'export {};\n');
   await writeFile(join(skyDir, 'service.js'), 'export {};\n');
-  await writeFile(join(skyDir, 'repl.js'), 'export {};\n');
+  await mkdir(cuaDir);
+  await writeFile(join(cuaDir, 'package.json'), JSON.stringify({
+    name: '@oai/cua', version: '0.2.8',
+    exports: { '.': './index.js', './tinyskyAlt': './tinysky-alt.js' },
+  }));
+  await writeFile(join(cuaDir, 'index.js'), 'export {};\n');
+  await writeFile(join(cuaDir, 'tinysky-alt.js'), 'export {};\n');
   await writeFile(codexPath, 'fixture');
   const pools = mockPools();
   const tools = new Map(host.skills ? [['skill', { name: 'skill' }]] : []);
@@ -148,6 +156,7 @@ async function fixture(t, config = {}, overrides = {}, host = {}) {
     computer: { skyDir, codexPath, ...config.computer },
     __test: {
       ...pools,
+      discoverOaiPackages: opts => discoverOaiPackages({ ...opts, cuaDir }),
       inspectBrowserEnvironment: async () => ({
         platform: 'win32', runtimeFound: true, runtime: { version: '0.1.1', source: 'fixture' }, runtimeError: null,
         codexAppVersion: null, browsers: { edge: {}, chrome: {} }, readyBrowsers: ['edge'], activeExtensionPipes: [],
@@ -891,4 +900,41 @@ test('doctor --no-probe returns exit 1 when required runtimes are missing', asyn
   assert.equal(report.computer.runtimeFound, false);
   assert.equal(report.probed, false);
   assert.deepEqual(report.probes, { browser: null, computer: null });
+});
+
+test('codex_computer_status verifies @oai/sky serviceEntry and @oai/cua tinySkyEntry readiness', async t => {
+  const ready = await fixture(t);
+  const okStatus = await ready.tools.get('codex_computer_status').execute({}, makeExec());
+  assert.equal(okStatus.runtime_found, true);
+  assert.equal(okStatus.cua_version, '0.2.8');
+  assert.equal(okStatus.runtime_error, undefined);
+
+  const missingCua = await fixture(t, {}, {
+    discoverOaiPackages: async () => ({
+      codexPackage: null,
+      packages: {
+        sky: { root: 'C:\\sky', entry: 'C:\\sky\\index.js', serviceEntry: 'C:\\sky\\service.js', version: '0.8.1', source: 'package' },
+        cua: null,
+      },
+      errors: { cua: '未找到可用的 @oai/cua。' },
+    }),
+  });
+  const missingCuaStatus = await missingCua.tools.get('codex_computer_status').execute({}, makeExec());
+  assert.equal(missingCuaStatus.runtime_found, false);
+  assert.equal(missingCuaStatus.runtime_version, '0.8.1');
+  assert.match(missingCuaStatus.runtime_error, /@oai\/cua/);
+
+  const missingService = await fixture(t, {}, {
+    discoverOaiPackages: async () => ({
+      codexPackage: null,
+      packages: {
+        sky: { root: 'C:\\sky', entry: 'C:\\sky\\index.js', version: '0.8.1', source: 'package' },
+        cua: { root: 'C:\\cua', entry: 'C:\\cua\\index.js', tinySkyEntry: 'C:\\cua\\globals.js', version: '0.2.8', source: 'package' },
+      },
+      errors: {},
+    }),
+  });
+  const missingServiceStatus = await missingService.tools.get('codex_computer_status').execute({}, makeExec());
+  assert.equal(missingServiceStatus.runtime_found, false);
+  assert.match(missingServiceStatus.runtime_error, /@oai\/sky/);
 });

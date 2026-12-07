@@ -98,7 +98,7 @@ function exportTarget(target) {
   return exportTarget(target.node) ?? exportTarget(target.import) ?? exportTarget(target.default);
 }
 
-async function inspectPackage(name, directory, io, { requireSkyRepl = false } = {}) {
+async function inspectPackage(name, directory, io, { requireSkyService = false, requireSkyRepl = false } = {}) {
   const root = resolve(directory);
   const manifest = await io.json(join(root, 'package.json'));
   if (manifest.name !== `@oai/${name}`) throw failure(`配置目录必须指向 @oai/${name}。`);
@@ -110,11 +110,13 @@ async function inspectPackage(name, directory, io, { requireSkyRepl = false } = 
   const mainExport = manifest.exports?.['.'] ?? (typeof manifest.exports === 'string' ? manifest.exports : undefined);
   const version = manifest.version || 'unknown';
   if (name === 'sky') {
+    const needService = requireSkyService || requireSkyRepl || manifest.exports?.['./service'] !== undefined;
     return {
       root, version, entry: await resolveEntry(mainExport, manifest.main || 'index.js'),
-      ...(requireSkyRepl || manifest.exports?.['./service'] !== undefined
+      ...(needService
         ? { serviceEntry: await resolveEntry(manifest.exports?.['./service'], 'dist/project/cua/sky_js/src/service.js') } : {}),
-      ...(requireSkyRepl || manifest.exports?.['./repl'] !== undefined
+      // @oai/sky 0.8.1+ removed ./repl and routes nodeRepl.rpc directly through the main entry; keep replEntry optional for 0.7.x.
+      ...(manifest.exports?.['./repl'] !== undefined
         ? { replEntry: await resolveEntry(manifest.exports?.['./repl'], 'dist/project/cua/sky_js/src/repl.js') } : {}),
     };
   }
@@ -198,7 +200,7 @@ export async function discoverOaiPackages(options = {}) {
   const packages = {};
   const errors = {};
   await Promise.all(PACKAGES.map(async name => {
-    try { packages[name] = await discoverPackageRuntime(name, { requireSkyRepl: true, ...options, codexPackage }, loadExtracted); }
+    try { packages[name] = await discoverPackageRuntime(name, { requireSkyService: true, ...options, codexPackage }, loadExtracted); }
     catch (error) { packages[name] = null; errors[name] = error.message; }
   }));
   return { codexPackage, cuaNodeDir: (codexPackage?.cuaNodeDir && await readOnlyFs(options).dir(codexPackage.cuaNodeDir) ? codexPackage.cuaNodeDir
@@ -319,8 +321,13 @@ export async function inspectUnifiedEnvironment(options = {}) {
     inspectBrowserEnvironment(resolved),
     discoverCodexCli(resolved).catch(error => { codexCliError = error.message; return null; }),
   ]);
+  const sky = runtime.packages.sky;
+  const cua = runtime.packages.cua;
+  const computerReady = Boolean(sky?.entry && sky?.serviceEntry && cua?.tinySkyEntry);
+  const computerError = runtime.errors.sky ?? runtime.errors.cua
+    ?? (computerReady ? null : '未找到完整的 @oai/cua 与 @oai/sky computer-only 入口。');
   return { platform: options.platform ?? process.platform, ...runtime, browser,
-    computer: { runtime: runtime.packages.sky, runtimeFound: Boolean(runtime.packages.sky), runtimeError: runtime.errors.sky ?? null,
-      codexCliPath, codexCliError },
+    computer: { runtime: sky, runtimeFound: computerReady, runtimeError: computerError,
+      cuaRuntime: cua, codexCliPath, codexCliError },
   };
 }

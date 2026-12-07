@@ -32,11 +32,11 @@ function fixture() {
   return { root, entry, entries, operations, options: { homeDir, localAppData, fs, env: {}, platform: 'win32' } };
 }
 
-function putPackage(entry, cuaNodeDir, name, version) {
+function putPackage(entry, cuaNodeDir, name, version, { includeSkyRepl = true, includeSkyService = true } = {}) {
   const dir = join(cuaNodeDir, 'bin', 'node_modules', '@oai', name);
   const exports = { '.': './client.mjs',
-    ...(['browser-desktop', 'sky'].includes(name) ? { './service': './service.mjs' } : {}),
-    ...(name === 'sky' ? { './repl': './repl.mjs' } : {}),
+    ...(name === 'browser-desktop' || (name === 'sky' && includeSkyService) ? { './service': './service.mjs' } : {}),
+    ...(name === 'sky' && includeSkyRepl ? { './repl': './repl.mjs' } : {}),
     ...(name === 'cua' ? { './tinyskyAlt': './tinysky-alt.mjs' } : {}),
   };
   entry(join(dir, 'package.json'), { name: `@oai/${name}`, version, exports });
@@ -126,4 +126,61 @@ test('browser diagnostics retain Chrome, Edge fallback, extension state and acti
   assert.equal(result.browsers.chrome.extensions[0].profileName, 'Test');
   assert.deepEqual(result.activeExtensionPipes, ['\\\\.\\pipe\\codex-browser-use-demo']);
   assert.equal(result.liveBrowserVerified, false);
+});
+
+test('accepts @oai/sky 0.8.1+ without ./repl export while still requiring ./service and @oai/cua', async () => {
+  const { root, entry, options } = fixture();
+  const version = '26.1201.5006.0';
+  options.getCodexPackage = async () => ({
+    InstallLocation: join(root, `Codex_${version}`), Version: version, PackageFullName: `Codex_${version}_x64`,
+  });
+  const pkg = await discoverCodexPackage(options);
+  putPackage(entry, pkg.cuaNodeDir, 'sky', '0.8.1', { includeSkyRepl: false });
+  putPackage(entry, pkg.cuaNodeDir, 'cua', '0.2.8');
+  putPackage(entry, pkg.cuaNodeDir, 'browser-desktop', '0.1.1');
+  putPackage(entry, pkg.cuaNodeDir, 'cua-repl', '0.1.7');
+  entry(pkg.cuaNodeDir, null, true);
+  entry(pkg.packageCodexPath, '');
+
+  const all = await discoverOaiPackages(options);
+  assert.deepEqual(all.errors, {});
+  assert.equal(all.packages.sky.version, '0.8.1');
+  assert.equal(all.packages.sky.entry, join(all.packages.sky.root, 'client.mjs'));
+  assert.equal(all.packages.sky.serviceEntry, join(all.packages.sky.root, 'service.mjs'));
+  assert.equal(all.packages.sky.replEntry, undefined);
+
+  const env = await inspectUnifiedEnvironment({ ...options, queryReg: async () => null });
+  assert.equal(env.computer.runtimeFound, true);
+  assert.equal(env.computer.runtimeError, null);
+  assert.equal(env.computer.cuaRuntime.version, '0.2.8');
+
+  // Missing @oai/sky ./service must still fail discovery.
+  const broken = fixture();
+  broken.options.getCodexPackage = async () => ({
+    InstallLocation: join(broken.root, 'Codex_broken'), Version: '26.1202.0.0', PackageFullName: 'Codex_broken_x64',
+  });
+  const brokenPkg = await discoverCodexPackage(broken.options);
+  putPackage(broken.entry, brokenPkg.cuaNodeDir, 'sky', '0.8.2', { includeSkyRepl: false, includeSkyService: false });
+  putPackage(broken.entry, brokenPkg.cuaNodeDir, 'cua', '0.2.8');
+  broken.entry(brokenPkg.cuaNodeDir, null, true);
+  broken.entry(brokenPkg.packageCodexPath, '');
+  const brokenEnv = await inspectUnifiedEnvironment({ ...broken.options, queryReg: async () => null });
+  assert.equal(brokenEnv.packages.sky, null);
+  assert.equal(brokenEnv.computer.runtimeFound, false);
+  assert.match(brokenEnv.computer.runtimeError, /@oai\/sky/);
+
+  // Missing @oai/cua must mark computer runtime not ready even when @oai/sky is found.
+  const noCua = fixture();
+  noCua.options.getCodexPackage = async () => ({
+    InstallLocation: join(noCua.root, 'Codex_nocua'), Version: '26.1202.0.0', PackageFullName: 'Codex_nocua_x64',
+  });
+  const noCuaPkg = await discoverCodexPackage(noCua.options);
+  putPackage(noCua.entry, noCuaPkg.cuaNodeDir, 'sky', '0.8.1', { includeSkyRepl: false });
+  noCua.entry(noCuaPkg.cuaNodeDir, null, true);
+  noCua.entry(noCuaPkg.packageCodexPath, '');
+  const noCuaEnv = await inspectUnifiedEnvironment({ ...noCua.options, queryReg: async () => null });
+  assert.equal(noCuaEnv.packages.sky.version, '0.8.1');
+  assert.equal(noCuaEnv.packages.cua, null);
+  assert.equal(noCuaEnv.computer.runtimeFound, false);
+  assert.match(noCuaEnv.computer.runtimeError, /@oai\/cua/);
 });

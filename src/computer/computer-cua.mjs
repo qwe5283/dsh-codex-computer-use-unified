@@ -639,7 +639,7 @@ export async function loadComputerCua(config = {}, {
     const discovered = await discoverPackages(options);
     const cua = discovered.packages?.cua;
     const sky = discovered.packages?.sky;
-    if (!cua?.tinySkyEntry || !sky?.serviceEntry || !sky.replEntry) {
+    if (!cua?.tinySkyEntry || !sky?.entry || !sky?.serviceEntry) {
       throw new UnifiedError('未找到完整的 @oai/cua 与 @oai/sky computer-only 入口。', { code: ERROR_CODES.RUNTIME_DISCOVERY_FAILED });
     }
     const codexCliPath = await discoverCli({

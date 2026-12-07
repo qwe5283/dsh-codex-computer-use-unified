@@ -116,7 +116,8 @@ const computerJsOutputSchema = objectSchema({
 const statusProperties = {
   runtime_found: { type: 'boolean' }, runtime_loaded: { type: 'boolean' }, native_call_verified: { type: 'boolean' },
   platform: { type: 'string' }, runtime_version: { type: 'string' }, runtime_path: { type: 'string' },
-  runtime_source: { type: 'string' }, codex_cli_path: { type: 'string' }, runtime_error: { type: 'string' },
+  runtime_source: { type: 'string' }, cua_version: { type: 'string' }, cua_path: { type: 'string' },
+  codex_cli_path: { type: 'string' }, runtime_error: { type: 'string' },
   codex_cli_error: { type: 'string' }, turn_stopped: { type: 'boolean' }, note: { type: 'string' },
   worker: objectSchema({ ...channelStatusProperties, owner: nullable('string') }),
 };
@@ -275,7 +276,10 @@ export async function executeComputer(args, exec, runtime) {
   if (args.action === 'status') {
     try { if (sessionId) lifecycle.assertComputerTurnActive(sessionId, turnId); }
     catch (error) { throw hinted(error); }
-    const status = await getComputerStatus({ config, computerPool, sessionId, lifecycle });
+    const status = await getComputerStatus({
+      config, computerPool, sessionId, lifecycle,
+      ...(runtime.discoverOaiPackages ? { discoverOaiPackages: runtime.discoverOaiPackages } : {}),
+    });
     signal.throwIfAborted();
     return status.runtime_found && status.codex_cli_path ? {
       ...status, note: '已定位本机 Computer Use 运行时。只读诊断未启动 worker 或访问桌面。',

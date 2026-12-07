@@ -79,7 +79,7 @@ async function fixture(t, { window3 = false, allowedApps = ['fixture.exe', 'Lock
     env, allowedRoot: temp.path, requestMeta: context, now: () => clock,
     async discoverPackages() {
       return { packages: {
-        sky: { root: temp.path, serviceEntry: join(temp.path, 'service.mjs'), replEntry: join(temp.path, 'repl.mjs'), version: 'fixture-sky' },
+        sky: { root: temp.path, entry: join(temp.path, 'index.mjs'), serviceEntry: join(temp.path, 'service.mjs'), version: 'fixture-sky' },
         cua: { root: temp.path, tinySkyEntry: join(temp.path, 'tinysky.mjs'), version: 'fixture-cua' },
       } };
     },
@@ -382,4 +382,29 @@ test('computer-only host rejects non-Sky RPC, OTP and foreign forms', async t =>
   await assert.rejects(host.config.createElicitation({ meta: { ...meta, codex_approval_kind: 'browser_email_otp' } }), { code: ERROR_CODES.USER_DENIED });
   await assert.rejects(host.config.createElicitation({ meta, requestedSchema: { type: 'object', properties: { password: { type: 'string' } } } }), { code: ERROR_CODES.USER_DENIED });
   assert.deepEqual(f.approved, []);
+});
+
+test('loadComputerCua rejects incomplete @oai/sky or @oai/cua entry sets without requiring legacy replEntry', async () => {
+  const temp = await mkdtempDisposable(join(tmpdir(), 'cxu-cua-missing-'));
+  try {
+    const base = { root: temp.path, entry: join(temp.path, 'index.mjs'), serviceEntry: join(temp.path, 'service.mjs'), version: '0.8.1' };
+    const cua = { root: temp.path, tinySkyEntry: join(temp.path, 'tinysky.mjs'), version: '0.2.8' };
+    for (const packages of [
+      { sky: { ...base, serviceEntry: undefined }, cua },
+      { sky: { ...base, entry: undefined }, cua },
+      { sky: base, cua: { ...cua, tinySkyEntry: undefined } },
+      { sky: null, cua },
+    ]) {
+      await assert.rejects(
+        loadComputerCua({ codexHome: join(temp.path, 'home') }, {
+          allowedRoot: temp.path,
+          discoverPackages: async () => ({ packages }),
+          discoverCli: async () => join(temp.path, 'codex.exe'),
+        }),
+        { code: ERROR_CODES.RUNTIME_DISCOVERY_FAILED },
+      );
+    }
+  } finally {
+    await temp.remove();
+  }
 });

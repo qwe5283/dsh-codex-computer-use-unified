@@ -72,10 +72,16 @@ async function computerProbe(options) {
       ...(options.codexPath ? { codexPath: options.codexPath } : {}),
     };
     const status = await pool.call(sessionId, 'status', {}, { turnId, callId: 'doctor-computer-status', config });
-    const { windows } = await pool.call(sessionId, 'list_windows', {}, { turnId, callId: 'doctor-computer-windows', config });
+    const js = await pool.call(sessionId, 'js', {
+      code: 'const { sky } = await import("@oai/sky"); const windows = await sky.list_windows(); windows.length',
+    }, { turnId, callId: 'doctor-computer-js', config });
+    await pool.endTurn(sessionId, turnId);
     return {
-      ok: true, runtime_version: status.runtime_version, window_count: windows.length,
-      note: '只读 status 与 list_windows 已完成；未点击、输入或激活窗口，临时私有 CODEX_HOME 已清理。',
+      ok: js.ok === true && Number.isInteger(js.result),
+      runtime_version: status.runtime_version,
+      window_count: js.result,
+      capabilities: js.capabilities,
+      note: '只读 status 与 codex_computer_js(sky.list_windows) 已完成；未点击、输入或激活窗口，临时私有 CODEX_HOME 已清理。',
     };
   } finally {
     await pool.dispose().catch(() => {});
