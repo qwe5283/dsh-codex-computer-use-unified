@@ -1,4 +1,5 @@
 import { sanitizeDiagnosticText } from '../shared/logging.mjs';
+import { authorizeWebRoute } from './route-auth.mjs';
 
 const MEDIA_TYPES = ['image/jpeg', 'image/webp', 'image/png'];
 const BASE64 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
@@ -306,16 +307,11 @@ function pollQuery(requestUrl) {
 
 export function registerLiveFeedRoutes(ctx, { liveFeed, logger }) {
   ctx.effect(() => ctx.webServer.register({
-    kind: 'exact', path: PATH,
-    async handler(req, res) {
+    kind: 'exact', path: PATH, auth: 'required',
+    async handler(req, res, peer) {
       res.setHeader('cache-control', 'no-store');
-      const rejected = ctx.connection.requestRejection(req);
-      if (rejected !== undefined) return res.writeHead(rejected).end();
-      let admission;
-      if (typeof ctx.connection.admit === 'function') {
-        admission = ctx.connection.admit(req);
-        if (admission?.peer?.principal?.kind !== 'owner') return res.writeHead(admission?.rejection ?? 403).end();
-      }
+      const auth = authorizeWebRoute(ctx.connection, req, peer, { requireOwner: true });
+      if (auth.rejected !== undefined) return res.writeHead(auth.rejected).end();
       if (req.method !== 'GET') return res.writeHead(405, { allow: 'GET' }).end();
       let query;
       try { query = pollQuery(req.url); } catch { /* invalid request URL */ }
@@ -331,7 +327,7 @@ export function registerLiveFeedRoutes(ctx, { liveFeed, logger }) {
       req.once('close', onRequestClose);
       req.once('aborted', abort);
       res.once('close', onResponseClose);
-      const signal = admission?.peer?.signal ? AbortSignal.any([controller.signal, admission.peer.signal]) : controller.signal;
+      const signal = auth.peer?.signal ? AbortSignal.any([controller.signal, auth.peer.signal]) : controller.signal;
       try {
         if (req.aborted || res.destroyed) abort();
         if (signal.aborted) return;

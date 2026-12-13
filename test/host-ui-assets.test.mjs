@@ -123,3 +123,38 @@ test('POST UI state rejects invalid JSON, invalid fields and oversized streams w
   assert.deepEqual(uiState.get(), { locale: 'en-US' });
   assertStatus(await call(STATE_PATH, { method: 'POST', chunks: [' '.repeat(4094), '{}'] }), 200);
 });
+
+test('UI routes support DSH 0.3 connection without requestRejection via peer or admit', async () => {
+  const routes = new Map();
+  const uiState = createUiState();
+  const config = resolveConfig();
+  const ctx = {
+    connection: {
+      admit(req) {
+        if (req.headers.rejected) return { rejection: req.headers.rejected };
+        return { peer: { principal: { kind: req.headers.role ?? 'owner' } } };
+      },
+    },
+    webServer: { register(route) {
+      assert.equal(route.kind, 'exact');
+      assert.equal(route.auth, 'required');
+      routes.set(route.path, route.handler);
+      return () => routes.delete(route.path);
+    } },
+  };
+  registerUiAssetRoutes(ctx, { config, uiState });
+  const run = async (path, { method = 'GET', headers = {}, peer } = {}) => {
+    const req = { method, headers, resume() {} };
+    const res = {
+      headers: {}, setHeader(k, v) { this.headers[k] = v; },
+      writeHead(status, extra) { this.status = status; Object.assign(this.headers, extra); return this; },
+      end(body) { this.body = body ? JSON.parse(body) : undefined; },
+    };
+    await routes.get(path)(req, res, peer);
+    return res;
+  };
+  assert.equal((await run(CONFIG_PATH, { peer: { principal: { kind: 'owner' } } })).status, 200);
+  assert.equal((await run(CONFIG_PATH, { peer: { principal: { kind: 'guest' } } })).status, 403);
+  assert.equal((await run(CONFIG_PATH, { headers: { rejected: 401 } })).status, 401);
+  assert.equal((await run(CONFIG_PATH)).status, 200);
+});

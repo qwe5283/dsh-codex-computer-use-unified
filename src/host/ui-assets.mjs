@@ -1,4 +1,5 @@
 import { canonicalOverlayLocale, normalizeOverlayAccent, resolveEffectiveOverlay } from '../computer/overlay-config.mjs';
+import { authorizeWebRoute } from './route-auth.mjs';
 
 const MAX_STATE_BYTES = 4 * 1024;
 
@@ -56,11 +57,11 @@ export function registerUiAssetRoutes(ctx, runtime) {
 
   function route(path, method, handle) {
     const register = () => ctx.webServer.register({
-      kind: 'exact', path,
-      async handler(req, res) {
-        const rejected = ctx.connection.requestRejection(req);
+      kind: 'exact', path, auth: 'required',
+      async handler(req, res, peer) {
+        const auth = authorizeWebRoute(ctx.connection, req, peer, { requireOwner: true });
         res.setHeader('cache-control', 'no-store');
-        if (rejected !== undefined) return res.writeHead(rejected).end();
+        if (auth.rejected !== undefined) return res.writeHead(auth.rejected).end();
         if (req.method !== method) return res.writeHead(405, { allow: method }).end();
         return handle(req, res);
       },

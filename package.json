@@ -40,7 +40,7 @@
     "test": "node --test test/*.test.mjs",
     "doctor": "node bin/cli.mjs doctor"
   },
-  "engines": { "node": ">=24.9.0", "dsh": ">=0.2.2-rc.5 <0.3.0" },
+  "engines": { "node": ">=24.9.0", "dsh": ">=0.2.2-rc.5 <0.4.0" },
   "os": ["win32"],
   "dsh": {
     "bundle": { "patch": "./cordis.patch.yml" },

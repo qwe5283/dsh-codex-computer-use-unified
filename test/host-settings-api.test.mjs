@@ -16,14 +16,14 @@ const rootConfig = {
   computer: { allowedApps: ['Notes.exe'] }, browser: { availableBackends: 'edge', timeoutMs: 2000 },
 };
 
-async function fixture(t, { editor, entry, pools } = {}) {
+async function fixture(t, { editor, entry, pools, connection } = {}) {
   const dir = await mkdtemp(join(tmpdir(), 'cxu-settings-'));
   const rawConfig = { ...rootConfig, computer: { ...rootConfig.computer, skyDir: join(dir, 'missing-runtime') } };
   const routes = new Map();
   const effects = [];
   let probes = 0;
   const child = {
-    connection: { requestRejection: req => req.headers.rejected },
+    connection: connection ?? { requestRejection: req => req.headers.rejected },
     webServer: { register(route) { routes.set(route.path, route); return () => routes.delete(route.path); } },
     effect: install => effects.push(install()),
   };
@@ -49,7 +49,7 @@ async function fixture(t, { editor, entry, pools } = {}) {
     await rm(dir, { recursive: true, force: true });
     assert.equal(routes.size, 0);
   });
-  async function send(path, method, { body, chunks, headers = {} } = {}) {
+  async function send(path, method, { body, chunks, headers = {}, peer } = {}) {
     const route = routes.get(`/cxu/settings/${path}/v1`);
     assert.equal(route?.kind, 'exact');
     const req = Object.assign(Readable.from(chunks ?? (body === undefined ? [] : [JSON.stringify(body)])), { method, headers });
@@ -58,7 +58,7 @@ async function fixture(t, { editor, entry, pools } = {}) {
       writeHead(status, additional) { this.status = status; Object.assign(this.headers, additional); return this; },
       end(data) { this.body = data === undefined ? undefined : JSON.parse(data); },
     };
-    await route.handler(req, res);
+    await route.handler(req, res, peer);
     assert.equal(res.headers['cache-control'], 'no-store');
     return res;
   }
@@ -76,6 +76,31 @@ test('all settings routes reject unauthenticated, forbidden and wrong-method req
     assert.equal(response.headers.allow, accepted);
   }
   assert.equal(f.probes, 0);
+});
+
+test('settings routes work on DSH 0.3 connection without requestRejection using WebServer peer or admit', async t => {
+  let admits = 0;
+  const f = await fixture(t, {
+    connection: {
+      admit(req) {
+        admits++;
+        if (req.headers.rejected) return { rejection: req.headers.rejected };
+        return { peer: { principal: { kind: req.headers.role ?? 'owner' } } };
+      },
+    },
+  });
+  const okWithPeer = await f.send('computer', 'GET', { peer: { principal: { kind: 'owner' } } });
+  assert.equal(okWithPeer.status, 200);
+  assert.equal(admits, 0);
+  const deniedPeer = await f.send('computer', 'GET', { peer: { principal: { kind: 'guest' } } });
+  assert.equal(deniedPeer.status, 403);
+  const rejectedAdmit = await f.send('browser', 'GET', { headers: { rejected: 401 } });
+  assert.equal(rejectedAdmit.status, 401);
+  const deniedAdmit = await f.send('browser', 'GET', { headers: { role: 'guest' } });
+  assert.equal(deniedAdmit.status, 403);
+  const okAdmit = await f.send('browser', 'GET');
+  assert.equal(okAdmit.status, 200);
+  assert.equal(admits, 3);
 });
 
 test('settings snapshots project probe, effective overlay, diagnostics and grants', async t => {

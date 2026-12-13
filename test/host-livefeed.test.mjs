@@ -286,6 +286,34 @@ test('route authenticates before method/query, enforces owner, validates query, 
   assert.equal(registered.route, undefined);
 });
 
+test('route works on DSH 0.3 connection without requestRejection using WebServer peer or admit', async () => {
+  const { hub } = fixture();
+  let admissions = 0;
+  const registered = routeFixture(hub, {
+    admit(req) {
+      admissions++;
+      if (req.headers.rejected) return { rejection: req.headers.rejected };
+      return { peer: { principal: { kind: req.headers.role ?? 'owner' } } };
+    },
+  });
+  assert.equal(registered.route.auth, 'required');
+  const withPeer = request();
+  await registered.route.handler(withPeer.req, withPeer.res, { principal: { kind: 'owner' } });
+  assert.equal(withPeer.res.statusCode, 200);
+  assert.equal(admissions, 0);
+  const deniedPeer = request();
+  await registered.route.handler(deniedPeer.req, deniedPeer.res, { principal: { kind: 'guest' } });
+  assert.equal(deniedPeer.res.statusCode, 403);
+  const rejectedAdmit = request('?sessionId=session&callId=call', 'GET', { rejected: 401 });
+  await registered.route.handler(rejectedAdmit.req, rejectedAdmit.res);
+  assert.equal(rejectedAdmit.res.statusCode, 401);
+  const okAdmit = request();
+  await registered.route.handler(okAdmit.req, okAdmit.res);
+  assert.equal(okAdmit.res.statusCode, 200);
+  assert.equal(admissions, 2);
+  registered.cleanup();
+});
+
 test('HTTP waiters enforce per-call and global limits, then detach on request close or abort', async () => {
   const { hub, begin, scheduled } = fixture({ maxWaitersPerCall: 1, maxTotalWaiters: 2 });
   const { route } = routeFixture(hub);

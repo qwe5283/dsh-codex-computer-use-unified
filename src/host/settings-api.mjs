@@ -2,6 +2,7 @@ import { normalizeAvailableBackends, resolveConfig } from '../config.mjs';
 import { resolveEffectiveOverlay } from '../computer/overlay-config.mjs';
 import { canonicalAppKey, canonicalOrigin } from '../shared/permission-store.mjs';
 import { getBrowserStatus, getComputerStatus } from './status.mjs';
+import { authorizeWebRoute } from './route-auth.mjs';
 
 const MAX_BODY_BYTES = 4 * 1024;
 const pluginName = 'dsh-codex-computer-use-unified';
@@ -87,10 +88,10 @@ export function registerSettingsRoutes(ctx, runtime) {
 
   function route(name, method, handle) {
     const path = `/cxu/settings/${name}/v1`;
-    const register = () => ctx.webServer.register({ kind: 'exact', path, async handler(req, res) {
+    const register = () => ctx.webServer.register({ kind: 'exact', path, auth: 'required', async handler(req, res, peer) {
       res.setHeader('cache-control', 'no-store');
-      const rejected = ctx.connection.requestRejection(req);
-      if (rejected !== undefined) return res.writeHead(rejected).end();
+      const auth = authorizeWebRoute(ctx.connection, req, peer, { requireOwner: true });
+      if (auth.rejected !== undefined) return res.writeHead(auth.rejected).end();
       if (req.method !== method) return res.writeHead(405, { allow: method }).end();
       let body;
       if (method === 'POST') {
