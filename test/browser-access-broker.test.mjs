@@ -118,6 +118,34 @@ test('BrowserAccessBroker signs exact request + nonce and verifies with matching
   assert.equal(verifyResponse(wrongPub, params, res.result), false);
 });
 
+test('payload matches native @oai/browser-desktop FM builder when request carries browserSessionId', () => {
+  const params = {
+    executorId: 'exec-1',
+    sessionId: 'sess-1',
+    turnId: 'turn-1',
+    nonce: 'a'.repeat(64),
+    browserSessionId: 'thread-1',
+  };
+  assert.equal(
+    buildBrowserAccessPayload(params),
+    JSON.stringify({
+      domain: 'codex.browserAccess.v1',
+      request: { executorId: 'exec-1', sessionId: 'sess-1', turnId: 'turn-1', nonce: 'a'.repeat(64) },
+      allowed: true,
+    }),
+  );
+  assert.equal(
+    buildBrowserAccessPayload(params, { sessionPipeKey: 'pipe-key-1' }),
+    JSON.stringify({
+      domain: 'codex.browserAccess.v1',
+      request: { executorId: 'exec-1', sessionId: 'sess-1', turnId: 'turn-1', nonce: 'a'.repeat(64) },
+      allowed: true,
+      browserSessionId: 'thread-1',
+      sessionPipeKey: 'pipe-key-1',
+    }),
+  );
+});
+
 test('BrowserAccessBroker enforces session/turn isolation, executorId, revocation, and rejects IAB', async t => {
   const broker = new BrowserAccessBroker();
   await broker.start();

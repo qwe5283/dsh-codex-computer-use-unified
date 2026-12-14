@@ -16,11 +16,17 @@ export function createAccessPipePath(prefix = 'dsh-codex-browser-access') {
     : join(tmpdir(), `${prefix}-${token}.sock`);
 }
 
-export function buildBrowserAccessPayload(request) {
+export function buildBrowserAccessPayload(request, { sessionPipeKey } = {}) {
+  const { executorId, sessionId, turnId, nonce, browserSessionId } = request ?? {};
+  // Codex Desktop 26.1209+ (`@oai/browser-desktop`) validates the exact JSON string
+  // produced by its own builder: `request` carries only the four core fields, while
+  // `browserSessionId`/`sessionPipeKey` are top-level fields emitted only when a
+  // session pipe key is issued.
   return JSON.stringify({
     domain: BROWSER_ACCESS_DOMAIN,
-    request,
+    request: { executorId, sessionId, turnId, nonce },
     allowed: true,
+    ...(sessionPipeKey === undefined ? {} : { browserSessionId, sessionPipeKey }),
   });
 }
 
